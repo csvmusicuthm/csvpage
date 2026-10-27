@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+dist/
+.output/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment & Credentials (NEVER commit secrets or credentials)
+.env
+.env.*
+!.env.example
+.clasprc.json
+credentials.json
+token.json
+
+# Codex remote attachments / temporary files
+.codex-remote-attachments/
+
+# OS metadata
+.DS_Store
+Thumbs.db
