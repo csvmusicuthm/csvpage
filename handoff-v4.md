@@ -1,6 +1,6 @@
 # Handoff v4: Club Merch Online Shop
 
-**Companion file:** `frontend-handoff.md` (contract for the frontend design session). **Status:** Supersedes v1-v3. All 16 club decisions (Q1-Q16) are confirmed. v4 makes the v3 rules **internally consistent and executable** after the third independent review. It adds no new product features.
+**Companion file:** `frontend-handoff.md` (contract for the frontend design session). **v4.1 (28 Oct):** Phase 0 test P0-2 showed Drive images cannot be embedded cross-site (Google serves them with `Cross-Origin-Resource-Policy: same-site`), so **photos are published into the site by the script (5.9)** and the QR is returned inline (5.7). **Status:** Supersedes v1-v3. All 16 club decisions (Q1-Q16) are confirmed. v4 makes the v3 rules **internally consistent and executable** after the third independent review. It adds no new product features.
 **Phase 0 is approved to start now.** Phase 0 needs no frontend design and no live data.
 
 ## Changes from v3 (so agents can diff mentally)
@@ -65,12 +65,12 @@ Clear existing club merch (about 266 units, 11 SKUs) through an e-commerce-style
 | Q10 | Refund policy: no refunds/exchanges for change of mind or wrong size; **defective or wrongly described items remedied**. Club confirms policy and notices with advisor/student affairs. Privacy notice in **Malay, English, Chinese**. (Not legal advice.) |
 | Q11 | **Order acknowledgement** shown on screen immediately and emailed promptly (queued). |
 | Q12 | Daily treasurer review; named backup; **auto-pause** when payment review stalls (5.13); backups. |
-| Q13/15 | Content-driven shop; photos via Drive (5.9). |
+| Q13/15 | Content-driven shop; photos staged in Drive and **published into the site by the script** (5.9). |
 | Q14 | Club inventory (instruments etc.) is a **separate Sheet**, outside this build. |
 | Q16 | One **tech steward** per term. |
 
 ## 3. What non-technical staff can and can't do
-**Routine (Sheet + Drive only):** add/remove(archive)/hide products and sizes; change prices and descriptions; adjust stock (logged); add collections; add announcements/events with dates; edit text/FAQ/policy/size guides in all languages; add photos (upload to staging + approve in the Photos tab); create/cancel slots; open/close/pause; record and confirm payments; hand over orders; resend emails; resend a buyer's link.
+**Routine (Sheet + Drive only):** add/remove(archive)/hide products and sizes; change prices and descriptions; adjust stock (logged); add collections; add announcements/events with dates; edit text/FAQ/policy/size guides in all languages; add photos (upload to staging + approve in the Photos tab; live in about 1-2 minutes); create/cancel slots; open/close/pause; record and confirm payments; hand over orders; resend emails; resend a buyer's link.
 **Needs the tech steward:** layout/design changes, new page types, new features, broken Google authorisation or Cloudflare settings, code rollback. The spec must not promise that non-technical staff can redesign the site.
 
 ## 4. Architecture
@@ -81,13 +81,13 @@ Phone ─► Static site (Cloudflare Pages)     security headers set at Pages (_
         Apps Script web app  ◄── ALL logic, locks, validation (ONE project)
             ├─► Google Sheet (data, ledgers, commands)
             ├─► private Drive: "Receipts", "Photos Staging", "Backups"
-            ├─► public Drive: "Shop Photos" (written ONLY by the script)
+            ├─► GitHub repo (club-owned) ─► Cloudflare Pages deploy: approved photos published by the script
             └─► club Gmail (email queue)
 ```
 - All availability-changing code (web, command triggers, scheduled jobs) is in the **same Apps Script project** so one script lock is really shared.
 - **Transport contract:** Apps Script `ContentService` cannot set HTTP status codes or response headers. Therefore **every application response is HTTP 200 with a JSON envelope** `{ok, data}` or `{ok:false, error:{code, message, detail}}`. Codes such as `PRICE_CHANGED`, `REQUEST_CONFLICT`, `BUSY`, `SHOP_CLOSED` live inside the envelope. Any non-JSON reply (platform error, timeout) is treated by the client as **"unknown outcome → safe idempotent retry"**. Phase 0 must prove this works from the real origin.
 - The resume link keeps the credential in the **URL fragment** (`/order#o=<order_id>&t=<token>`), which browsers never send to servers or in the `Referer` header. Calls carrying it use **POST body**, never a query string to Apps Script.
-- Pages `_headers`: `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on order pages, a strict CSP.
+- Pages `_headers`: `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on order pages, a strict CSP (`img-src 'self' data:` only; **no Google image hosts**).
 
 ## 5. Binding rules
 
@@ -181,10 +181,10 @@ available = physical − reserved − allocated
   - Staff-issued reissue after closure can extend link access by at most **7 days** with a reason; it never bypasses anonymisation (after anonymisation no reissue).
   - Threat note for the README: leaking `server_secret` lets anyone forge links; it is rotated by the tech steward (bump a global `secret_epoch`; all buyers get re-sent links).
   - Never log tokens or `request_id`; no third-party scripts on order pages; resume page shows minimum data and never the receipt.
-- Treat **all** text as untrusted, **including Sheet-controlled content**: render text with `textContent` (no HTML from the Sheet), neutralise formula injection (`= + - @`), allow only images from the approved hosts, validate URLs.
+- Treat **all** text as untrusted, **including Sheet-controlled content**: render text with `textContent` (no HTML from the Sheet), neutralise formula injection (`= + - @`), allow only images from same-origin `/photos/` paths (and the inline QR `data:` URL), validate URLs.
 
 ### 5.7 Destinations, snapshots, versions
-- **PaymentDestinations**: `dest_id, recipient_name, qr_file_id, fallback_details, status (current|legacy|withdrawn), effective_from, content_hash`. **Referenced rows are immutable:** the script records `content_hash` at creation; any later edit is flagged in Health as a violation. The QR file for a destination is **never overwritten**: a QR change creates a **new `dest_id`** (and a new file). Old destinations become `legacy`, stay valid until their orders settle, and reconciliation continues against that account.
+- **PaymentDestinations**: `dest_id, recipient_name, qr_file_id, fallback_details, status (current|legacy|withdrawn), effective_from, content_hash`. **Referenced rows are immutable:** the script records `content_hash` at creation; any later edit is flagged in Health as a violation. The QR file for a destination is **never overwritten**: a QR change creates a **new `dest_id`** (and a new file). Old destinations become `legacy`, stay valid until their orders settle, and reconciliation continues against that account. The QR image is read from its private Drive file by the script and returned **inlined as a `data:` URL** in the order payload (never hotlinked from Drive).
 - `withdraw_destination` blocks new use. For orders still on it, the committee runs `reissue_instructions`, which moves the **same order** to a new `dest_id` (increments `instructions_version`, logged in TransitionLog), with no new order, no stock change and no duplicate money. A page cannot stop someone paying an already-saved old QR, so **late bank evidence is always recordable** against the old destination.
 - **Published snapshots:** staff edit draft content. A scheduled job and a `publish` command validate the draft (prices numeric and positive, required bilingual fields, image references valid, SKUs unique, no half-finished rows). Valid → write a new numbered snapshot to **Snapshots** (`version, published_at, json`) and make it current. Invalid → the **previous snapshot stays live** and Health lists the errors with tab/row references. Public reads, quotes and order records use the snapshot version. Only **availability** is live.
 - QR fixes: the static DuitNow QR does **not** carry an amount. The page states the buyer **types the exact amount and the order ID as the reference** (copy buttons), shows the recipient name, offers "save QR image", and gives instructions for importing it in common Malaysian banking apps, plus copyable account details. Test in at least two banking apps before launch.
@@ -200,11 +200,11 @@ available = physical − reserved − allocated
 
 ### 5.9 Receipts, photos, privacy, retention
 - **Receipts:** private Drive folder owned by the club account; never link-shared; the buyer only sees "receipt received". JPG, PNG, PDF; HEIC rejected clearly; size cap in Config; replacement supersedes (old kept for audit until cleanup); repeat uploads **never extend or restart any hold**. **UploadLog** (`upload_id, order_id, file_id, sha256, created_at, status, superseded_by`) is written `prepared` **before** the Drive write, so a crash leaves a findable record; an orphan job reconciles the Drive folder against UploadLog. Dedupe by hash **only within the same order**.
-- **Photos (public, approved only):**
+- **Photos (private staging → published into the site by the script; approved only):**
   1. Staff upload an image to the private **Photos Staging** folder and add a row to **Photos**: `file_id` (script-filled), `target` (`sku:<id>` | `collection:<id>` | `announcement:<id>`), `sort`, `alt_zh`, `alt_en`, `model_permission`, `approved`.
   2. A model photo cannot be approved without `model_permission`.
-  3. On approval, **the script copies the file** into the public "Shop Photos" folder (the only writer). The manifest is keyed by **`file_id`**, never by filename or row position.
-  4. A replacement is a new file needing its own approval. `replaces: <old file_id>` may carry over alt text but **never permission**. Removing a row removes the public copy. Broken images show a placeholder. Never place a receipt or unapproved asset in the public folder.
+  3. On approval, **the script publishes the photo into the site repo** (the club-owned GitHub repo that Cloudflare Pages deploys). It reads the file from staging with its own Drive access and produces web-sized versions (preferred: Drive's resized thumbnail fetched with the script's OAuth token; fallback: commit the original, size-capped, and let the Pages build resize it). It commits with a **repo-scoped fine-grained GitHub token** (Contents read/write on that one repo, stored in Script Properties, never in the Sheet or front end). Images are served from the site's **own origin** at `/photos/<file_id>-<width>.jpg`. The manifest is keyed by **`file_id`**, never by filename or row position. Photos row `status`: `staged → approved → published | failed`. A photo enters the published snapshot only after the sweep confirms the file is live (HTTP 200 on the site). **Google Drive images are never embedded** (Google serves them with `Cross-Origin-Resource-Policy: same-site`; proven in Phase 0).
+  4. A replacement is a new file needing its own approval. `replaces: <old file_id>` may carry over alt text but **never permission**. Un-approving or removing a row removes the committed files. Broken images show a placeholder. Never commit a receipt or unapproved asset. The GitHub token **expires** (set a 1-year limit); Health warns 30 days ahead and the tech steward renews it (12).
 - Collect only name, WhatsApp, email. Show the privacy notice (Malay, English, Chinese from the Text tab) at checkout; store `consent_policy_version` and `consent_at` on the order.
 - **Closure:** an order is **closed** (`closed_at` set) when fulfilment has ended (`collected`, `cancelled`, or `expired` and not reinstated after `late_evidence_days`) **and** money is resolved (`amount_due = 0`, `refund_owed = 0`, no unresolved flags). A partial refund on an active order does **not** close it. Reinstatement clears `closed_at`. Paid-never-collected orders are never closed until the committee collects or cancels them.
 - **Retention (clock starts at `closed_at`):**
@@ -246,7 +246,7 @@ available = physical − reserved − allocated
 - **Sorting:** system tabs are keyed by IDs. Whole-table sorting is safe. Staff use filter views, not partial-column sorts. Health detects duplicate/missing IDs.
 
 ### 5.13 Health, pause, backups, restore, rollback
-- **Health** (script-owned tab) lists: failed/uncertain emails and quota; submitted orders older than 3 and 5 days; `late_receipt` and `unreconciled_payment`; orders in `refund_owed`/`cancel_requested`/`needs_new_slot`; SKUs with negative `available`; prepared/voided operations and integrity freezes; destination hash violations; draft validation errors; last successful run of each job; paid-uncollected orders past the last slot + 30 days; command rows whose hash changed.
+- **Health** (script-owned tab) lists: failed/uncertain emails and quota; submitted orders older than 3 and 5 days; `late_receipt` and `unreconciled_payment`; orders in `refund_owed`/`cancel_requested`/`needs_new_slot`; SKUs with negative `available`; prepared/voided operations and integrity freezes; destination hash violations; draft validation errors; last successful run of each job; GitHub publishing token expiry (warn 30 days ahead) and photos stuck unpublished; paid-uncollected orders past the last slot + 30 days; command rows whose hash changed.
 - **Pause reasons are a set:** `manual`, `staff_backlog`, `abuse`, `worker_stale`, `integrity`. **Evaluated live on every new-order request** from current data, not set only by a scheduled job:
   - `staff_backlog`: any `payment_submitted` order with `last_reviewed_at` older than 3 days (a **review** = any staff command on the order: record payment, confirm, reject, cancel, or `mark_reviewed` with a note). It clears automatically once reviewed.
   - `worker_stale`: a required job (recovery, reconciler) hasn't run for 6 hours.
@@ -326,9 +326,9 @@ There is **no** CheckoutAttempts tab and **no** stored token.
 ## 9. Phases and gates
 | Phase | Scope | Gate |
 |---|---|---|
-| **0. Proof of concept** (test project; unstyled page; no live data) | On the **real Cloudflare Pages origin**, from a **signed-out real phone**: (a) read catalogue; (b) load an approved image from the public Drive folder; (c) **deterministic lost response**: a test-only flag makes Apps Script commit the order then return an error or hang; prove from the Sheet that the server committed, then recover via the same `request_id`; (d) upload a receipt and read the result; (e) response envelope cases: **business error, `BUSY`, non-JSON platform error, network failure**; (f) fragment-based link works and nothing leaks into query strings/`Referer`. | All pass, with Pages SHA + Apps Script commit/version/deployment IDs + Sheet/Drive IDs + recording. If CORS/redirect, envelope, or Drive image loading fails: **stop and report**. |
+| **0. Proof of concept** (test project; unstyled page; no live data) | On the **real Cloudflare Pages origin**, from a **signed-out real phone**: (a) read catalogue; (b) **P0-2:** load a static image served from the **same Pages origin**, and render a small PNG returned inline as a `data:` URL (the QR mechanism); **P0-2b (photo publisher):** Apps Script reads a dummy file from the private staging folder, commits it to the test GitHub repo with a repo-scoped token, Pages deploys it, and it loads on the signed-out phone (Codex picks the first working route: Drive thumbnail with the OAuth token, or commit-original plus build-time resize). *Drive hotlinking was tested and failed (P0-2, 27-28 Oct); do not retry it.* (c) **deterministic lost response**: a test-only flag makes Apps Script commit the order then return an error or hang; prove from the Sheet that the server committed, then recover via the same `request_id`; (d) upload a receipt and read the result; (e) response envelope cases: **business error, `BUSY`, non-JSON platform error, network failure**; (f) fragment-based link works and nothing leaks into query strings/`Referer`. | All pass, with Pages SHA + Apps Script commit/version/deployment IDs + Sheet/Drive IDs + recording. If CORS/redirect handling, the envelope, or the photo publisher path fails: **stop and report**. The harness must not stop all later tests because one test fails; record each result separately. |
 | **1. Core domain backend** | 5.1-5.6, 5.11 plus section 7 transitions: data model, Operations/ledger and recovery, effective state, availability, **money core** (BankTransactions/Allocations, balances, record/confirm/refund/reinstate as server functions), idempotent checkout and quote check, credentials, limits, allowlist, minimal Health/error view, test harness. Freeze the API contract. | Tests marked P1 in section 10, including **crash injection between every durable write** and concurrency. |
-| **2. Integrations** | Receipts/uploads and UploadLog, email queue + reconciler, command protocol (CommandLog, sweep), protections, slots, snapshots/content tabs, photo staging/approval, expiry persistence job. | Tests marked P2. |
+| **2. Integrations** | Receipts/uploads and UploadLog, email queue + reconciler, command protocol (CommandLog, sweep), protections, slots, snapshots/content tabs, photo staging/approval and the **photo publisher** (5.9), expiry persistence job. | Tests marked P2. |
 | **3. Frontend** | Implement the design delivered by the frontend session, to `frontend-handoff.md` (may start on fixtures after the Phase 1 contract freeze; integrate after Phase 2). | Full buyer journeys on a real phone; all section-8 states reachable; Claude visual review. Tests P3. |
 | **4. Hardening** | Retention/cleanup, backups, pause evaluation, digest, orphan cleanup, rotation, accessibility, notice text, README, steward kit. | Tests P4 + a full re-run of P1-P3 tests on the integrated system. |
 | **5. Handover drills** | Successor drill (README only) incl. an operational failure; staff absence; **restore** drill; **rollback after schema change**; account transfer; **production smoke test**. | Tests P5; launch checklist (11) complete. |
@@ -403,7 +403,7 @@ There is **no** CheckoutAttempts tab and **no** stored token.
 | T63 | Mutate legacy destination/QR; withdraw | Hash violation flagged; reissue works; late money recordable | P2 |
 | T64 | Non-JSON platform error; deferred email | Client treats as unknown outcome; retries safely | P0/P1 |
 | T65 | Restore + token revocation | Lost obligations reconciled; revoked links re-issued | P5 |
-| T66 | Unapproved/replacement model photo | Not publicly accessible; permission not inherited | P2 |
+| T66 | Unapproved/replacement model photo; un-approval | Never committed or served; permission not inherited; a published copy is removed on un-approval | P2 |
 
 ## 11. Launch checklist (shop stays closed until all are done)
 - [ ] Stock counted and gathered at the custodian; opening operation committed
@@ -413,14 +413,14 @@ There is **no** CheckoutAttempts tab and **no** stored token.
 - [ ] Club confirmed refund-policy wording, privacy notice (ms/en/zh) incl. the true backup retention, and any consumer/privacy/university requirements
 - [ ] Treasurer trained on bank-statement verification; treasurer and backup named; daily-check commitment agreed
 - [ ] Pickup slots set
-- [ ] Club account owns Sheet, Drive folders, Apps Script, GitHub, Cloudflare, Gmail; 2FA on; recovery methods recorded; president and treasurer added as editors (not working as owner); `server_secret` stored
+- [ ] Club account owns Sheet, Drive folders, Apps Script, GitHub, Cloudflare, Gmail; 2FA on; recovery methods recorded; president and treasurer added as editors (not working as owner); `server_secret` stored; GitHub publishing token created (repo-scoped, expiry date recorded)
 - [ ] Tech steward named
 - [ ] Phases 0-5 gates passed; production smoke test done (kept in the ledger)
 - [ ] Daily backups running; restore and rollback drills done
 
 ## 12. Handover kit
 - **README (non-technical):** content edits; photo staging and approval; verify payments against the bank; exceptions (under/over/duplicate/late/cancel/refund); handover (wait for APPLIED); Health; pause/resume; resend vs rotate a link; change the receiving account; what to do if a step fails.
-- **Tech steward guide:** repo location (club-owned); deploy; **preview deployments**; Cloudflare one-click rollback; **Apps Script rollback procedure (5.13)**; triggers and ownership; `server_secret` rotation; backups/restore; 2FA/recovery; removing outgoing members; who to ask.
+- **Tech steward guide:** repo location (club-owned); deploy; **preview deployments**; Cloudflare one-click rollback; **Apps Script rollback procedure (5.13)**; triggers and ownership; `server_secret` rotation; **GitHub publishing token renewal**; backups/restore; 2FA/recovery; removing outgoing members; who to ask.
 - **`AGENTS.md`** in the repo: structure, data dictionary, section-5 rules and tests that must not be broken, how to run tests, how to change things safely (preview + test suite before live).
 - **Term handover checklist:** accounts, 2FA, steward, treasurer/backup, Config review, backup check, trigger ownership, secret ownership.
 
@@ -433,7 +433,7 @@ There is **no** CheckoutAttempts tab and **no** stored token.
 - Frontend design delivery and any contract differences it raises (frontend session → planning session)
 - Model-photo permissions (club)
 - **For the president to confirm or reverse (refined since your earlier answers):** daily backups while open; photo approval via the Photos tab; ~120-day true maximum retention in backups; international phone numbers rejected
-- Image delivery fallback if Phase 0 shows Drive hotlinking is unreliable (Claude decides)
+- ~~Image delivery fallback~~ **Resolved (28 Oct):** Drive hotlinking failed in Phase 0; photos are published into the site by the script (5.9). Residual: GitHub token ownership and renewal (club account + tech steward)
 - Anything Codex escalates (see 0.2)
 
 ## 14. Seed catalogue (placeholder; real counts from the physical stock-take)
