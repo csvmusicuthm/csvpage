@@ -194,7 +194,59 @@ function formatSenToRm_(sen) {
 }
 
 /**
- * Compute live dashboard metrics and actionable orders list.
+ * Build a compact items summary map (order_id -> "2x Time Tee (M), 1x Tote Bag").
+ */
+function buildItemsSummaryByOrder_(ctx) {
+  var orderLines = readTable_(ctx, 'OrderLines');
+  var orders = readTable_(ctx, 'Orders');
+  var opByOrder = {};
+  for (var i = 0; i < orders.length; i++) {
+    opByOrder[orders[i].order_id] = orders[i].op_id || '';
+  }
+  var map = {};
+  for (var j = 0; j < orderLines.length; j++) {
+    var ln = orderLines[j];
+    var expectedOp = opByOrder[ln.order_id];
+    if (expectedOp && ln.op_id && ln.op_id !== expectedOp) continue;
+    var label = String(ln.qty || 0) + 'x ' + String(ln.name_en || ln.name_zh || ln.sku_id);
+    if (ln.variant_label) label += ' (' + ln.variant_label + ')';
+    if (!map[ln.order_id]) map[ln.order_id] = [];
+    map[ln.order_id].push(label);
+  }
+  var out = {};
+  var keys = Object.keys(map);
+  for (var k = 0; k < keys.length; k++) {
+    out[keys[k]] = map[keys[k]].join(', ');
+  }
+  return out;
+}
+
+/**
+ * Derive urgency bucket (0=most urgent) and plain-language next step for an open order.
+ */
+function classifyOrderUrgency_(disp, eff, flags, overTwoDays, reviewAgeDays, refundOwedSen, amountDueSen) {
+  var needsAttn = flags.length > 0 || overTwoDays || refundOwedSen > 0 || disp === 'needs_new_slot';
+  var rank = 4;
+  if (needsAttn) rank = 0;
+  else if (eff === 'payment_submitted') rank = 1;
+  else if (disp === 'ready_for_pickup' || disp === 'paid') rank = 2;
+  else if (eff === 'pending_payment') rank = 3;
+
+  var hints = [];
+  if (flags.length > 0) hints.push('Flags: ' + flags.join(', '));
+  if (overTwoDays) hints.push('Unreviewed ' + reviewAgeDays + 'd (>2d!)');
+  if (refundOwedSen > 0) hints.push('Issue RM ' + formatSenToRm_(refundOwedSen) + ' refund');
+  else if (disp === 'needs_new_slot') hints.push('Reassign pickup slot');
+  else if (eff === 'payment_submitted') hints.push('Verify bank statement (' + reviewAgeDays + 'd)');
+  else if (disp === 'ready_for_pickup') hints.push('Ready at booth (6-digit code)');
+  else if (eff === 'pending_payment') hints.push(amountDueSen > 0 ? 'Awaiting buyer payment' : 'Confirm payment');
+  else if (disp === 'expired' || disp === 'cancelled') hints.push('Late evidence window');
+
+  return { rank: rank, next_step: hints.join(' | ') };
+}
+
+/**
+ * Compute live dashboard metrics, urgency-sorted actionable orders, and active Health alerts.
  */
 function computeAdminSummary_(ctx) {
   var cfg = readConfig_(ctx);
@@ -208,12 +260,23 @@ function computeAdminSummary_(ctx) {
   var frozenSkus = getIntegrityFrozenSkus_(ctx);
   var availMap = computeAvailability_(ctx, { orders: orders, recordHealth: false });
   var pauseReasons = evaluateLivePauseReasons_(ctx, cfg, orders, frozenSkus);
+  var itemsByOrder = buildItemsSummaryByOrder_(ctx);
 
   var slotsById = {};
   for (var s = 0; s < slots.length; s++) slotsById[slots[s].slot_id] = slots[s];
 
   var shopStatus = !cfg.shop_open ? 'CLOSED' : (pauseReasons.length > 0 ? 'PAUSED' : 'OPEN');
-  var openHealth = healthRows.filter(function (r) { return r.status === 'open'; }).length;
+  var openAlerts = [];
+  for (var h = 0; h < healthRows.length; h++) {
+    if (healthRows[h].status === 'open') {
+      openAlerts.push({
+        alert_key: healthRows[h].alert_key,
+        severity: healthRows[h].severity || 'medium',
+        target: healthRows[h].target || '',
+        detail: healthRows[h].detail || ''
+      });
+    }
+  }
 
   var lowStockSkus = [];
   for (var m = 0; m < merch.length; m++) {
@@ -232,7 +295,8 @@ function computeAdminSummary_(ctx) {
     ready_for_pickup: 0,
     needs_attention: 0,
     refund_owed: 0,
-    open_health_alerts: openHealth,
+    collected: 0,
+    open_health_alerts: openAlerts.length,
     low_stock_skus: lowStockSkus.length
   };
 
@@ -241,8 +305,10 @@ function computeAdminSummary_(ctx) {
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
-    if (ord.closed_at) continue;
     var eff = effectiveStatus_(ord, ctx.nowMs);
+    if (eff === 'collected') counts.collected++;
+    if (ord.closed_at) continue;
+
     var bal = computeOrderBalances_(ord, eff, allocs, txns, ops);
     var slot = slotsById[ord.slot_id] || null;
     var disp = computeDisplayState_(ord, eff, bal, slot, ctx.nowMs);
@@ -264,34 +330,75 @@ function computeAdminSummary_(ctx) {
     if (hasAttention) counts.needs_attention++;
 
     if (eff !== 'collected') {
-      var dueOrRefund = bal.refund_owed > 0
-        ? ('Refund RM ' + formatSenToRm_(bal.refund_owed))
-        : (bal.amount_due > 0 ? ('Due RM ' + formatSenToRm_(bal.amount_due)) : 'Settled');
+      var urg = classifyOrderUrgency_(disp, eff, flags, overTwoDays, reviewAgeDays, bal.refund_owed, bal.amount_due);
+      var sortTs = eff === 'payment_submitted' && Number.isFinite(refMs)
+        ? refMs
+        : (Number.isFinite(Date.parse(ord.created_at)) ? Date.parse(ord.created_at) : 0);
+      var slotLabel = slot
+        ? (slot.date + ' ' + slot.start + '-' + slot.end + ' (' + slot.location + ')')
+        : (ord.slot_id || '');
+      var dueOrRefundNum = bal.refund_owed > 0 ? (bal.refund_owed / 100) : (bal.amount_due / 100);
+      var dueOrRefundFmt = bal.refund_owed > 0 ? '"Refund RM "#,##0.00' : '"RM "#,##0.00';
+
       actionableOrders.push({
         order_id: ord.order_id,
         display_state: disp,
         buyer_name: ord.name || '',
+        items_summary: itemsByOrder[ord.order_id] || '',
+        total_rm_num: (Number(ord.total_sen) || 0) / 100,
         total_rm: formatSenToRm_(ord.total_sen),
-        due_or_refund: dueOrRefund,
+        due_or_refund_num: dueOrRefundNum,
+        due_or_refund_fmt: dueOrRefundFmt,
+        due_or_refund: bal.refund_owed > 0
+          ? ('Refund RM ' + formatSenToRm_(bal.refund_owed))
+          : (bal.amount_due > 0 ? ('Due RM ' + formatSenToRm_(bal.amount_due)) : 'Settled'),
         slot_id: ord.slot_id || '',
+        slot_label: slotLabel,
         flags: flags.join(', '),
-        review_age: eff === 'payment_submitted' ? (reviewAgeDays + 'd' + (overTwoDays ? ' (>2d!)' : '')) : ''
+        review_age: eff === 'payment_submitted' ? (reviewAgeDays + 'd' + (overTwoDays ? ' (>2d!)' : '')) : '',
+        next_step: urg.next_step,
+        urgency_rank: urg.rank,
+        sort_ts: sortTs
       });
     }
   }
 
+  actionableOrders.sort(function (a, b) {
+    if (a.urgency_rank !== b.urgency_rank) return a.urgency_rank - b.urgency_rank;
+    if (a.sort_ts !== b.sort_ts) return a.sort_ts - b.sort_ts;
+    return String(a.order_id).localeCompare(String(b.order_id));
+  });
+
+  var nowDate = new Date(ctx.nowMs);
   return {
     shop_status: shopStatus,
     pause_reasons: pauseReasons,
     counts: counts,
+    open_alerts: openAlerts,
     low_stock_skus: lowStockSkus,
     actionable_orders: actionableOrders,
-    updated_at: ctx.nowIso
+    updated_at: ctx.nowIso,
+    updated_at_myt: formatSheetDate_(nowDate) + ' ' + formatSheetTime_(nowDate) + ' MYT'
   };
 }
 
 /**
- * Refresh the protected, read-only Dashboard tab (Tab 1).
+ * Status pill palette for Dashboard order rows.
+ */
+function getDashboardStatusStyle_(disp) {
+  switch (disp) {
+    case 'ready_for_pickup': return { bg: '#DCFCE7', fg: '#166534' };
+    case 'awaiting_verification': return { bg: '#FEF3C7', fg: '#92400E' };
+    case 'needs_new_slot':
+    case 'refund_pending': return { bg: '#FEE2E2', fg: '#991B1B' };
+    case 'awaiting_payment': return { bg: '#DBEAFE', fg: '#1E40AF' };
+    case 'paid': return { bg: '#E0E7FF', fg: '#3730A3' };
+    default: return { bg: '#F1F5F9', fg: '#475569' };
+  }
+}
+
+/**
+ * Refresh the protected, read-only Dashboard tab (Tab 1) as a batched Overview & Control Center.
  */
 function refreshDashboard_(ctx) {
   var c = ctx || createExecContext_();
@@ -304,66 +411,270 @@ function refreshDashboard_(ctx) {
     return { ok: true, data: summary };
   }
 
+  var COLS = 8;
   var rows = [];
-  rows.push(['CSV Music Club Store — Admin Dashboard', '', '', '', '', '', '', 'Updated: ' + summary.updated_at]);
-  rows.push([
-    'Shop Status',
-    summary.shop_status,
-    'Active Pause Reasons',
-    summary.pause_reasons.length > 0 ? summary.pause_reasons.join(', ') : 'none',
-    'Open Health Alerts',
-    summary.counts.open_health_alerts,
-    'Low Stock SKUs (<=5)',
-    summary.counts.low_stock_skus
-  ]);
-  rows.push([
-    'Awaiting Verification',
-    summary.counts.awaiting_verification,
-    'Overdue (>2 days)',
-    summary.counts.awaiting_over_2d,
-    'Ready for Pickup',
-    summary.counts.ready_for_pickup,
-    'Needs Attention / Refund Owed',
-    summary.counts.needs_attention + ' / ' + summary.counts.refund_owed
-  ]);
-  rows.push(['', '', '', '', '', '', '', '']);
-  rows.push(['Order ID', 'Display State', 'Buyer Name', 'Total (RM)', 'Due / Refund', 'Pickup Slot', 'Flags', 'Review Age']);
+  var bgs = [];
+  var weights = [];
+  var colors = [];
+  var sizes = [];
+  var formats = [];
+  var aligns = [];
 
-  for (var i = 0; i < summary.actionable_orders.length; i++) {
-    var o = summary.actionable_orders[i];
-    rows.push([
-      escapeFormula_(o.order_id),
-      escapeFormula_(o.display_state),
-      escapeFormula_(o.buyer_name),
-      escapeFormula_(o.total_rm),
-      escapeFormula_(o.due_or_refund),
-      escapeFormula_(o.slot_id),
-      escapeFormula_(o.flags),
-      escapeFormula_(o.review_age)
-    ]);
+  function pushRow(vals, opts) {
+    var o = opts || {};
+    var bg = o.bg || '#FFFFFF';
+    var fg = o.fg || '#1E293B';
+    var wt = o.bold ? 'bold' : 'normal';
+    var sz = o.size || 10;
+    var al = o.align || 'left';
+    var rowVals = [];
+    var rowBgs = [];
+    var rowWts = [];
+    var rowCols = [];
+    var rowSzs = [];
+    var rowFmts = [];
+    var rowAls = [];
+    for (var idx = 0; idx < COLS; idx++) {
+      rowVals.push(idx < vals.length ? vals[idx] : '');
+      rowBgs.push(o.bgs && o.bgs[idx] ? o.bgs[idx] : bg);
+      rowWts.push(o.weights && o.weights[idx] ? o.weights[idx] : wt);
+      rowCols.push(o.colors && o.colors[idx] ? o.colors[idx] : fg);
+      rowSzs.push(o.sizes && o.sizes[idx] ? o.sizes[idx] : sz);
+      rowFmts.push(o.formats && o.formats[idx] ? o.formats[idx] : '@');
+      rowAls.push(o.aligns && o.aligns[idx] ? o.aligns[idx] : al);
+    }
+    rows.push(rowVals);
+    bgs.push(rowBgs);
+    weights.push(rowWts);
+    colors.push(rowCols);
+    sizes.push(rowSzs);
+    formats.push(rowFmts);
+    aligns.push(rowAls);
   }
 
-  if (summary.low_stock_skus.length > 0) {
-    rows.push(['', '', '', '', '', '', '', '']);
-    rows.push(['Low Stock SKUs (<=5)', 'SKU ID', 'Name', 'Available', '', '', '', '']);
-    for (var ls = 0; ls < summary.low_stock_skus.length; ls++) {
-      var item = summary.low_stock_skus[ls];
-      rows.push([
-        'LOW_STOCK',
-        escapeFormula_(item.sku_id),
-        escapeFormula_(item.name_en),
-        item.available,
-        '', '', '', ''
-      ]);
+  // 1. Top Control Banner (Rows 1-3)
+  var isSeverePause = summary.pause_reasons.indexOf('integrity') !== -1 ||
+    summary.pause_reasons.indexOf('worker_stale') !== -1;
+  var badgeText = summary.shop_status === 'PAUSED' && summary.pause_reasons.length > 0
+    ? ('PAUSED — ' + summary.pause_reasons.join(', '))
+    : summary.shop_status;
+  var badgeBg = summary.shop_status === 'OPEN'
+    ? '#16A34A'
+    : (summary.shop_status === 'PAUSED' ? (isSeverePause ? '#DC2626' : '#D97706') : '#64748B');
+
+  pushRow(
+    ['CSV Music Club Store — Overview', '', '', '', '', badgeText, 'Last updated: ' + summary.updated_at_myt, ''],
+    {
+      bg: '#1E293B', fg: '#FFFFFF', bold: true, size: 13,
+      bgs: { 5: badgeBg },
+      sizes: { 5: 11, 6: 9, 7: 9 },
+      aligns: { 5: 'center', 6: 'right', 7: 'right' }
+    }
+  );
+  pushRow(
+    ['To process orders, verify payments, or publish changes: click "CSV Store Admin" → "Open Control Panel" in the top menu.', '', '', '', '', '', '', ''],
+    { bg: '#EFF6FF', fg: '#1E3A8A', bold: true, size: 10 }
+  );
+  pushRow([''], { bg: '#FFFFFF', size: 6 });
+
+  // 2. KPI Metric Cards (Rows 4-8)
+  pushRow(['KEY METRICS'], { bg: '#F1F5F9', fg: '#334155', bold: true, size: 10 });
+  pushRow(
+    [
+      'Awaiting Verification',
+      'Ready for Pickup',
+      'Needs Attention / Flags',
+      'Refunds Owed',
+      'Low Stock SKUs (<=5)',
+      'Collected',
+      'Open System Alerts',
+      'Active Pause'
+    ],
+    { bg: '#F8FAFC', fg: '#475569', bold: true, size: 9, align: 'center' }
+  );
+
+  var kpiAwaitingBg = summary.counts.awaiting_over_2d > 0 ? '#FEE2E2' : (summary.counts.awaiting_verification > 0 ? '#FEF3C7' : '#F8FAFC');
+  var kpiAwaitingFg = summary.counts.awaiting_over_2d > 0 ? '#991B1B' : (summary.counts.awaiting_verification > 0 ? '#92400E' : '#1E293B');
+  var kpiPickupBg = summary.counts.ready_for_pickup > 0 ? '#DCFCE7' : '#F8FAFC';
+  var kpiPickupFg = summary.counts.ready_for_pickup > 0 ? '#166534' : '#1E293B';
+  var kpiAttnBg = summary.counts.needs_attention > 0 ? '#FEE2E2' : '#DCFCE7';
+  var kpiAttnFg = summary.counts.needs_attention > 0 ? '#991B1B' : '#166534';
+  var kpiRefBg = summary.counts.refund_owed > 0 ? '#FEF3C7' : '#F8FAFC';
+  var kpiRefFg = summary.counts.refund_owed > 0 ? '#92400E' : '#1E293B';
+  var kpiLowBg = summary.counts.low_stock_skus > 0 ? '#FEF3C7' : '#F8FAFC';
+  var kpiLowFg = summary.counts.low_stock_skus > 0 ? '#92400E' : '#1E293B';
+  var kpiAlertBg = summary.counts.open_health_alerts > 0 ? '#FEE2E2' : '#DCFCE7';
+  var kpiAlertFg = summary.counts.open_health_alerts > 0 ? '#991B1B' : '#166534';
+  var pauseVal = summary.pause_reasons.length > 0 ? summary.pause_reasons.join(', ') : 'None';
+
+  pushRow(
+    [
+      summary.counts.awaiting_verification,
+      summary.counts.ready_for_pickup,
+      summary.counts.needs_attention,
+      summary.counts.refund_owed,
+      summary.counts.low_stock_skus,
+      summary.counts.collected,
+      summary.counts.open_health_alerts,
+      pauseVal
+    ],
+    {
+      bold: true,
+      size: 16,
+      align: 'center',
+      bgs: [kpiAwaitingBg, kpiPickupBg, kpiAttnBg, kpiRefBg, kpiLowBg, '#F1F5F9', kpiAlertBg, summary.pause_reasons.length > 0 ? '#FEE2E2' : '#F8FAFC'],
+      colors: [kpiAwaitingFg, kpiPickupFg, kpiAttnFg, kpiRefFg, kpiLowFg, '#334155', kpiAlertFg, summary.pause_reasons.length > 0 ? '#991B1B' : '#334155'],
+      sizes: { 7: summary.pause_reasons.length > 0 ? 10 : 14 },
+      formats: ['0', '0', '0', '0', '0', '0', '0', '@']
+    }
+  );
+  pushRow(
+    [
+      summary.counts.awaiting_over_2d > 0 ? (summary.counts.awaiting_over_2d + ' overdue (>2d)!') : 'All within 2 days',
+      'Verify 6-digit code',
+      summary.counts.needs_attention > 0 ? 'Review flagged rows' : 'None flagged',
+      summary.counts.refund_owed > 0 ? 'Manual bank refund' : 'Settled',
+      summary.counts.low_stock_skus > 0 ? 'Restock / monitor' : 'Stock healthy',
+      'Fulfilled orders',
+      summary.counts.open_health_alerts > 0 ? 'See Health strip below' : 'All clear',
+      summary.pause_reasons.length > 0 ? 'Checkovers / Health' : 'Accepting checkouts'
+    ],
+    { bg: '#F8FAFC', fg: '#64748B', size: 9, align: 'center' }
+  );
+  pushRow([''], { bg: '#FFFFFF', size: 6 });
+
+  // 3. Actionable Orders Table (Sorted by Urgency)
+  pushRow(['ACTIONABLE ORDERS (SORTED BY URGENCY)'], { bg: '#F1F5F9', fg: '#334155', bold: true, size: 10 });
+  pushRow(
+    ['Order ID', 'Status', 'Buyer Name', 'Items Summary', 'Total (RM)', 'Due / Refund (RM)', 'Pickup Slot', 'Flags / Next Step'],
+    { bg: '#334155', fg: '#FFFFFF', bold: true, size: 10, aligns: { 4: 'right', 5: 'right' } }
+  );
+
+  if (summary.actionable_orders.length === 0) {
+    pushRow(['No open actionable orders right now.', '', '', '', '', '', '', ''], { bg: '#F8FAFC', fg: '#64748B' });
+  } else {
+    for (var i = 0; i < summary.actionable_orders.length; i++) {
+      var o = summary.actionable_orders[i];
+      var stripe = (i % 2 === 0) ? '#FFFFFF' : '#F8FAFC';
+      var pill = getDashboardStatusStyle_(o.display_state);
+      var dueFg = o.due_or_refund_fmt.indexOf('Refund') === 0 ? '#991B1B' : (o.due_or_refund_num > 0 ? '#92400E' : '#166534');
+      pushRow(
+        [
+          escapeFormula_(o.order_id),
+          escapeFormula_(o.display_state),
+          escapeFormula_(o.buyer_name),
+          escapeFormula_(o.items_summary),
+          o.total_rm_num,
+          o.due_or_refund_num,
+          escapeFormula_(o.slot_label),
+          escapeFormula_(o.next_step)
+        ],
+        {
+          bg: stripe,
+          fg: '#1E293B',
+          size: 10,
+          bgs: { 1: pill.bg },
+          colors: { 1: pill.fg, 5: dueFg, 7: o.urgency_rank === 0 ? '#991B1B' : '#334155' },
+          weights: { 0: 'bold', 1: 'bold', 5: 'bold' },
+          formats: { 4: '"RM "#,##0.00', 5: o.due_or_refund_fmt },
+          aligns: { 1: 'center', 4: 'right', 5: 'right' }
+        }
+      );
+    }
+  }
+  pushRow([''], { bg: '#FFFFFF', size: 6 });
+
+  // 4. Alerts & Low-Stock Strip
+  pushRow(['SYSTEM ALERTS & LOW-STOCK STRIP'], { bg: '#F1F5F9', fg: '#334155', bold: true, size: 10 });
+  if (summary.open_alerts.length === 0) {
+    pushRow(['All clear — no active system alerts', '', '', '', '', '', '', ''], {
+      bg: '#DCFCE7', fg: '#166534', bold: true, size: 10
+    });
+  } else {
+    for (var alIdx = 0; alIdx < summary.open_alerts.length; alIdx++) {
+      var al = summary.open_alerts[alIdx];
+      pushRow(
+        ['HEALTH ALERT [' + String(al.severity).toUpperCase() + ']', escapeFormula_(al.alert_key), escapeFormula_(al.target), escapeFormula_(al.detail), '', '', '', ''],
+        { bg: '#FEE2E2', fg: '#991B1B', weights: { 0: 'bold', 1: 'bold' }, size: 10 }
+      );
     }
   }
 
-  if (typeof dash.clearContents === 'function') dash.clearContents();
-  dash.getRange(1, 1, rows.length, 8).setValues(rows);
-  if (typeof dash.getRange(1, 1, 1, 8).setFontWeight === 'function') {
-    dash.getRange(1, 1, 1, 8).setFontWeight('bold');
-    dash.getRange(5, 1, 1, 8).setFontWeight('bold');
+  if (summary.low_stock_skus.length === 0) {
+    pushRow(['All active public SKUs have > 5 units available', '', '', '', '', '', '', ''], {
+      bg: '#F8FAFC', fg: '#475569', size: 10
+    });
+  } else {
+    pushRow(['Low Stock SKUs (<=5)', 'SKU ID', 'Name', 'Available', '', '', '', ''], {
+      bg: '#FEF3C7', fg: '#92400E', bold: true, size: 9
+    });
+    for (var ls = 0; ls < summary.low_stock_skus.length; ls++) {
+      var item = summary.low_stock_skus[ls];
+      pushRow(
+        ['LOW_STOCK', escapeFormula_(item.sku_id), escapeFormula_(item.name_en), item.available, '', '', '', ''],
+        { bg: '#FFFBEB', fg: '#92400E', weights: { 0: 'bold', 3: 'bold' }, formats: { 3: '0' }, size: 10 }
+      );
+    }
   }
+  pushRow([''], { bg: '#FFFFFF', size: 6 });
+
+  // 5. Handover Tab Legend ("Where Everything Lives")
+  pushRow(['WHERE EVERYTHING LIVES (WORKBOOK GUIDE)'], { bg: '#F1F5F9', fg: '#334155', bold: true, size: 10 });
+  pushRow(
+    ['GREEN TABS', 'Dashboard, Health', 'Read-only live overview & system alerts (auto-refreshes every 5 minutes).', '', '', '', '', ''],
+    { bg: '#DCFCE7', fg: '#166534', weights: { 0: 'bold', 1: 'bold' }, size: 10 }
+  );
+  pushRow(
+    ['BLUE TABS', 'Merch, Announcements, Slots, Photos, Text, Collections, SizeGuides', 'Edit shop content here, then click "Publish Shop Changes" in the sidebar.', '', '', '', '', ''],
+    { bg: '#DBEAFE', fg: '#1E40AF', weights: { 0: 'bold', 1: 'bold' }, size: 10 }
+  );
+  pushRow(
+    ['AMBER TABS', 'PaymentEntries, Handover, AdjustmentRequests, Actions', 'Mobile/offline command fallback (the sidebar writes here automatically).', '', '', '', '', ''],
+    { bg: '#FEF3C7', fg: '#92400E', weights: { 0: 'bold', 1: 'bold' }, size: 10 }
+  );
+  pushRow(
+    ['Raw ledger tabs are hidden to prevent accidental edits. Use View → Hidden sheets if needed for audits.', '', '', '', '', '', '', ''],
+    { bg: '#F8FAFC', fg: '#64748B', size: 9 }
+  );
+
+  // Apply batched writes & formatting
+  if (typeof dash.getDataRange === 'function') {
+    var existingRange = dash.getDataRange();
+    if (existingRange && typeof existingRange.breakApart === 'function') existingRange.breakApart();
+  }
+  if (typeof dash.clearContents === 'function') dash.clearContents();
+
+  var range = dash.getRange(1, 1, rows.length, COLS);
+  range.setValues(rows);
+  if (typeof range.setBackgrounds === 'function') range.setBackgrounds(bgs);
+  if (typeof range.setFontWeights === 'function') range.setFontWeights(weights);
+  if (typeof range.setFontColors === 'function') range.setFontColors(colors);
+  if (typeof range.setFontSizes === 'function') range.setFontSizes(sizes);
+  if (typeof range.setNumberFormats === 'function') range.setNumberFormats(formats);
+  if (typeof range.setHorizontalAlignments === 'function') range.setHorizontalAlignments(aligns);
+  if (typeof range.setWrap === 'function') range.setWrap(true);
+
+  // Merge banner cells cleanly
+  var merges = [
+    [1, 1, 1, 5],
+    [1, 7, 1, 2],
+    [2, 1, 1, 8]
+  ];
+  for (var mg = 0; mg < merges.length; mg++) {
+    var mr = dash.getRange(merges[mg][0], merges[mg][1], merges[mg][2], merges[mg][3]);
+    if (mr && typeof mr.merge === 'function') mr.merge();
+  }
+
+  // Column widths, hidden gridlines, frozen banner
+  var colWidths = [155, 150, 170, 230, 115, 145, 175, 230];
+  if (typeof dash.setColumnWidth === 'function') {
+    for (var cw = 0; cw < colWidths.length; cw++) {
+      dash.setColumnWidth(cw + 1, colWidths[cw]);
+    }
+  }
+  if (typeof dash.setHiddenGridlines === 'function') dash.setHiddenGridlines(true);
+  if (typeof dash.setFrozenRows === 'function') dash.setFrozenRows(2);
+
   protectDashboardSheet_(dash);
 
   return { ok: true, data: summary };

@@ -50,6 +50,19 @@ function createMockSheet(name, initialRows = []) {
   const protections = [];
   let tabColor = null;
   let hidden = false;
+  let hiddenGridlines = false;
+  let frozenRows = 0;
+  const columnWidths = {};
+  const formatting = {
+    backgrounds: null,
+    fontWeights: null,
+    fontColors: null,
+    fontSizes: null,
+    numberFormats: null,
+    alignments: null,
+    wrapped: false,
+    merges: []
+  };
 
   function ensureCell(rIdx, cIdx) {
     while (rows.length <= rIdx) rows.push([]);
@@ -93,6 +106,16 @@ function createMockSheet(name, initialRows = []) {
     hideSheet: () => { hidden = true; },
     showSheet: () => { hidden = false; },
     isSheetHidden: () => hidden,
+    setHiddenGridlines: (v) => { hiddenGridlines = Boolean(v); },
+    isHiddenGridlines: () => hiddenGridlines,
+    setFrozenRows: (n) => { frozenRows = Number(n) || 0; },
+    getFrozenRows: () => frozenRows,
+    setColumnWidth: (c, w) => { columnWidths[c] = w; },
+    getColumnWidths: () => Object.assign({}, columnWidths),
+    _formatting: formatting,
+    getDataRange: () => ({
+      breakApart: () => { formatting.merges.length = 0; }
+    }),
     protect: () => makeProtectionMock(name, 'SHEET', null),
     getProtections: (type) => protections.filter((p) => !type || p._type === type),
     _setEnforceCheck: (fn) => { enforceCheck = fn; },
@@ -106,6 +129,15 @@ function createMockSheet(name, initialRows = []) {
     getRange: (row, col, numRows = 1, numCols = 1) => ({
       protect: () => makeProtectionMock(`${name}:C${col}`, 'RANGE', { startCol: col, endCol: col + numCols - 1 }),
       setFontWeight: () => {},
+      setBackgrounds: (m) => { formatting.backgrounds = m; },
+      setFontWeights: (m) => { formatting.fontWeights = m; },
+      setFontColors: (m) => { formatting.fontColors = m; },
+      setFontSizes: (m) => { formatting.fontSizes = m; },
+      setNumberFormats: (m) => { formatting.numberFormats = m; },
+      setHorizontalAlignments: (m) => { formatting.alignments = m; },
+      setWrap: (v) => { formatting.wrapped = Boolean(v); },
+      merge: () => { formatting.merges.push({ row, col, numRows, numCols }); },
+      breakApart: () => { formatting.merges.length = 0; },
       getValues: () => {
         const out = [];
         for (let r = 0; r < numRows; r++) {

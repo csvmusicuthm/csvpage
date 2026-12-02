@@ -47,9 +47,21 @@ test('AdminUi: Workbook layout, tab colors, hidden raw ledgers, no duplicate Das
   assert.equal(sheetProts[0]._meta().warningOnly, false);
   assert.equal(sheetProts[0]._meta().editors.length, 0);
 
-  // Low #13: Dashboard lists low-stock SKU details (<= 5)
-  const dashFlat = rt.sheets.Dashboard._rawRows.map((r) => r.join('|')).join('\n');
+  // Low #13 & Overview Upgrade: Dashboard lists banner, KPI cards, low-stock SKUs, alerts strip, and handover legend
+  const dashRows = rt.sheets.Dashboard._rawRows;
+  const dashFlat = dashRows.map((r) => r.join('|')).join('\n');
+  assert.equal(dashRows[0][0], 'CSV Music Club Store — Overview');
+  assert.equal(dashRows[0][5], 'OPEN');
+  assert.match(dashRows[0][6], /^Last updated: \d{4}-\d{2}-\d{2} \d{2}:\d{2} MYT$/);
+  assert.match(dashRows[1][0], /CSV Store Admin.*Open Control Panel/);
   assert.match(dashFlat, /LOW_STOCK\|SG-BAG\|Tote Bag\|3/);
+  assert.match(dashFlat, /All clear — no active system alerts/);
+  assert.match(dashFlat, /WHERE EVERYTHING LIVES/);
+  assert.match(dashFlat, /GREEN TABS\|Dashboard, Health/);
+  assert.match(dashFlat, /BLUE TABS\|Merch, Announcements/);
+  assert.match(dashFlat, /AMBER TABS\|PaymentEntries, Handover/);
+  assert.equal(rt.sheets.Dashboard.isHiddenGridlines(), true);
+  assert.equal(rt.sheets.Dashboard.getFrozenRows(), 2);
 
   // onOpen registers CSV Store Admin menu & openAdminSidebar renders safe AdminSidebar.html
   rt.vm.onOpen();
@@ -229,9 +241,13 @@ test('AdminUi (Owner): adminGetWorkspaceState & adminExecuteAction (Treasurer, P
   const cancelRes = rt.vm.adminExecuteAction({ action: 'cancel_order', order_id: ord2.order_id, reason: 'Duplicate', actor: 'President' });
   assert.equal(cancelRes.ok, true);
 
-  // Dashboard refreshed with formula-escaped values
+  // Dashboard refreshed with Overview layout & items summary
   const dashRows = rt.sheets.Dashboard._rawRows;
-  assert.equal(dashRows[0][0], 'CSV Music Club Store — Admin Dashboard');
+  assert.equal(dashRows[0][0], 'CSV Music Club Store — Overview');
+  const dashFlat = dashRows.map((r) => r.join('|')).join('\n');
+  assert.match(dashFlat, /1x Time Tee \(M\)/);
+  assert.ok(rt.sheets.Dashboard._formatting.backgrounds);
+  assert.ok(rt.sheets.Dashboard._formatting.numberFormats);
 
   // Lock contention returns REJECTED (BUSY)
   rt.setLockBusy(true);
@@ -257,4 +273,49 @@ test('AdminUi (Owner): adminGetWorkspaceState & adminExecuteAction (Treasurer, P
     assert.equal(r.ok, false);
     assert.equal(r.error.code, 'UNKNOWN_OP');
   }
+});
+
+test('Dashboard Overview: urgency sorting, KPI card fills, open Health alerts strip, and batched write count', () => {
+  const rt = createPhase1Runtime({ activeUserEmail: 'club-owner@example.com', ownerEmail: 'club-owner@example.com' });
+  seedStandardShop(rt, { teeStock: 10, bagStock: 10 });
+
+  // Create 4 orders in different states/ages:
+  // 1) Awaiting payment (oldest)
+  const { order: ordPending } = createOrder(rt, 'req-ov-pend', { name: 'Pending Buyer', email: 'p@example.com', whatsapp: '012-1000001' });
+  // 2) Ready for pickup (paid)
+  const { order: ordReady } = createOrder(rt, 'req-ov-ready', { name: 'Ready Buyer', email: 'r@example.com', whatsapp: '012-1000002' });
+  const ctx0 = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  rt.vm.recordPayment_(ctx0, { dest_id: 'D1', bank_reference: 'OV-READY', amount_sen: 4500, allocations: [{ order_id: ordReady.order_id, amount_sen: 4500 }] });
+  rt.vm.confirmPayment_(ctx0, { order_id: ordReady.order_id, actor: 'Treasurer' });
+
+  // 3) Awaiting verification (within 2d)
+  const { order: ordVerify, token: tokVerify } = createOrder(rt, 'req-ov-ver', { name: 'Verify Buyer', email: 'v@example.com', whatsapp: '012-1000003' });
+  rt.callPost({ op: 'order.uploadReceipt', order_id: ordVerify.order_id, token: tokVerify, mime_type: 'image/png', file_base64: PNG_B64 });
+
+  // 4) Needs attention (flagged with cancel_requested)
+  const { order: ordFlag, token: tokFlag } = createOrder(rt, 'req-ov-flag', { name: '=SUM(1,2)', email: 'f@example.com', whatsapp: '012-1000004' });
+  rt.callPost({ op: 'order.uploadReceipt', order_id: ordFlag.order_id, token: tokFlag, mime_type: 'image/png', file_base64: PNG_B64 });
+  rt.callPost({ op: 'order.requestCancel', order_id: ordFlag.order_id, token: tokFlag });
+
+  // Open a Health alert
+  rt.vm.upsertHealth_(ctx0, 'test_alert_1', 'worker', 'high', 'Triggers', 'Simulated alert');
+
+  const setValuesBefore = rt.stats.setValuesCalls;
+  const dashRes = rt.vm.refreshDashboard_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  assert.equal(dashRes.ok, true);
+  assert.equal(rt.stats.setValuesCalls - setValuesBefore, 1, 'Dashboard refresh must use a single batched setValues call');
+
+  const rows = rt.sheets.Dashboard._rawRows;
+  // Find table header row and assert urgency order: Needs Attention -> Awaiting Verification -> Ready for Pickup -> Awaiting Payment
+  const headerIdx = rows.findIndex((r) => r[0] === 'Order ID' && r[1] === 'Status');
+  assert.ok(headerIdx >= 8);
+  assert.equal(rows[headerIdx + 1][0], ordFlag.order_id);
+  assert.equal(rows[headerIdx + 1][2], "'=SUM(1,2)");
+  assert.equal(rows[headerIdx + 2][0], ordVerify.order_id);
+  assert.equal(rows[headerIdx + 3][0], ordReady.order_id);
+  assert.equal(rows[headerIdx + 4][0], ordPending.order_id);
+
+  // Open Health alert is surfaced in the Alerts strip
+  const flat = rows.map((r) => r.join('|')).join('\n');
+  assert.match(flat, /HEALTH ALERT \[HIGH\]\|test_alert_1\|Triggers\|Simulated alert/);
 });
