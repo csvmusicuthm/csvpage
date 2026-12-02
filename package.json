@@ -2,6 +2,9 @@
   "name": "csv-phase0-test",
   "version": "0.0.0",
   "private": true,
-  "scripts": { "build": "node scripts/build-photos.cjs" },
+  "scripts": {
+    "build": "node scripts/build-photos.cjs",
+    "test": "node --test tests/phase1/*.test.js"
+  },
   "dependencies": { "sharp": "0.35.5" }
 }

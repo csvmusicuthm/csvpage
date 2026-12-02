@@ -1,0 +1,98 @@
+/**
+ * @fileoverview Public HTTP entrypoints (doGet / doPost), strict buyer operation
+ * whitelist, and HTTP-200 JSON envelope formatting.
+ * Authority: handoff-v4.md Sections 4, 5.6, 5.11; CONTRACT.md.
+ */
+
+function jsonOutput_(payload) {
+  return ContentService
+    .createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function okEnvelope_(data) {
+  return jsonOutput_({ ok: true, data: data });
+}
+
+function errEnvelope_(code, message, detail) {
+  return jsonOutput_({
+    ok: false,
+    error: {
+      code: code,
+      message: message,
+      detail: detail || {}
+    }
+  });
+}
+
+function resultToEnvelope_(res) {
+  if (res && res.ok) return okEnvelope_(res.data);
+  var err = (res && res.error) ? res.error : { code: 'INTERNAL', message: 'Internal error', detail: {} };
+  return errEnvelope_(err.code, err.message, err.detail);
+}
+
+/**
+ * Public GET handler: strictly supports ?op=catalogue only (no lock, no flush).
+ */
+function doGet(e) {
+  try {
+    var params = (e && e.parameter) ? e.parameter : {};
+    var op = String(params.op || '').trim();
+    if (op !== 'catalogue') {
+      return errEnvelope_('UNKNOWN_OP', 'Unsupported GET operation', {});
+    }
+    var ctx = createExecContext_();
+    return okEnvelope_(getPublicCatalogue_(ctx));
+  } catch (_) {
+    return errEnvelope_('INTERNAL', 'Unable to process request', {});
+  }
+}
+
+/**
+ * Public POST handler: strict buyer operation whitelist only (Section 5.6).
+ * Staff/money/recovery operations are NEVER routed here.
+ */
+function doPost(e) {
+  try {
+    var raw = e && e.postData && typeof e.postData.contents === 'string'
+      ? e.postData.contents
+      : '';
+    var body;
+    try {
+      body = JSON.parse(raw);
+    } catch (_) {
+      return errEnvelope_('INVALID_INPUT', 'Malformed JSON request body', {});
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return errEnvelope_('INVALID_INPUT', 'JSON object body required', {});
+    }
+
+    var op = typeof body.op === 'string' ? body.op.trim() : '';
+    var ctx = createExecContext_();
+
+    switch (op) {
+      case 'order.create':
+        return resultToEnvelope_(handleOrderCreate_(ctx, body));
+      case 'order.get':
+        return resultToEnvelope_(handleOrderGet_(ctx, body));
+      case 'order.cancel':
+        return resultToEnvelope_(handleOrderCancel_(ctx, body));
+      case 'order.requestCancel':
+        return resultToEnvelope_(handleOrderRequestCancel_(ctx, body));
+      case 'order.reschedule':
+        return resultToEnvelope_(handleOrderReschedule_(ctx, body));
+      case 'order.find':
+        return resultToEnvelope_(handleOrderFind_(ctx, body));
+      case 'order.uploadReceipt': {
+        var cfg = readConfig_(ctx);
+        var auth = authenticateOrder_(ctx, body.order_id, body.token, cfg);
+        if (!auth.ok) return resultToEnvelope_(auth);
+        return errEnvelope_('INVALID_STATE', 'Receipt upload pipeline is scheduled for Phase 2 integration', {});
+      }
+      default:
+        return errEnvelope_('UNKNOWN_OP', 'Unsupported operation', {});
+    }
+  } catch (_) {
+    return errEnvelope_('INTERNAL', 'Unable to process request', {});
+  }
+}
