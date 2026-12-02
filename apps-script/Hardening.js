@@ -171,7 +171,7 @@ function runRetentionCleanup_(ctx, opts) {
   }
 
   // Phase 1: Delete Drive receipt files (outside ScriptLock unless caller holds lock).
-  var trashedUploadRowIndices = [];
+  var trashedUploadIds = {};
   var errors = [];
   for (var u = 0; u < uploads.length; u++) {
     var up = uploads[u];
@@ -182,7 +182,7 @@ function runRetentionCleanup_(ctx, opts) {
         if (file && !file.isTrashed()) {
           file.setTrashed(true);
         }
-        trashedUploadRowIndices.push({ rowIndex: up._rowIndex, order_id: up.order_id });
+        trashedUploadIds[up.upload_id] = true;
       } catch (err) {
         var msg = String(err && err.message ? err.message : 'DRIVE_DELETE_FAILED');
         errors.push({ order_id: up.order_id, file_id: up.file_id, error: msg });
@@ -198,12 +198,15 @@ function runRetentionCleanup_(ctx, opts) {
     var tlScrubbed = 0;
     var emailScrubbed = 0;
 
-    for (var d = 0; d < trashedUploadRowIndices.length; d++) {
-      updateRowFields_(lctx, 'UploadLog', trashedUploadRowIndices[d].rowIndex, {
-        status: 'deleted_retention',
-        file_id: ''
-      });
-      receiptsDeleted++;
+    var latestUploads = readTable_(lctx, 'UploadLog');
+    for (var d = 0; d < latestUploads.length; d++) {
+      if (trashedUploadIds[latestUploads[d].upload_id]) {
+        updateRowFields_(lctx, 'UploadLog', latestUploads[d]._rowIndex, {
+          status: 'deleted_retention',
+          file_id: ''
+        });
+        receiptsDeleted++;
+      }
     }
 
     var latestOrders = readTable_(lctx, 'Orders');
@@ -312,31 +315,37 @@ function runDailyBackup_(ctx, opts) {
 
   var backupFolderId = ctx.props.BACKUP_FOLDER_ID || ctx.props.TEST_BACKUP_FOLDER_ID || '';
   if (!backupFolderId) {
-    upsertHealth_(ctx, 'backup_error', 'backup', 'high', 'Backups', 'BACKUP_FOLDER_ID not configured');
+    withScriptLock_({ ctx: ctx }, function (lctx) {
+      upsertHealth_(lctx, 'backup_error', 'backup', 'high', 'Backups', 'BACKUP_FOLDER_ID not configured');
+    });
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'BACKUP_FOLDER_ID not configured', detail: {} } };
   }
 
+  var spreadsheetId = ctx.props.SPREADSHEET_ID || (ctx.book && typeof ctx.book.getId === 'function' ? ctx.book.getId() : '');
+  if (!spreadsheetId) {
+    withScriptLock_({ ctx: ctx }, function (lctx) {
+      upsertHealth_(lctx, 'backup_error', 'backup', 'high', 'Backups', 'SPREADSHEET_ID not configured for backup');
+    });
+    return { ok: false, error: { code: 'BACKUP_FAILED', message: 'SPREADSHEET_ID not configured', detail: {} } };
+  }
+
   var maxCopies = Number(cfg.backup_max_copies) > 0 ? Number(cfg.backup_max_copies) : 28;
-  var dateStamp = ctx.nowIso.slice(0, 10);
-  var copyName = 'CSV-Store-Backup-' + dateStamp + '-' + ctx.nowIso.slice(11, 19).replace(/:/g, '');
+  var nowDate = new Date(ctx.nowMs);
+  var dateStamp = formatSheetDate_(nowDate);
+  var timeStamp = formatSheetTime_(nowDate).replace(':', '');
+  var copyName = 'CSV-Store-Backup-' + dateStamp + '-' + timeStamp;
   var createdId = '';
   var prunedCount = 0;
 
   try {
     var folder = DriveApp.getFolderById(backupFolderId);
-    var spreadsheetId = ctx.props.SPREADSHEET_ID || (ctx.book && typeof ctx.book.getId === 'function' ? ctx.book.getId() : '');
-    var copyFile = null;
-    if (spreadsheetId) {
-      var sourceFile = DriveApp.getFileById(String(spreadsheetId));
-      if (sourceFile && typeof sourceFile.makeCopy === 'function') {
-        copyFile = sourceFile.makeCopy(copyName, folder);
-      }
+    var sourceFile = DriveApp.getFileById(String(spreadsheetId));
+    if (!sourceFile || typeof sourceFile.makeCopy !== 'function') {
+      throw new Error('SPREADSHEET_COPY_UNSUPPORTED');
     }
-    if (!copyFile) {
-      copyFile = folder.createFile(copyName + '.json', JSON.stringify({
-        backed_up_at: ctx.nowIso,
-        schema_version: cfg.schema_version || SCHEMA_VERSION_
-      }), 'application/json');
+    var copyFile = sourceFile.makeCopy(copyName, folder);
+    if (!copyFile || !copyFile.getId()) {
+      throw new Error('BACKUP_COPY_FAILED');
     }
     if (typeof copyFile.setSharing === 'function') {
       copyFile.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
@@ -364,12 +373,20 @@ function runDailyBackup_(ctx, opts) {
     }
   } catch (err) {
     var errMsg = String(err && err.message ? err.message : 'BACKUP_FAILED');
-    upsertHealth_(ctx, 'backup_error', 'backup', 'high', 'Backups', errMsg);
-    return { ok: false, error: { code: 'INTERNAL', message: errMsg, detail: {} } };
+    withScriptLock_({ ctx: ctx }, function (lctx) {
+      upsertHealth_(lctx, 'backup_error', 'backup', 'high', 'Backups', errMsg);
+    });
+    return { ok: false, error: { code: 'BACKUP_FAILED', message: errMsg, detail: {} } };
   }
 
-  setConfigValue_(ctx, 'last_backup_at', ctx.nowIso);
-  clearHealth_(ctx, 'backup_error');
+  var lockRes = withScriptLock_({ ctx: ctx }, function (lctx) {
+    setConfigValue_(lctx, 'last_backup_at', lctx.nowIso);
+    clearHealth_(lctx, 'backup_error');
+    return { ok: true };
+  });
+  if (lockRes && lockRes.busy) {
+    return { ok: false, error: { code: 'BUSY', message: 'Backup created but Config update busy', detail: { backup_file_id: createdId } } };
+  }
   return {
     ok: true,
     data: {
@@ -388,6 +405,12 @@ function runDailyBackup_(ctx, opts) {
  * GitHub token expiry (30d warning), and stuck unpublished photos (Section 5.13).
  */
 function evaluateOperationalHealth_(ctx) {
+  if (!ctx.lockHeld) {
+    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+      return evaluateOperationalHealth_(lockedCtx);
+    });
+  }
+
   checkSchemaCompatibility_(ctx);
   var cfg = readConfig_(ctx);
   var orders = readTable_(ctx, 'Orders');
@@ -396,13 +419,26 @@ function evaluateOperationalHealth_(ctx) {
   var healthRows = readTable_(ctx, 'Health');
   var frozenSkus = getIntegrityFrozenSkus_(ctx);
 
+  // Record negative-stock shortages in Health (Section 5.3, 5.13).
+  computeAvailability_(ctx, { orders: orders, recordHealth: true });
+
   var dayMs = 86400000;
   var d3Ms = (cfg.staff_backlog_days || 3) * dayMs;
   var d5Ms = (cfg.reminder_d5_days || 5) * dayMs;
+  var uncollectedDays = cfg.uncollected_warn_days || 30;
 
   var overdueOrderIds = {};
   var paidUncollectedIds = {};
+  var activeOrderFlagKeys = {};
   var pendingReviewCount = 0;
+
+  var trackedOrderFlags = {
+    late_receipt: 'high',
+    unreconciled_payment: 'high',
+    refund_owed: 'high',
+    cancel_requested: 'medium',
+    needs_new_slot: 'medium'
+  };
 
   // Find latest pickup slot end timestamp.
   var maxSlotEndMs = null;
@@ -414,7 +450,7 @@ function evaluateOperationalHealth_(ctx) {
     }
   }
   var uncollectedCutoffMs = maxSlotEndMs !== null
-    ? maxSlotEndMs + (cfg.uncollected_warn_days || 30) * dayMs
+    ? maxSlotEndMs + uncollectedDays * dayMs
     : null;
 
   for (var i = 0; i < orders.length; i++) {
@@ -434,17 +470,32 @@ function evaluateOperationalHealth_(ctx) {
     } else if (eff === 'paid' && uncollectedCutoffMs !== null && ctx.nowMs >= uncollectedCutoffMs) {
       paidUncollectedIds[ord.order_id] = true;
       upsertHealth_(ctx, 'paid_uncollected:' + ord.order_id, 'uncollected', 'medium', ord.order_id,
-        'Paid order uncollected 30+ days past final pickup slot');
+        'Paid order uncollected ' + uncollectedDays + '+ days past final pickup slot');
+    }
+
+    if (!ord.closed_at) {
+      var ordFlags = parseFlags_(ord.flags);
+      for (var flIdx = 0; flIdx < ordFlags.length; flIdx++) {
+        var fl = ordFlags[flIdx];
+        if (trackedOrderFlags[fl]) {
+          var fk = 'order_flag:' + fl + ':' + ord.order_id;
+          activeOrderFlagKeys[fk] = true;
+          upsertHealth_(ctx, fk, 'order_flag', trackedOrderFlags[fl], ord.order_id,
+            'Order ' + ord.order_id + ' has unresolved flag: ' + fl);
+        }
+      }
     }
   }
 
-  // Clear resolved review_backlog & paid_uncollected alerts.
+  // Clear resolved review_backlog, paid_uncollected, and order_flag alerts.
   for (var h = 0; h < healthRows.length; h++) {
     var hr = healthRows[h];
     if (hr.status !== 'open') continue;
     if (hr.alert_key.indexOf('review_backlog:') === 0 && !overdueOrderIds[hr.target]) {
       clearHealth_(ctx, hr.alert_key);
     } else if (hr.alert_key.indexOf('paid_uncollected:') === 0 && !paidUncollectedIds[hr.target]) {
+      clearHealth_(ctx, hr.alert_key);
+    } else if (hr.alert_key.indexOf('order_flag:') === 0 && !activeOrderFlagKeys[hr.alert_key]) {
       clearHealth_(ctx, hr.alert_key);
     }
   }
@@ -480,16 +531,16 @@ function evaluateOperationalHealth_(ctx) {
     clearHealth_(ctx, 'github_token_expiry');
   }
 
-  // Photos stuck unpublished.
+  // Approved photos stuck unpublished (staged, approved, or failed).
   var stuckPhotos = [];
   for (var p = 0; p < photos.length; p++) {
-    if (isTruthyBool_(photos[p].approved) && photos[p].status === 'failed') {
-      stuckPhotos.push(photos[p].file_id);
+    if (isTruthyBool_(photos[p].approved) && photos[p].status !== 'published') {
+      stuckPhotos.push(photos[p].file_id + '(' + (photos[p].status || 'staged') + ')');
     }
   }
   if (stuckPhotos.length > 0) {
     upsertHealth_(ctx, 'photos_stuck_unpublished', 'photos', 'high', 'Photos',
-      'Approved photos failed to publish: ' + stuckPhotos.join(', '));
+      'Approved photos not yet published: ' + stuckPhotos.join(', '));
   } else {
     clearHealth_(ctx, 'photos_stuck_unpublished');
   }
@@ -531,7 +582,7 @@ function buildDailyDigestEmail_(ctx, dateStr) {
   }
 
   var quotaRemaining = MailApp.getRemainingDailyQuota();
-  var dayLabel = dateStr || ctx.nowIso.slice(0, 10);
+  var dayLabel = dateStr || formatSheetDate_(new Date(ctx.nowMs));
   var statusLabel = openAlerts.length === 0 && pauseReasons.length === 0
     ? 'ALL CLEAR'
     : ('ACTION REQUIRED (' + openAlerts.length + ' open alert(s))');
@@ -584,20 +635,36 @@ function sendDailyDigest_(ctx, opts) {
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'No committee_email configured for daily digest', detail: {} } };
   }
 
-  var dateStr = ctx.nowIso.slice(0, 10);
+  var dateStr = formatSheetDate_(new Date(ctx.nowMs));
   var eventRef = options.event_ref || dateStr;
-  var enq = enqueueEmail_(ctx, {
-    order_id: 'SYSTEM',
-    type: 'digest',
-    event_ref: eventRef,
-    recipient_email: recipient
+  var enq = withScriptLock_({ ctx: ctx }, function (lctx) {
+    return enqueueEmail_(lctx, {
+      order_id: 'SYSTEM',
+      type: 'digest',
+      event_ref: eventRef,
+      recipient_email: recipient
+    });
   });
+  if (enq && enq.busy) {
+    return { ok: false, error: { code: 'BUSY', message: 'Server is busy; digest enqueue deferred', detail: {} } };
+  }
 
   var procRes = null;
   if (!options.queueOnly) {
     procRes = processEmailQueue_(ctx);
-    if (procRes && procRes.ok && procRes.data && procRes.data.sent > 0) {
-      setConfigValue_(ctx, 'last_digest_at', ctx.nowIso);
+    // Only stamp last_digest_at when THIS digest message_key actually sent (Medium #5).
+    var emailRows = readTable_(ctx, 'EmailLog');
+    var digestRow = null;
+    for (var i = 0; i < emailRows.length; i++) {
+      if (emailRows[i].message_key === enq.message_key) {
+        digestRow = emailRows[i];
+        break;
+      }
+    }
+    if (digestRow && digestRow.status === 'sent') {
+      withScriptLock_({ ctx: ctx }, function (lctx) {
+        setConfigValue_(lctx, 'last_digest_at', lctx.nowIso);
+      });
     }
   }
 
@@ -614,7 +681,7 @@ function sendDailyDigest_(ctx, opts) {
 }
 
 /**
- * Rotate server_secret by bumping secret_epoch (and optionally setting new_secret in ScriptProperties),
+ * Rotate server_secret by persisting new_secret to ScriptProperties, bumping secret_epoch,
  * logging the rotation, and queueing link_resend for all active non-closed orders (Section 5.6).
  */
 function rotateServerSecret_(ctx, params) {
@@ -624,19 +691,39 @@ function rotateServerSecret_(ctx, params) {
     });
   }
   var p = params || {};
+  var newSecret = typeof p.new_secret === 'string' ? p.new_secret.trim() : '';
+  if (!newSecret || newSecret.length < 16) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_INPUT',
+        message: 'new_secret (minimum 16 characters) is required for secret rotation',
+        detail: {}
+      }
+    };
+  }
+
+  try {
+    var sp = PropertiesService.getScriptProperties();
+    if (!sp || typeof sp.setProperty !== 'function') {
+      throw new Error('ScriptProperties.setProperty unavailable');
+    }
+    sp.setProperty('server_secret', newSecret);
+  } catch (err) {
+    return {
+      ok: false,
+      error: {
+        code: 'SECRET_PERSIST_FAILED',
+        message: 'Failed to persist new server_secret: ' + String(err && err.message ? err.message : err),
+        detail: {}
+      }
+    };
+  }
+  ctx.props.server_secret = newSecret;
+
   var cfg = readConfig_(ctx);
   var prevEpoch = Number(cfg.secret_epoch) || 1;
   var nextEpoch = prevEpoch + 1;
-
-  if (p.new_secret && typeof p.new_secret === 'string') {
-    ctx.props.server_secret = p.new_secret;
-    try {
-      var sp = PropertiesService.getScriptProperties();
-      if (sp && typeof sp.setProperty === 'function') {
-        sp.setProperty('server_secret', p.new_secret);
-      }
-    } catch (_) { /* ignore if read-only mock */ }
-  }
 
   setConfigValue_(ctx, 'secret_epoch', nextEpoch);
   writeTransition_(ctx, {

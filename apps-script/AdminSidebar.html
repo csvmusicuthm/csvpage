@@ -12,6 +12,7 @@
     .result-banner { padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-weight: 600; display: none; }
     .result-banner.applied { display: block; background: #ecfdf5; border: 1px solid #10b981; color: #065f46; }
     .result-banner.rejected { display: block; background: #fef2f2; border: 1px solid #ef4444; color: #991b1b; }
+    .result-banner.queued { display: block; background: #fffbeb; border: 1px solid #f59e0b; color: #92400e; }
     .row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
     .tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
     .tab-btn { padding: 5px 8px; border: 1px solid #d1d5db; background: #fff; border-radius: 4px; cursor: pointer; font-size: 12px; }
@@ -61,7 +62,9 @@
         search: '',
         workspace: null,
         selectedOrderId: null,
-        busy: false
+        busy: false,
+        requestSeq: 0,
+        searchTimer: null
       };
 
       var staffInput = document.getElementById('staffName');
@@ -87,29 +90,74 @@
         return 'RM ' + ((Number(sen) || 0) / 100).toFixed(2);
       }
 
-      function showResult(ok, msg) {
+      function setButtonsDisabled(disabled) {
+        var btns = document.querySelectorAll('button');
+        for (var i = 0; i < btns.length; i++) {
+          btns[i].disabled = Boolean(disabled);
+        }
+      }
+
+      function showResult(mode, msg) {
         var banner = document.getElementById('resultBanner');
-        banner.className = 'result-banner ' + (ok ? 'applied' : 'rejected');
-        banner.textContent = msg || (ok ? 'APPLIED' : 'REJECTED');
+        var cls = mode === true || mode === 'applied' ? 'applied' : (mode === 'queued' ? 'queued' : 'rejected');
+        banner.className = 'result-banner ' + cls;
+        banner.textContent = msg || cls.toUpperCase();
       }
 
       function getActor() {
         return (staffInput.value || '').trim() || 'staff';
       }
 
+      function pollQueuedResult(res, attempt) {
+        if (attempt > 15) {
+          state.busy = false;
+          setButtonsDisabled(false);
+          showResult('queued', 'Still queued in ' + res.tab + ' (check result column in Sheet).');
+          loadWorkspace();
+          return;
+        }
+        setTimeout(function () {
+          google.script.run
+            .withSuccessHandler(function (poll) {
+              if (poll && poll.done) {
+                state.busy = false;
+                setButtonsDisabled(false);
+                showResult(poll.ok ? 'applied' : 'rejected', poll.message);
+                loadWorkspace();
+              } else {
+                pollQueuedResult(res, attempt + 1);
+              }
+            })
+            .withFailureHandler(function (err) {
+              state.busy = false;
+              setButtonsDisabled(false);
+              showResult('rejected', 'REJECTED: ' + (err && err.message ? err.message : 'Poll error'));
+            })
+            .adminPollCommandResult(res.tab, res.row_id, res.payload_hash, res.row_index);
+        }, 2500);
+      }
+
       function runAction(payload) {
         if (state.busy) return;
         state.busy = true;
+        setButtonsDisabled(true);
         payload.actor = getActor();
         google.script.run
           .withSuccessHandler(function (res) {
+            if (res && res.queued) {
+              showResult('queued', res.message || 'Queued for owner worker...');
+              pollQueuedResult(res, 1);
+              return;
+            }
             state.busy = false;
-            showResult(Boolean(res && res.ok), res && res.message ? res.message : 'Done');
+            setButtonsDisabled(false);
+            showResult(Boolean(res && res.ok) ? 'applied' : 'rejected', res && res.message ? res.message : 'Done');
             loadWorkspace();
           })
           .withFailureHandler(function (err) {
             state.busy = false;
-            showResult(false, 'REJECTED: ' + (err && err.message ? err.message : 'Unexpected error'));
+            setButtonsDisabled(false);
+            showResult('rejected', 'REJECTED: ' + (err && err.message ? err.message : 'Unexpected error'));
           })
           .adminExecuteAction(payload);
       }
@@ -148,6 +196,7 @@
           var btn = el('button', 'tab-btn' + (state.queue === d[0] ? ' active' : ''),
             d[1] + ' (' + (counts[d[0]] || 0) + ')');
           btn.type = 'button';
+          btn.disabled = state.busy;
           btn.addEventListener('click', function () {
             state.queue = d[0];
             state.selectedOrderId = null;
@@ -212,6 +261,17 @@
           ' | Due: ' + formatRm(ord.amount_due_sen) +
           ' | Refund Owed: ' + formatRm(ord.refund_owed_sen)));
 
+        if (ord.flags && ord.flags.length > 0) {
+          var flagRow = el('div', null);
+          ord.flags.forEach(function (fl) {
+            flagRow.appendChild(el('span', 'badge warn', fl));
+          });
+          card.appendChild(flagRow);
+        }
+        if (ord.notes) {
+          card.appendChild(el('div', 'muted', 'Notes: ' + ord.notes));
+        }
+
         card.appendChild(el('div', 'section-title', 'Items'));
         (ord.items || []).forEach(function (it) {
           card.appendChild(el('div', 'muted', it.qty + 'x ' + it.name_en + (it.variant_label ? ' (' + it.variant_label + ')' : '') + ' @ ' + formatRm(it.unit_price_sen)));
@@ -243,7 +303,13 @@
         });
         var refInput = el('input'); refInput.placeholder = 'Bank reference (required for payment)';
         var amtInput = el('input'); amtInput.type = 'number'; amtInput.step = '0.01'; amtInput.placeholder = 'Amount RM';
-        amtInput.value = ord.amount_due_sen > 0 ? (ord.amount_due_sen / 100).toFixed(2) : '';
+        if (ord.amount_due_sen > 0) {
+          amtInput.value = (ord.amount_due_sen / 100).toFixed(2);
+        } else if (ord.refund_owed_sen > 0) {
+          amtInput.value = (ord.refund_owed_sen / 100).toFixed(2);
+        } else {
+          amtInput.value = '';
+        }
         var treasReason = el('input'); treasReason.placeholder = 'Reason / Review note';
 
         var treasRow = el('div', 'row');
@@ -316,6 +382,7 @@
         var btnCancel = el('button', 'danger', 'Cancel Order');
         btnCancel.type = 'button';
         btnCancel.addEventListener('click', function () {
+          if (!confirm('Cancel order ' + ord.order_id + '? This releases stock and flags any paid amount for refund.')) return;
           runAction({ action: 'cancel_order', order_id: ord.order_id, reason: adminReason.value });
         });
         adminRow.appendChild(btnReissue);
@@ -324,22 +391,26 @@
         card.appendChild(adminRow);
 
         box.appendChild(card);
+        if (state.busy) setButtonsDisabled(true);
       }
 
       function loadWorkspace() {
+        var seq = ++state.requestSeq;
         google.script.run
           .withSuccessHandler(function (res) {
+            if (seq !== state.requestSeq) return;
             if (res && res.ok) {
               state.workspace = res.data;
               renderBanner();
               renderTabs();
               renderOrders();
             } else {
-              showResult(false, 'REJECTED: Unable to load workspace');
+              showResult('rejected', 'REJECTED: Unable to load workspace');
             }
           })
           .withFailureHandler(function (err) {
-            showResult(false, 'REJECTED: ' + (err && err.message ? err.message : 'Load error'));
+            if (seq !== state.requestSeq) return;
+            showResult('rejected', 'REJECTED: ' + (err && err.message ? err.message : 'Load error'));
           })
           .adminGetWorkspaceState({ queue: state.queue, search: state.search });
       }
@@ -350,11 +421,15 @@
       });
       document.getElementById('pauseBtn').addEventListener('click', function () {
         var currentlyPaused = Boolean(state.workspace && state.workspace.shop && state.workspace.shop.manual_pause);
+        if (!currentlyPaused && !confirm('Pause the shop? New checkouts will be blocked until resumed.')) return;
         runAction({ action: 'set_pause', kind: 'manual_pause', enabled: !currentlyPaused, reason: 'sidebar_toggle' });
       });
       document.getElementById('searchBox').addEventListener('input', function (e) {
         state.search = e.target.value || '';
-        loadWorkspace();
+        if (state.searchTimer) clearTimeout(state.searchTimer);
+        state.searchTimer = setTimeout(function () {
+          loadWorkspace();
+        }, 300);
       });
 
       loadWorkspace();

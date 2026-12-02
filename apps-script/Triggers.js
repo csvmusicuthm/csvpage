@@ -15,35 +15,134 @@ var MANAGED_TRIGGER_HANDLERS_ = [
 ];
 
 /**
+ * Persist a Config key/value under ScriptLock.
+ */
+function setConfigValueLocked_(ctx, key, value) {
+  return withScriptLock_({ ctx: ctx }, function (lctx) {
+    setConfigValue_(lctx, key, value);
+    return { ok: true };
+  });
+}
+
+/**
+ * Execute an isolated trigger step; logs failures to Health under ScriptLock
+ * so a transient Drive/GitHub/Mail failure never aborts subsequent steps.
+ */
+function safeTriggerStep_(ctx, stepName, fn) {
+  var alertKey = 'trigger_step_error:' + stepName;
+  try {
+    var res = fn();
+    if (res && res.busy) {
+      withScriptLock_({ ctx: ctx }, function (lctx) {
+        upsertHealth_(lctx, alertKey, 'worker', 'medium', stepName, 'Step returned BUSY');
+      });
+      return { ok: false, busy: true };
+    }
+    if (res && res.ok === false) {
+      var errText = res.error && res.error.message ? res.error.message : (res.error && res.error.code ? res.error.code : 'STEP_FAILED');
+      withScriptLock_({ ctx: ctx }, function (lctx) {
+        upsertHealth_(lctx, alertKey, 'worker', 'high', stepName, errText);
+      });
+      return { ok: false, result: res };
+    }
+    withScriptLock_({ ctx: ctx }, function (lctx) {
+      clearHealth_(lctx, alertKey);
+    });
+    return { ok: true, result: res };
+  } catch (err) {
+    var msg = String(err && err.message ? err.message : 'STEP_THREW');
+    try {
+      withScriptLock_({ ctx: ctx }, function (lctx) {
+        upsertHealth_(lctx, alertKey, 'worker', 'high', stepName, msg);
+      });
+    } catch (_) { /* avoid masking isolation */ }
+    return { ok: false, error: msg };
+  }
+}
+
+/**
  * Scheduled 5-minute worker: recovery, command sweep, orphan receipt cleanup,
- * email reconciler + queue processor, destination & tab integrity, and Health.
+ * photo publisher, email reconciler + queue processor, destination & tab integrity,
+ * Health evaluation, and Dashboard refresh.
  */
 function triggerSweepAndReconcile() {
   var ctx = createExecContext_();
   var compat = checkSchemaCompatibility_(ctx);
   if (!compat.ok) return compat;
 
-  var rec = runRecovery_(ctx);
-  if (rec && rec.ok !== false) setConfigValue_(ctx, 'last_recovery_run_at', ctx.nowIso);
+  var steps = {};
 
-  var sweep = sweepCommands_(ctx);
-  if (sweep && sweep.ok) setConfigValue_(ctx, 'last_sweep_run_at', ctx.nowIso);
+  var recStep = safeTriggerStep_(ctx, 'runRecovery', function () {
+    return runRecovery_(ctx);
+  });
+  steps.runRecovery = recStep.ok;
+  if (recStep.ok) setConfigValueLocked_(ctx, 'last_recovery_run_at', ctx.nowIso);
 
-  reconcileOrphanReceipts_(ctx);
+  var sweepStep = safeTriggerStep_(ctx, 'sweepCommands', function () {
+    return sweepCommands_(ctx);
+  });
+  steps.sweepCommands = sweepStep.ok;
+  if (sweepStep.ok) setConfigValueLocked_(ctx, 'last_sweep_run_at', ctx.nowIso);
 
-  var emailRec = reconcileEmails_(ctx);
-  if (emailRec && emailRec.ok) setConfigValue_(ctx, 'last_email_reconciler_run_at', ctx.nowIso);
+  var orphanStep = safeTriggerStep_(ctx, 'reconcileOrphanReceipts', function () {
+    return reconcileOrphanReceipts_(ctx);
+  });
+  steps.reconcileOrphanReceipts = orphanStep.ok;
 
-  processEmailQueue_(ctx);
-  verifyDestinationsIntegrity_(ctx);
-  checkSystemTabIntegrity_(ctx);
-  evaluateOperationalHealth_(ctx);
-  setConfigValue_(ctx, 'last_worker_run_at', ctx.nowIso);
+  if (ctx.props.GITHUB_REPO && ctx.props.GITHUB_TOKEN && ctx.props.PHOTO_STAGING_FOLDER_ID && typeof syncPhotos_ === 'function') {
+    var photoStep = safeTriggerStep_(ctx, 'syncPhotos', function () {
+      return syncPhotos_(ctx);
+    });
+    steps.syncPhotos = photoStep.ok;
+  } else {
+    steps.syncPhotos = 'skipped_unconfigured';
+  }
+
+  var emailRecStep = safeTriggerStep_(ctx, 'reconcileEmails', function () {
+    return reconcileEmails_(ctx);
+  });
+  steps.reconcileEmails = emailRecStep.ok;
+  if (emailRecStep.ok) setConfigValueLocked_(ctx, 'last_email_reconciler_run_at', ctx.nowIso);
+
+  var emailProcStep = safeTriggerStep_(ctx, 'processEmailQueue', function () {
+    return processEmailQueue_(ctx);
+  });
+  steps.processEmailQueue = emailProcStep.ok;
+
+  var destStep = safeTriggerStep_(ctx, 'verifyDestinationsIntegrity', function () {
+    return withScriptLock_({ ctx: ctx }, function (lctx) {
+      return verifyDestinationsIntegrity_(lctx);
+    });
+  });
+  steps.verifyDestinationsIntegrity = destStep.ok;
+
+  var tabStep = safeTriggerStep_(ctx, 'checkSystemTabIntegrity', function () {
+    return withScriptLock_({ ctx: ctx }, function (lctx) {
+      return checkSystemTabIntegrity_(lctx);
+    });
+  });
+  steps.checkSystemTabIntegrity = tabStep.ok;
+
+  var healthStep = safeTriggerStep_(ctx, 'evaluateOperationalHealth', function () {
+    return evaluateOperationalHealth_(ctx);
+  });
+  steps.evaluateOperationalHealth = healthStep.ok;
+
+  if (recStep.ok && emailRecStep.ok) {
+    setConfigValueLocked_(ctx, 'last_worker_run_at', ctx.nowIso);
+  }
 
   if (typeof refreshDashboard_ === 'function') {
-    try { refreshDashboard_(ctx); } catch (_) { /* non-fatal */ }
+    var dashStep = safeTriggerStep_(ctx, 'refreshDashboard', function () {
+      return refreshDashboard_(ctx);
+    });
+    steps.refreshDashboard = dashStep.ok;
   }
-  return { ok: true };
+
+  return {
+    ok: recStep.ok && emailRecStep.ok,
+    steps: steps
+  };
 }
 
 /**
@@ -54,10 +153,15 @@ function triggerPersistExpired() {
   var compat = checkSchemaCompatibility_(ctx);
   if (!compat.ok) return compat;
 
-  var exp = persistExpiredOrders_(ctx);
-  if (exp && exp.ok) setConfigValue_(ctx, 'last_expiry_run_at', ctx.nowIso);
-  evaluateOrderClosures_(ctx);
-  return { ok: true };
+  var expStep = safeTriggerStep_(ctx, 'persistExpiredOrders', function () {
+    return persistExpiredOrders_(ctx);
+  });
+  if (expStep.ok) setConfigValueLocked_(ctx, 'last_expiry_run_at', ctx.nowIso);
+
+  var closeStep = safeTriggerStep_(ctx, 'evaluateOrderClosures', function () {
+    return evaluateOrderClosures_(ctx);
+  });
+  return { ok: expStep.ok && closeStep.ok };
 }
 
 /**
@@ -94,7 +198,22 @@ function triggerDailyDigest() {
  * Installable onEdit trigger entrypoint for staff command tabs (Section 5.12).
  */
 function triggerOnEdit(e) {
+  var ctx = createExecContext_();
+  var compat = checkSchemaCompatibility_(ctx);
+  if (!compat.ok) return compat;
   handleStaffEdit_(e);
+  return { ok: true };
+}
+
+/**
+ * Helper: configure a daily time-based trigger in Asia/Kuala_Lumpur (MYT).
+ */
+function createDailyMytTrigger_(handlerName, hour) {
+  var b = ScriptApp.newTrigger(handlerName).timeBased().everyDays(1).atHour(hour);
+  if (typeof b.inTimezone === 'function') {
+    b = b.inTimezone('Asia/Kuala_Lumpur');
+  }
+  b.create();
 }
 
 /**
@@ -115,19 +234,28 @@ function installTriggers_(ctx) {
 
   ScriptApp.newTrigger('triggerSweepAndReconcile').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('triggerPersistExpired').timeBased().everyMinutes(15).create();
-  ScriptApp.newTrigger('triggerDailyBackup').timeBased().everyDays(1).atHour(3).create();
-  ScriptApp.newTrigger('triggerRetentionCleanup').timeBased().everyDays(1).atHour(4).create();
-  ScriptApp.newTrigger('triggerDailyDigest').timeBased().everyDays(1).atHour(8).create();
+  createDailyMytTrigger_('triggerDailyBackup', 3);
+  createDailyMytTrigger_('triggerRetentionCleanup', 4);
+  createDailyMytTrigger_('triggerDailyDigest', 8);
+
+  var installed = [
+    'triggerSweepAndReconcile',
+    'triggerPersistExpired',
+    'triggerDailyBackup',
+    'triggerRetentionCleanup',
+    'triggerDailyDigest'
+  ];
 
   if (c.book) {
     ScriptApp.newTrigger('triggerOnEdit').forSpreadsheet(c.book).onEdit().create();
+    installed.push('triggerOnEdit');
   }
 
   return {
     ok: true,
     data: {
       deleted_previous: deleted,
-      installed: MANAGED_TRIGGER_HANDLERS_.slice()
+      installed: installed
     }
   };
 }

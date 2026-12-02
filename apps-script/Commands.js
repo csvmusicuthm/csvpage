@@ -118,9 +118,32 @@ function dispatchCapturedCommand_(ctx, tabName, payload) {
       case 'confirm_payment': return confirmPayment_(ctx, { order_id: oid, actor: actor, reason: actReason });
       case 'reject_receipt': return rejectReceipt_(ctx, { order_id: oid, actor: actor, reason: actReason });
       case 'mark_reviewed': return markReviewed_(ctx, { order_id: oid, actor: actor, note: actReason });
-      case 'reinstate': return reinstateOrder_(ctx, { order_id: oid, target_status: targetVal || 'pending_payment', actor: actor, reason: actReason });
-      case 'cancel': return committeeCancel_(ctx, { order_id: oid, actor: actor, reason: actReason });
-      case 'reissue_link': return reissueLink_(ctx, { order_id: oid, actor: actor, reason: actReason });
+      case 'reinstate':
+      case 'reinstate_order':
+        return reinstateOrder_(ctx, { order_id: oid, target_status: targetVal || 'pending_payment', actor: actor, reason: actReason });
+      case 'cancel':
+      case 'cancel_order':
+        return committeeCancel_(ctx, { order_id: oid, actor: actor, reason: actReason });
+      case 'reissue_link': {
+        var rLink = reissueLink_(ctx, { order_id: oid, actor: actor, reason: actReason });
+        if (rLink && rLink.ok && typeof enqueueEmail_ === 'function') {
+          var ordForLink = readTable_(ctx, 'Orders').find(function (o) { return o.order_id === oid; });
+          if (ordForLink && ordForLink.email_norm) {
+            enqueueEmail_(ctx, {
+              order_id: oid,
+              type: 'link_resend',
+              event_ref: generateId_('LR'),
+              instructions_version: ordForLink.instructions_version,
+              token_version: rLink.data.token_version,
+              recipient_email: ordForLink.email_norm
+            });
+          }
+        }
+        if (rLink && rLink.ok && rLink.data) {
+          return { ok: true, data: { order_id: oid, token_version: rLink.data.token_version } };
+        }
+        return rLink;
+      }
       case 'reissue_instructions': return reissueInstructions_(ctx, { order_id: oid, actor: actor, reason: actReason });
       case 'withdraw_destination': return withdrawDestination_(ctx, { dest_id: targetVal, actor: actor, reason: actReason });
       case 'assign_slot': return assignSlot_(ctx, { order_id: oid, slot_id: targetVal, actor: actor, reason: actReason });
@@ -128,9 +151,13 @@ function dispatchCapturedCommand_(ctx, tabName, payload) {
       case 'void_entry': return targetVal.indexOf('TXN-') === 0
         ? voidEntry_(ctx, { txn_id: targetVal, reason: actReason, recorded_by: actor })
         : voidEntry_(ctx, { alloc_id: targetVal, reason: actReason, recorded_by: actor });
-      case 'pause': return setPause_(ctx, { kind: targetVal || 'manual_pause', enabled: true });
-      case 'resume': return setPause_(ctx, { kind: targetVal || 'manual_pause', enabled: false });
-      case 'publish': return publishSnapshot_(ctx);
+      case 'pause': return setPause_(ctx, { kind: targetVal || 'manual_pause', enabled: true, actor: actor, reason: actReason });
+      case 'resume': return setPause_(ctx, { kind: targetVal || 'manual_pause', enabled: false, actor: actor, reason: actReason });
+      case 'publish':
+      case 'publish_changes':
+        return publishSnapshot_(ctx);
+      case 'sync_photos':
+        return { ok: true, data: { sync_photos_requested: true } };
       default: return { ok: false, error: { code: 'INVALID_INPUT', message: 'Unknown action: ' + act, detail: {} } };
     }
   }
@@ -155,9 +182,13 @@ function findRowIndexByRowId_(ctx, tabName, rowId) {
  */
 function sweepCommands_(ctx) {
   if (!ctx.lockHeld) {
-    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+    var sweepRes = withScriptLock_({ ctx: ctx }, function (lockedCtx) {
       return sweepCommands_(lockedCtx);
     });
+    if (sweepRes && sweepRes.ok && sweepRes.data && sweepRes.data.sync_photos_requested && typeof syncPhotos_ === 'function') {
+      sweepRes.data.sync_photos_result = syncPhotos_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
+    }
+    return sweepRes;
   }
 
   var existingLogs = readTable_(ctx, 'CommandLog');
@@ -166,7 +197,7 @@ function sweepCommands_(ctx) {
     logByTabRow[existingLogs[l].tab_name + ':' + existingLogs[l].row_id] = existingLogs[l];
   }
 
-  var summary = { applied: 0, rejected: 0, tampered: 0, skipped_draft: 0 };
+  var summary = { applied: 0, rejected: 0, tampered: 0, skipped_draft: 0, sync_photos_requested: false };
 
   for (var t = 0; t < STAFF_COMMAND_TABS_.length; t++) {
     var tabName = STAFF_COMMAND_TABS_[t];
@@ -216,6 +247,9 @@ function sweepCommands_(ctx) {
       logByTabRow[logKey] = { command_id: cmdId, payload_hash: canon.hash, status: 'captured' };
 
       var res = dispatchCapturedCommand_(ctx, tabName, canon.payload);
+      if (res && res.ok && res.data && res.data.sync_photos_requested) {
+        summary.sync_photos_requested = true;
+      }
       var status = (res && res.ok) ? 'applied' : 'rejected';
       var msg = (res && res.ok)
         ? 'APPLIED'

@@ -48,41 +48,64 @@ function assertUniqueGlobals(files) {
 function createMockSheet(name, initialRows = []) {
   const rows = initialRows.map((r) => r.slice());
   const protections = [];
+  let tabColor = null;
+  let hidden = false;
 
   function ensureCell(rIdx, cIdx) {
     while (rows.length <= rIdx) rows.push([]);
     while (rows[rIdx].length <= cIdx) rows[rIdx].push('');
   }
 
-  function makeProtectionMock(desc = '') {
+  function makeProtectionMock(desc = '', type = 'SHEET', colRange = null) {
     let editors = ['editor@example.com'];
     let warningOnly = false;
     let description = desc;
     const p = {
+      _type: type,
+      _colRange: colRange,
       setDescription: (d) => { description = d; return p; },
       setWarningOnly: (w) => { warningOnly = w; return p; },
       getEditors: () => editors.slice(),
       removeEditors: (list) => { editors = editors.filter((e) => !list.includes(e)); return p; },
-      _meta: () => ({ description, editors, warningOnly })
+      remove: () => {
+        const idx = protections.indexOf(p);
+        if (idx !== -1) protections.splice(idx, 1);
+      },
+      _meta: () => ({ description, editors, warningOnly, type, colRange })
     };
     protections.push(p);
     return p;
   }
+
+  let enforceCheck = null;
 
   return {
     getName: () => name,
     getLastRow: () => rows.length,
     getMaxRows: () => Math.max(rows.length, 1000),
     getLastColumn: () => rows.reduce((max, r) => Math.max(max, r.length), 0),
-    protect: () => makeProtectionMock(name),
+    clearContents: () => {
+      if (enforceCheck) enforceCheck(name, 1, 1);
+      rows.length = 0;
+    },
+    setTabColor: (c) => { tabColor = c; },
+    getTabColor: () => tabColor,
+    hideSheet: () => { hidden = true; },
+    showSheet: () => { hidden = false; },
+    isSheetHidden: () => hidden,
+    protect: () => makeProtectionMock(name, 'SHEET', null),
+    getProtections: (type) => protections.filter((p) => !type || p._type === type),
+    _setEnforceCheck: (fn) => { enforceCheck = fn; },
     _protections: protections,
     deleteRow: (row1Based) => {
+      if (enforceCheck) enforceCheck(name, 1, 1);
       if (row1Based >= 1 && row1Based <= rows.length) {
         rows.splice(row1Based - 1, 1);
       }
     },
     getRange: (row, col, numRows = 1, numCols = 1) => ({
-      protect: () => makeProtectionMock(`${name}:C${col}`),
+      protect: () => makeProtectionMock(`${name}:C${col}`, 'RANGE', { startCol: col, endCol: col + numCols - 1 }),
+      setFontWeight: () => {},
       getValues: () => {
         const out = [];
         for (let r = 0; r < numRows; r++) {
@@ -97,6 +120,7 @@ function createMockSheet(name, initialRows = []) {
         return out;
       },
       setValues: (matrix) => {
+        if (enforceCheck) enforceCheck(name, col, col + numCols - 1);
         for (let r = 0; r < matrix.length; r++) {
           for (let c = 0; c < matrix[r].length; c++) {
             ensureCell(row - 1 + r, col - 1 + c);
@@ -105,6 +129,7 @@ function createMockSheet(name, initialRows = []) {
         }
       },
       setValue: (val) => {
+        if (enforceCheck) enforceCheck(name, col, col);
         ensureCell(row - 1, col - 1);
         rows[row - 1][col - 1] = val;
       }
@@ -135,6 +160,8 @@ function createPhase1Runtime(opts = {}) {
     lockHeldNow: false,
     driveReadsInsideLock: 0,
     driveWritesInsideLock: 0,
+    mailSendsInsideLock: 0,
+    urlFetchInsideLock: 0,
     flushCalls: 0
   };
 
@@ -155,6 +182,7 @@ function createPhase1Runtime(opts = {}) {
     SPREADSHEET_ID: 'TEST_SHEET_ID',
     RECEIPT_FOLDER_ID: 'TEST_RECEIPT_FOLDER_ID',
     PHOTO_STAGING_FOLDER_ID: 'TEST_PHOTO_STAGING_FOLDER_ID',
+    BACKUP_FOLDER_ID: 'TEST_BACKUP_FOLDER_ID',
     GITHUB_REPO: 'FubDuck88/csvtestpage',
     GITHUB_TOKEN: 'ghp_test_token_never_used_in_prod',
     SITE_ORIGIN: 'https://csvtestpage.pages.dev'
@@ -163,7 +191,8 @@ function createPhase1Runtime(opts = {}) {
   const driveFiles = new Map();
   const driveFolders = new Map([
     ['TEST_RECEIPT_FOLDER_ID', []],
-    ['TEST_PHOTO_STAGING_FOLDER_ID', []]
+    ['TEST_PHOTO_STAGING_FOLDER_ID', []],
+    ['TEST_BACKUP_FOLDER_ID', []]
   ]);
   const sentEmails = [];
   let mailQuota = opts.mailQuota !== undefined ? opts.mailQuota : 90;
@@ -171,6 +200,13 @@ function createPhase1Runtime(opts = {}) {
   let activeUserEmail = opts.activeUserEmail || 'editor@example.com';
   const ghRepoFiles = new Map();
   let driveWriteFail = false;
+  let driveDeleteFail = false;
+  let setPropertyFail = false;
+  let enforceProtections = Boolean(opts.enforceProtections);
+  const triggers = [];
+  const uiMenus = [];
+  const uiAlerts = [];
+  let lastSidebarHtml = null;
 
   function makeDriveFileMock(id, name, bytes, mime) {
     let trashed = false;
@@ -182,9 +218,23 @@ function createPhase1Runtime(opts = {}) {
       getDateCreated: () => new FakeDate(createdAtMs),
       setSharing: (acc) => { sharing = acc; },
       getSharingAccess: () => sharing,
-      setTrashed: (t) => { trashed = Boolean(t); },
+      setTrashed: (t) => {
+        if (stats.lockHeldNow) stats.driveWritesInsideLock++;
+        if (driveDeleteFail) throw new Error('DRIVE_DELETE_ERR');
+        trashed = Boolean(t);
+      },
       isTrashed: () => trashed,
       getMimeType: () => mime,
+      makeCopy: (copyName, destFolder) => {
+        if (stats.lockHeldNow) stats.driveWritesInsideLock++;
+        if (driveWriteFail) throw new Error('DRIVE_COPY_ERR');
+        const copyId = 'DRV-' + crypto.randomUUID().slice(0, 8);
+        const copyFile = makeDriveFileMock(copyId, copyName, bytes, mime);
+        if (destFolder && typeof destFolder._pushFile === 'function') {
+          destFolder._pushFile(copyFile);
+        }
+        return copyFile;
+      },
       getBlob: () => ({
         getContentType: () => mime,
         getBytes: () => bytes.slice()
@@ -193,6 +243,7 @@ function createPhase1Runtime(opts = {}) {
     driveFiles.set(id, f);
     return f;
   }
+  makeDriveFileMock('TEST_SHEET_ID', 'CSV-Store-Sheet', [123, 125], 'application/vnd.google-apps.spreadsheet');
   makeDriveFileMock('QR-FILE-1', 'qr.png', [137, 80, 78, 71], 'image/png');
   makeDriveFileMock('STAGED-PHOTO-1', 'tee.jpg', [255, 216, 255, 224], 'image/jpeg');
   makeDriveFileMock('STAGED-PHOTO-2', 'tee-v2.jpg', [255, 216, 255, 224], 'image/jpeg');
@@ -202,8 +253,29 @@ function createPhase1Runtime(opts = {}) {
   let lockFailCount = Number(opts.lockFailCount || 0);
   let flushShouldThrow = false;
 
+  const sheetOrder = [];
+  let activeSheet = null;
   const spreadsheetMock = {
+    getId: () => scriptProperties.SPREADSHEET_ID || 'TEST_SHEET_ID',
     getOwner: () => ({ getEmail: () => ownerEmail }),
+    insertSheet: (name, index) => {
+      const s = createMockSheet(name, []);
+      s._setEnforceCheck(checkProtection);
+      sheetsMap[name] = s;
+      const idx = typeof index === 'number' ? Math.max(0, Math.min(index, sheetOrder.length)) : sheetOrder.length;
+      sheetOrder.splice(idx, 0, name);
+      return spreadsheetMock.getSheetByName(name);
+    },
+    setActiveSheet: (s) => { activeSheet = s; },
+    moveActiveSheet: (pos1Based) => {
+      if (!activeSheet) return;
+      const name = activeSheet.getName();
+      const oldIdx = sheetOrder.indexOf(name);
+      if (oldIdx !== -1) sheetOrder.splice(oldIdx, 1);
+      const targetIdx = Math.max(0, Math.min(pos1Based - 1, sheetOrder.length));
+      sheetOrder.splice(targetIdx, 0, name);
+    },
+    _getSheetOrder: () => sheetOrder.slice(),
     getSheetByName: (name) => {
       stats.getSheetByNameCalls++;
       const s = sheetsMap[name] || null;
@@ -245,14 +317,72 @@ function createPhase1Runtime(opts = {}) {
     Intl,
     __P1_CRASH_HOOK__: null,
     SpreadsheetApp: {
+      ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
       openById: () => {
         stats.openByIdCalls++;
         return spreadsheetMock;
       },
       getActiveSpreadsheet: () => spreadsheetMock,
+      getUi: () => ({
+        createMenu: (title) => {
+          const menu = { title, items: [] };
+          const builder = {
+            addItem: (label, fn) => { menu.items.push({ label, fn }); return builder; },
+            addToUi: () => { uiMenus.push(menu); }
+          };
+          return builder;
+        },
+        showSidebar: (htmlOutput) => {
+          lastSidebarHtml = htmlOutput;
+        },
+        alert: (msg) => {
+          uiAlerts.push(String(msg));
+        }
+      }),
       flush: () => {
         stats.flushCalls++;
         if (flushShouldThrow) throw new Error('FLUSH_FAILED');
+      }
+    },
+    HtmlService: {
+      createHtmlOutputFromFile: (name) => {
+        const htmlPath = path.join(APPS_SCRIPT_DIR, `${name}.html`);
+        const content = fs.readFileSync(htmlPath, 'utf8');
+        let title = name;
+        let width = 300;
+        const out = {
+          setTitle: (t) => { title = t; return out; },
+          setWidth: (w) => { width = w; return out; },
+          getContent: () => content,
+          getTitle: () => title,
+          getWidth: () => width
+        };
+        return out;
+      }
+    },
+    ScriptApp: {
+      getProjectTriggers: () => triggers.slice(),
+      deleteTrigger: (t) => {
+        const idx = triggers.indexOf(t);
+        if (idx !== -1) triggers.splice(idx, 1);
+      },
+      newTrigger: (handlerName) => {
+        const meta = { handler: handlerName, kind: 'unknown', everyMinutes: null, everyDays: null, atHour: null, timezone: null, spreadsheetId: null };
+        const tObj = {
+          getHandlerFunction: () => meta.handler,
+          _meta: () => Object.assign({}, meta)
+        };
+        const builder = {
+          timeBased: () => { meta.kind = 'time'; return builder; },
+          everyMinutes: (m) => { meta.everyMinutes = m; return builder; },
+          everyDays: (d) => { meta.everyDays = d; return builder; },
+          atHour: (h) => { meta.atHour = h; return builder; },
+          inTimezone: (tz) => { meta.timezone = tz; return builder; },
+          forSpreadsheet: (book) => { meta.kind = 'spreadsheet'; meta.spreadsheetId = book && book.getId ? book.getId() : ''; return builder; },
+          onEdit: () => { meta.event = 'onEdit'; return builder; },
+          create: () => { triggers.push(tObj); return tObj; }
+        };
+        return builder;
       }
     },
     PropertiesService: {
@@ -261,7 +391,11 @@ function createPhase1Runtime(opts = {}) {
           stats.getPropertiesCalls++;
           return Object.assign({}, scriptProperties);
         },
-        getProperty: (k) => (Object.prototype.hasOwnProperty.call(scriptProperties, k) ? scriptProperties[k] : null)
+        getProperty: (k) => (Object.prototype.hasOwnProperty.call(scriptProperties, k) ? scriptProperties[k] : null),
+        setProperty: (k, v) => {
+          if (setPropertyFail) throw new Error('SET_PROPERTY_FAILED');
+          scriptProperties[k] = String(v);
+        }
       })
     },
     LockService: {
@@ -347,6 +481,10 @@ function createPhase1Runtime(opts = {}) {
         return driveFiles.get(id) || makeDriveFileMock(id, id, [137, 80, 78, 71], 'image/png');
       },
       getFolderById: (folderId) => ({
+        _pushFile: (f) => {
+          if (!driveFolders.has(folderId)) driveFolders.set(folderId, []);
+          driveFolders.get(folderId).push(f);
+        },
         createFile: (nameOrBlob, bytes, mime) => {
           if (stats.lockHeldNow) stats.driveWritesInsideLock++;
           if (driveWriteFail) throw new Error('DRIVE_WRITE_ERR');
@@ -365,6 +503,7 @@ function createPhase1Runtime(opts = {}) {
           return f;
         },
         getFiles: () => {
+          if (stats.lockHeldNow) stats.driveReadsInsideLock++;
           const list = (driveFolders.get(folderId) || []).slice();
           let idx = 0;
           return {
@@ -377,6 +516,7 @@ function createPhase1Runtime(opts = {}) {
     MailApp: {
       getRemainingDailyQuota: () => mailQuota,
       sendEmail: (msg) => {
+        if (stats.lockHeldNow) stats.mailSendsInsideLock++;
         if (mailQuota <= 0) throw new Error('QUOTA_EXCEEDED');
         mailQuota--;
         sentEmails.push(msg);
@@ -384,6 +524,7 @@ function createPhase1Runtime(opts = {}) {
     },
     UrlFetchApp: {
       fetch: (url, fetchOpts = {}) => {
+        if (stats.lockHeldNow) stats.urlFetchInsideLock++;
         const method = String(fetchOpts.method || 'get').toLowerCase();
         if (url.startsWith('https://api.github.com/repos/')) {
           const pathPart = url.split('/contents/')[1];
@@ -420,9 +561,31 @@ function createPhase1Runtime(opts = {}) {
     vm.runInContext(code, sandbox, { filename: `apps-script/${file}` });
   }
 
+  function checkProtection(tabName, startCol, endCol) {
+    if (!enforceProtections) return;
+    if (String(activeUserEmail).toLowerCase() === String(ownerEmail).toLowerCase()) return;
+    const sh = sheetsMap[tabName];
+    if (!sh) return;
+    const prots = sh.getProtections();
+    for (const p of prots) {
+      const m = p._meta();
+      if (m.warningOnly) continue;
+      if (m.type === 'SHEET') {
+        throw new Error(`PROTECTION_DENIED: ${tabName} is protected from editor ${activeUserEmail}`);
+      }
+      if (m.type === 'RANGE' && m.colRange) {
+        if (startCol <= m.colRange.endCol && endCol >= m.colRange.startCol) {
+          throw new Error(`PROTECTION_DENIED: ${tabName} cols ${startCol}-${endCol} protected from editor ${activeUserEmail}`);
+        }
+      }
+    }
+  }
+
   const schemas = sandbox.TAB_SCHEMAS_;
   for (const [tabName, headers] of Object.entries(schemas)) {
     sheetsMap[tabName] = createMockSheet(tabName, [headers.slice()]);
+    sheetsMap[tabName]._setEnforceCheck(checkProtection);
+    sheetOrder.push(tabName);
   }
 
   return {
@@ -438,11 +601,19 @@ function createPhase1Runtime(opts = {}) {
     setLockFailCount: (n) => { lockFailCount = Number(n); },
     setFlushThrow: (v) => { flushShouldThrow = Boolean(v); },
     setDriveWriteFail: (v) => { driveWriteFail = Boolean(v); },
+    setDriveDeleteFail: (v) => { driveDeleteFail = Boolean(v); },
+    setPropertyFail: (v) => { setPropertyFail = Boolean(v); },
+    setEnforceProtections: (v) => { enforceProtections = Boolean(v); },
     setMailQuota: (n) => { mailQuota = Number(n); },
     setActiveUserEmail: (e) => { activeUserEmail = e; },
     getSentEmails: () => sentEmails.slice(),
     getDriveFolderFiles: (fid = 'TEST_RECEIPT_FOLDER_ID') => (driveFolders.get(fid) || []).slice(),
     getGhRepoFiles: () => ghRepoFiles,
+    getTriggers: () => triggers.map((t) => t._meta()),
+    getUiMenus: () => uiMenus.slice(),
+    getUiAlerts: () => uiAlerts.slice(),
+    getLastSidebarHtml: () => lastSidebarHtml,
+    getSheetOrder: () => sheetOrder.slice(),
     clearCache: () => { cacheStore.clear(); },
     callGet: (op) => {
       const out = sandbox.doGet({ parameter: { op } });

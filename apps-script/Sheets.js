@@ -556,15 +556,21 @@ function setConfigValue_(ctx, key, value) {
 
 /**
  * Verify Sheet schema_version falls within SUPPORTED_SCHEMA_RANGE_ (Section 5.13).
+ * When opts.readOnly is true, validates without writing to the protected Health tab.
  */
-function checkSchemaCompatibility_(ctx) {
+function checkSchemaCompatibility_(ctx, opts) {
+  var options = opts || {};
   var cfg = readConfig_(ctx);
   var ver = Number(cfg.schema_version);
   var ok = Number.isInteger(ver) && ver >= SUPPORTED_SCHEMA_RANGE_.min && ver <= SUPPORTED_SCHEMA_RANGE_.max;
   if (!ok) {
-    upsertHealth_(ctx, 'schema_incompatible', 'schema', 'critical', 'Config',
-      'Sheet schema_version ' + cfg.schema_version + ' outside supported range [' +
-      SUPPORTED_SCHEMA_RANGE_.min + ', ' + SUPPORTED_SCHEMA_RANGE_.max + ']');
+    if (!options.readOnly) {
+      withScriptLock_({ ctx: ctx }, function (lctx) {
+        upsertHealth_(lctx, 'schema_incompatible', 'schema', 'critical', 'Config',
+          'Sheet schema_version ' + cfg.schema_version + ' outside supported range [' +
+          SUPPORTED_SCHEMA_RANGE_.min + ', ' + SUPPORTED_SCHEMA_RANGE_.max + ']');
+      });
+    }
     return {
       ok: false,
       error: {
@@ -574,7 +580,11 @@ function checkSchemaCompatibility_(ctx) {
       }
     };
   }
-  clearHealth_(ctx, 'schema_incompatible');
+  if (!options.readOnly) {
+    withScriptLock_({ ctx: ctx }, function (lctx) {
+      clearHealth_(lctx, 'schema_incompatible');
+    });
+  }
   return {
     ok: true,
     data: {
