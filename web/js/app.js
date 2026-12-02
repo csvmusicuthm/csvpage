@@ -1,0 +1,533 @@
+(function (root) {
+  'use strict';
+
+  var Config = root.CSVStore.Config;
+  var I18n = root.CSVStore.I18n;
+  var State = root.CSVStore.State;
+  var Api = root.CSVStore.Api;
+  var Render = root.CSVStore.Render;
+
+  var CART_KEY = 'csv_cart_v1';
+  var LANG_KEY = 'csv_lang_v1';
+
+  var state = {
+    lang: 'zh',
+    route: State.parseRoute(root.location ? root.location.pathname : '/'),
+    catalogue: null,
+    catalogueLoading: true,
+    catalogueError: null,
+    cart: [],
+    cartOpen: false,
+    menuOpen: false,
+    productSheet: null,
+    carouselIndex: 0,
+    carouselPaused: false,
+    form: { name: '', whatsapp: '', email: '', slot_id: '', consent: false },
+    formErrors: {},
+    requestId: null,
+    priceChangedQuote: null,
+    checkoutStatus: 'idle',
+    order: null,
+    orderToken: null,
+    orderLoading: false,
+    orderError: null,
+    orderActionError: null,
+    orderModal: null,
+    rescheduleSlotId: null,
+    uploadState: { status: 'idle', progress: 0, errorCode: null, errorMessage: null },
+    findContact: '',
+    findSent: false,
+    findError: null
+  };
+
+  var lastFocusedEl = null;
+
+  function loadInitialPrefs() {
+    try {
+      var savedLang = root.localStorage.getItem(LANG_KEY);
+      if (savedLang === 'zh' || savedLang === 'en') state.lang = savedLang;
+      var savedCart = root.localStorage.getItem(CART_KEY);
+      if (savedCart) {
+        var parsed = JSON.parse(savedCart);
+        if (Array.isArray(parsed)) state.cart = parsed;
+      }
+    } catch (_) { /* ignore storage errors */ }
+  }
+
+  function saveCart() {
+    try {
+      root.localStorage.setItem(CART_KEY, JSON.stringify(state.cart));
+    } catch (_) { /* ignore */ }
+  }
+
+  function clearNode(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function showToast(msg) {
+    var region = document.getElementById('toast-region');
+    if (!region) return;
+    clearNode(region);
+    var div = document.createElement('div');
+    div.className = 'toast';
+    div.textContent = msg;
+    region.appendChild(div);
+    setTimeout(function () { clearNode(region); }, 1800);
+  }
+
+  function render() {
+    document.documentElement.lang = state.lang;
+    var appEl = document.getElementById('app');
+    var overlayEl = document.getElementById('overlay');
+    if (!appEl) return;
+
+    clearNode(appEl);
+    var pageNode;
+    var p = state.route.page;
+    if (p === 'checkout') pageNode = Render.renderCheckout(document, state);
+    else if (p === 'pay') pageNode = Render.renderPayment(document, state);
+    else if (p === 'order') pageNode = Render.renderOrder(document, state);
+    else if (p === 'find') pageNode = Render.renderFindOrder(document, state);
+    else if (p === 'policy') pageNode = Render.renderPolicy(document, state);
+    else if (p === 'not_found') pageNode = Render.renderNotFound(document, state);
+    else pageNode = Render.renderShopHome(document, state);
+    appEl.appendChild(pageNode);
+
+    if (overlayEl) {
+      clearNode(overlayEl);
+      var ov = Render.renderOverlay(document, state);
+      if (ov) {
+        overlayEl.appendChild(ov);
+        var dlg = overlayEl.querySelector('[role="dialog"]');
+        if (dlg && typeof dlg.focus === 'function') dlg.focus();
+      }
+    }
+  }
+
+  function navigate(path, fragment) {
+    var url = path + (fragment || '');
+    try {
+      root.history.pushState(null, '', url);
+    } catch (_) {
+      root.location.href = url;
+      return;
+    }
+    state.route = State.parseRoute(path);
+    syncRouteState();
+    render();
+    if (typeof root.scrollTo === 'function') root.scrollTo(0, 0);
+  }
+
+  function closeOverlays() {
+    state.cartOpen = false;
+    state.menuOpen = false;
+    state.productSheet = null;
+    if (state.route.page === 'shop' && state.route.itemId) {
+      try { root.history.replaceState(null, '', '/'); } catch (_) { /* ignore */ }
+      state.route = { page: 'shop', itemId: null };
+    }
+    render();
+    if (lastFocusedEl && typeof lastFocusedEl.focus === 'function') {
+      lastFocusedEl.focus();
+      lastFocusedEl = null;
+    }
+  }
+
+  async function loadCatalogue() {
+    var apiUrl = Config.getApiUrl(document);
+    if (!apiUrl) {
+      state.catalogueLoading = false;
+      return;
+    }
+    state.catalogueLoading = true;
+    render();
+    var res = await Api.fetchCatalogue(apiUrl);
+    state.catalogueLoading = false;
+    if (res.ok) {
+      state.catalogue = res.data;
+      state.catalogueError = null;
+    } else {
+      state.catalogueError = (res.error && res.error.code) || 'INTERNAL';
+    }
+    render();
+  }
+
+  async function loadOrderFromFragment() {
+    var creds = State.parseOrderFragment(root.location ? root.location.hash : '');
+    if (!creds) {
+      state.orderError = 'TOKEN_INVALID';
+      state.order = null;
+      render();
+      return;
+    }
+    state.orderToken = creds.token;
+    if (state.order && state.order.order_id === creds.orderId) {
+      render();
+      return;
+    }
+    var apiUrl = Config.getApiUrl(document);
+    if (!apiUrl) return;
+    state.orderLoading = true;
+    state.orderError = null;
+    render();
+    var res = await Api.getOrder(apiUrl, creds.orderId, creds.token);
+    state.orderLoading = false;
+    if (res.ok) {
+      state.order = res.data.order;
+      state.orderError = null;
+    } else {
+      state.orderError = (res.error && res.error.code) || 'TOKEN_INVALID';
+    }
+    render();
+  }
+
+  function syncRouteState() {
+    if (state.route.page === 'shop' && state.route.itemId) {
+      state.productSheet = { itemId: state.route.itemId, skuId: null, qty: 1, galleryIndex: 0 };
+    } else if (state.route.page === 'order' || state.route.page === 'pay') {
+      loadOrderFromFragment();
+    } else if (state.route.page === 'checkout') {
+      var rec = Api.loadCheckoutRecovery(root);
+      if (rec && rec.request_id) state.requestId = rec.request_id;
+    }
+  }
+
+  function validateCheckoutForm() {
+    var errs = {};
+    var f = state.form;
+    var text = state.catalogue && state.catalogue.text;
+    if (!String(f.name || '').trim()) errs.name = I18n.t(state.lang, 'required', null, text);
+    if (!I18n.isValidMalaysiaWhatsApp(String(f.whatsapp || ''))) errs.whatsapp = I18n.t(state.lang, 'phone_bad', null, text);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(f.email || '').trim())) errs.email = I18n.t(state.lang, 'email_bad', null, text);
+    if (!f.slot_id) errs.slot_id = I18n.t(state.lang, 'required', null, text);
+    if (!f.consent) errs.consent = I18n.t(state.lang, 'consent_req', null, text);
+    if (Object.keys(errs).length > 0) {
+      errs._code = 'INVALID_INPUT';
+      errs._top = I18n.t(state.lang, 'e_INVALID_INPUT', null, text);
+    }
+    return errs;
+  }
+
+  async function submitCheckout(isReconfirm) {
+    var errs = validateCheckoutForm();
+    if (Object.keys(errs).length > 0) {
+      state.formErrors = errs;
+      render();
+      return;
+    }
+    state.formErrors = {};
+    var apiUrl = Config.getApiUrl(document);
+    if (!apiUrl || !state.catalogue) return;
+
+    if (!state.requestId) state.requestId = Api.generateRequestId();
+    Api.saveCheckoutRecovery(state.requestId, null, root);
+
+    var quotedVersion = isReconfirm && state.priceChangedQuote ? state.priceChangedQuote.version : state.catalogue.version;
+    var quotedTotal = isReconfirm && state.priceChangedQuote
+      ? state.priceChangedQuote.total_sen
+      : state.cart.reduce(function (sum, l) {
+          var s = (state.catalogue.skus || []).find(function (x) { return x.sku_id === l.sku_id; });
+          return sum + (s ? s.price_sen : 0) * l.qty;
+        }, 0);
+
+    state.checkoutStatus = 'checking';
+    render();
+
+    var res = await Api.createOrder(apiUrl, {
+      request_id: state.requestId,
+      quoted_version: quotedVersion,
+      quoted_total_sen: quotedTotal,
+      lines: state.cart.map(function (l) { return { sku_id: l.sku_id, qty: l.qty }; }),
+      name: state.form.name.trim(),
+      whatsapp: state.form.whatsapp.trim(),
+      email: state.form.email.trim(),
+      slot_id: state.form.slot_id,
+      consent_policy_version: state.catalogue.policy_version
+    }, {
+      onBusyRetry: function () {
+        state.checkoutStatus = 'checking';
+        render();
+      }
+    });
+
+    if (res.ok) {
+      state.checkoutStatus = 'idle';
+      state.priceChangedQuote = null;
+      state.order = res.data.order;
+      state.orderToken = res.data.token;
+      state.cart = [];
+      saveCart();
+      Api.clearCheckoutRecovery(root);
+      state.requestId = null;
+      navigate('/pay', State.buildOrderFragment(res.data.order.order_id, res.data.token));
+      return;
+    }
+
+    if (res.unknownOutcome) {
+      state.checkoutStatus = 'unknown';
+      render();
+      return;
+    }
+
+    state.checkoutStatus = 'idle';
+    var code = (res.error && res.error.code) || 'INTERNAL';
+    if (code === 'PRICE_CHANGED' && res.error.detail) {
+      state.priceChangedQuote = res.error.detail;
+    } else {
+      state.formErrors = { _code: code, _top: I18n.t(state.lang, 'e_' + code, null, state.catalogue.text) };
+    }
+    render();
+  }
+
+  async function handleReceiptFileChange(file) {
+    if (!file || !state.order || !state.orderToken) return;
+    var prep = await Api.prepareReceiptFile(file);
+    if (!prep.ok) {
+      state.uploadState = { status: 'fail', progress: 0, errorCode: 'FILE_REJECTED', errorMessage: null };
+      render();
+      return;
+    }
+    state.uploadState = { status: 'busy', progress: 60, errorCode: null, errorMessage: null };
+    render();
+    var res = await Api.uploadReceipt(Config.getApiUrl(document), {
+      order_id: state.order.order_id,
+      token: state.orderToken,
+      mime_type: prep.mime_type,
+      file_base64: prep.file_base64
+    });
+    if (res.ok) {
+      state.order = res.data.order;
+      state.uploadState = { status: 'done', progress: 100, errorCode: null, errorMessage: null };
+    } else {
+      state.uploadState = {
+        status: 'fail',
+        progress: 0,
+        errorCode: (res.error && res.error.code) || 'INTERNAL',
+        errorMessage: null
+      };
+    }
+    render();
+  }
+
+  document.addEventListener('click', function (e) {
+    var nav = e.target.closest('[data-nav]');
+    if (nav) {
+      e.preventDefault();
+      state.menuOpen = false;
+      state.cartOpen = false;
+      state.productSheet = null;
+      var href = nav.getAttribute('href') || nav.getAttribute('data-nav') || '/';
+      var hashIdx = href.indexOf('#');
+      var path = hashIdx !== -1 ? href.slice(0, hashIdx) : href;
+      var frag = hashIdx !== -1 ? href.slice(hashIdx) : '';
+      navigate(path || '/', frag);
+      return;
+    }
+
+    var btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    var act = btn.getAttribute('data-action');
+
+    if (act === 'toggle-lang') {
+      state.lang = state.lang === 'zh' ? 'en' : 'zh';
+      try { root.localStorage.setItem(LANG_KEY, state.lang); } catch (_) { /* ignore */ }
+      render();
+    } else if (act === 'open-cart') {
+      lastFocusedEl = btn;
+      state.cartOpen = true;
+      render();
+    } else if (act === 'open-menu') {
+      lastFocusedEl = btn;
+      state.menuOpen = true;
+      render();
+    } else if (act === 'close-overlay') {
+      closeOverlays();
+    } else if (act === 'open-product') {
+      lastFocusedEl = btn;
+      var itemId = btn.getAttribute('data-item-id');
+      state.productSheet = { itemId: itemId, skuId: null, qty: 1, galleryIndex: 0 };
+      try { root.history.pushState(null, '', '/shop/' + encodeURIComponent(itemId)); } catch (_) { /* ignore */ }
+      state.route = { page: 'shop', itemId: itemId };
+      render();
+    } else if (act === 'select-sku' && state.productSheet) {
+      state.productSheet.skuId = btn.getAttribute('data-sku-id');
+      state.productSheet.msg = null;
+      render();
+    } else if (act === 'toggle-size-guide' && state.productSheet) {
+      state.productSheet.showSizeGuide = !state.productSheet.showSizeGuide;
+      render();
+    } else if (act === 'product-qty' && state.productSheet) {
+      var delta = Number(btn.getAttribute('data-delta')) || 0;
+      state.productSheet.qty = Math.max(1, (state.productSheet.qty || 1) + delta);
+      render();
+    } else if (act === 'add-to-cart' && state.productSheet && state.catalogue) {
+      var items = State.groupCatalogueItems(state.catalogue);
+      var item = items.find(function (it) { return it.item_id === state.productSheet.itemId; });
+      if (!item) return;
+      var sku = item.variants.find(function (v) { return v.sku_id === state.productSheet.skuId; }) || (item.variants.length === 1 ? item.variants[0] : null);
+      if (!sku) return;
+      var existing = state.cart.find(function (l) { return l.sku_id === sku.sku_id; });
+      var have = existing ? existing.qty : 0;
+      if (have + state.productSheet.qty > Number(sku.available)) {
+        state.productSheet.msg = I18n.t(state.lang, 'e_UNAVAILABLE', null, state.catalogue.text);
+        render();
+        return;
+      }
+      if (existing) existing.qty += state.productSheet.qty;
+      else state.cart.push({ sku_id: sku.sku_id, qty: state.productSheet.qty, unit_price_sen: sku.price_sen });
+      saveCart();
+      closeOverlays();
+    } else if (act === 'remove-cart-line') {
+      var idx = Number(btn.getAttribute('data-index'));
+      if (idx >= 0) {
+        state.cart.splice(idx, 1);
+        saveCart();
+        render();
+      }
+    } else if (act === 'go-checkout') {
+      state.cartOpen = false;
+      navigate('/checkout');
+    } else if (act === 'select-slot') {
+      if (state.orderModal === 'reschedule') {
+        state.rescheduleSlotId = btn.getAttribute('data-slot-id');
+      } else {
+        state.form.slot_id = btn.getAttribute('data-slot-id');
+      }
+      render();
+    } else if (act === 'submit-checkout' || act === 'retry-checkout') {
+      submitCheckout(false);
+    } else if (act === 'confirm-price-change') {
+      submitCheckout(true);
+    } else if (act === 'copy-text') {
+      var val = btn.getAttribute('data-copy') || '';
+      if (root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
+        root.navigator.clipboard.writeText(val).catch(function () {});
+      }
+      showToast(I18n.t(state.lang, 'copied', null, state.catalogue && state.catalogue.text));
+    } else if (act === 'save-qr' && state.order && state.order.payment && State.isSafeQrDataUrl(state.order.payment.qr_data_url)) {
+      var a = document.createElement('a');
+      a.href = state.order.payment.qr_data_url;
+      a.download = (state.order.order_id || 'duitnow') + '-qr.png';
+      a.click();
+    } else if (act === 'trigger-upload') {
+      var inp = document.getElementById('receipt-file-input');
+      if (inp) inp.click();
+    } else if (act === 'open-reschedule') {
+      state.orderModal = 'reschedule';
+      state.rescheduleSlotId = null;
+      render();
+    } else if (act === 'open-cancel') {
+      state.orderModal = 'cancel';
+      render();
+    } else if (act === 'open-request-cancel') {
+      state.orderModal = 'request_cancel';
+      render();
+    } else if (act === 'close-order-modal') {
+      state.orderModal = null;
+      render();
+    } else if (act === 'confirm-reschedule' && state.order && state.orderToken && state.rescheduleSlotId) {
+      Api.rescheduleOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken, state.rescheduleSlotId).then(function (r) {
+        state.orderModal = null;
+        if (r.ok) { state.order = r.data.order; state.orderActionError = null; }
+        else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
+        render();
+      });
+    } else if (act === 'confirm-cancel' && state.order && state.orderToken) {
+      Api.cancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
+        state.orderModal = null;
+        if (r.ok) { state.order = r.data.order; state.orderActionError = null; }
+        else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
+        render();
+      });
+    } else if (act === 'confirm-request-cancel' && state.order && state.orderToken) {
+      Api.requestCancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
+        state.orderModal = null;
+        if (r.ok) { state.order = r.data.order; state.orderActionError = null; }
+        else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
+        render();
+      });
+    } else if (act === 'submit-find') {
+      var apiUrl = Config.getApiUrl(document);
+      if (!String(state.findContact || '').trim()) {
+        state.findError = 'INVALID_INPUT';
+        render();
+        return;
+      }
+      state.findError = null;
+      if (apiUrl) {
+        Api.findOrder(apiUrl, state.findContact.trim()).then(function (r) {
+          if (r.ok) state.findSent = true;
+          else state.findError = (r.error && r.error.code) || 'INTERNAL';
+          render();
+        });
+      } else {
+        state.findSent = true;
+        render();
+      }
+    } else if (act === 'carousel-pause') {
+      state.carouselPaused = !state.carouselPaused;
+      render();
+    } else if (act === 'carousel-prev' || act === 'carousel-next' || act === 'carousel-dot') {
+      var carItems = State.buildCarouselItems(state.catalogue);
+      if (carItems.length > 0) {
+        if (act === 'carousel-dot') state.carouselIndex = Number(btn.getAttribute('data-index')) || 0;
+        else if (act === 'carousel-prev') state.carouselIndex = (state.carouselIndex - 1 + carItems.length) % carItems.length;
+        else state.carouselIndex = (state.carouselIndex + 1) % carItems.length;
+        render();
+        var track = document.getElementById('hero-carousel');
+        if (track && track.children[state.carouselIndex] && typeof track.children[state.carouselIndex].scrollIntoView === 'function') {
+          track.children[state.carouselIndex].scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+        }
+      }
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    var field = e.target.getAttribute('data-field');
+    if (!field) return;
+    if (field === 'findContact') state.findContact = e.target.value;
+    else state.form[field] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  });
+
+  document.addEventListener('change', function (e) {
+    if (e.target.id === 'receipt-file-input' && e.target.files && e.target.files[0]) {
+      handleReceiptFileChange(e.target.files[0]);
+      return;
+    }
+    var field = e.target.getAttribute('data-field');
+    if (field === 'consent') {
+      state.form.consent = e.target.checked;
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      if (state.orderModal) { state.orderModal = null; render(); }
+      else if (state.cartOpen || state.menuOpen || state.productSheet) closeOverlays();
+    } else if (state.productSheet && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      var gal = document.getElementById('product-gallery');
+      if (gal && (document.activeElement === gal || gal.contains(document.activeElement))) {
+        var count = gal.children.length || 1;
+        state.productSheet.galleryIndex = e.key === 'ArrowRight'
+          ? (state.productSheet.galleryIndex + 1) % count
+          : (state.productSheet.galleryIndex - 1 + count) % count;
+        render();
+      }
+    }
+  });
+
+  root.addEventListener('popstate', function () {
+    state.route = State.parseRoute(root.location ? root.location.pathname : '/');
+    syncRouteState();
+    render();
+  });
+
+  root.addEventListener('hashchange', function () {
+    syncRouteState();
+  });
+
+  loadInitialPrefs();
+  syncRouteState();
+  render();
+  loadCatalogue();
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,1086 @@
+(function (root) {
+  'use strict';
+
+  var I18n = (typeof root !== 'undefined' && root.CSVStore && root.CSVStore.I18n)
+    ? root.CSVStore.I18n
+    : require('./i18n.js');
+  var State = (typeof root !== 'undefined' && root.CSVStore && root.CSVStore.State)
+    ? root.CSVStore.State
+    : require('./state.js');
+
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function createDomHelper(doc) {
+    function el(tag, attrs) {
+      var node = doc.createElement(tag);
+      if (attrs) {
+        var keys = Object.keys(attrs);
+        for (var i = 0; i < keys.length; i++) {
+          var k = keys[i];
+          var v = attrs[keys[i]];
+          if (v === undefined || v === null || v === false) continue;
+          if (k === 'className') node.className = String(v);
+          else if (k === 'text') node.textContent = String(v);
+          else if (k === 'checked') node.checked = Boolean(v);
+          else if (k === 'disabled') node.disabled = Boolean(v);
+          else if (k === 'open' && tag === 'dialog') node.open = Boolean(v);
+          else if (k === 'value') node.value = String(v);
+          else if (v === true) node.setAttribute(k, '');
+          else node.setAttribute(k, String(v));
+        }
+      }
+      for (var c = 2; c < arguments.length; c++) {
+        appendChildSafe(node, arguments[c]);
+      }
+      return node;
+    }
+
+    function appendChildSafe(parent, child) {
+      if (child === undefined || child === null || child === false) return;
+      if (Array.isArray(child)) {
+        for (var i = 0; i < child.length; i++) appendChildSafe(parent, child[i]);
+        return;
+      }
+      if (typeof child === 'string' || typeof child === 'number') {
+        parent.appendChild(doc.createTextNode(String(child)));
+        return;
+      }
+      parent.appendChild(child);
+    }
+
+    function svgIcon(name) {
+      var svg = doc.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      if (name === 'note') {
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        var p1 = doc.createElementNS(SVG_NS, 'path');
+        p1.setAttribute('d', 'M9 18V6l10-2v12');
+        var c1 = doc.createElementNS(SVG_NS, 'circle');
+        c1.setAttribute('cx', '6.5'); c1.setAttribute('cy', '18'); c1.setAttribute('r', '2.5');
+        var c2 = doc.createElementNS(SVG_NS, 'circle');
+        c2.setAttribute('cx', '16.5'); c2.setAttribute('cy', '16'); c2.setAttribute('r', '2.5');
+        svg.appendChild(p1); svg.appendChild(c1); svg.appendChild(c2);
+      } else if (name === 'bag') {
+        svg.setAttribute('width', '22');
+        svg.setAttribute('height', '22');
+        var b1 = doc.createElementNS(SVG_NS, 'path');
+        b1.setAttribute('d', 'M5 8h14l-1 12H6L5 8z');
+        var b2 = doc.createElementNS(SVG_NS, 'path');
+        b2.setAttribute('d', 'M9 8a3 3 0 016 0');
+        svg.appendChild(b1); svg.appendChild(b2);
+      } else {
+        svg.setAttribute('width', '22');
+        svg.setAttribute('height', '22');
+        var m1 = doc.createElementNS(SVG_NS, 'path');
+        m1.setAttribute('d', 'M4 7h16M4 12h16M4 17h16');
+        svg.appendChild(m1);
+      }
+      return svg;
+    }
+
+    function pictureEl(url, altText, className) {
+      var sources = State.buildPhotoSources(url);
+      if (!sources) return null;
+      var pic = el('picture', null);
+      if (sources.webpSrcset) {
+        pic.appendChild(el('source', { type: 'image/webp', srcset: sources.webpSrcset }));
+      }
+      pic.appendChild(el('img', {
+        src: sources.fallbackSrc,
+        alt: altText || '',
+        loading: 'lazy',
+        className: className || ''
+      }));
+      return pic;
+    }
+
+    return { el: el, svgIcon: svgIcon, pictureEl: pictureEl };
+  }
+
+  function localizedName(obj, lang) {
+    if (!obj) return '';
+    return lang === 'zh' ? (obj.name_zh || obj.title_zh || obj.name_en || obj.title_en || '') : (obj.name_en || obj.title_en || obj.name_zh || obj.title_zh || '');
+  }
+
+  function renderErrorBanner(doc, lang, code, customMessage, sheetText) {
+    var d = createDomHelper(doc);
+    var msg = customMessage || I18n.t(lang, 'e_' + (code || 'INTERNAL'), null, sheetText);
+    return d.el('div', { className: 'notice err', role: 'alert', 'data-error-code': code || 'INTERNAL' }, msg);
+  }
+
+  function cartCount(cart) {
+    return (cart || []).reduce(function (sum, l) { return sum + (Number(l.qty) || 0); }, 0);
+  }
+
+  function cartTotalSen(cart, catalogue) {
+    var byId = {};
+    var skus = (catalogue && Array.isArray(catalogue.skus)) ? catalogue.skus : [];
+    for (var i = 0; i < skus.length; i++) byId[skus[i].sku_id] = skus[i];
+    return (cart || []).reduce(function (sum, l) {
+      var s = byId[l.sku_id];
+      var price = s && typeof s.price_sen === 'number' ? s.price_sen : (Number(l.unit_price_sen) || 0);
+      return sum + price * (Number(l.qty) || 0);
+    }, 0);
+  }
+
+  function renderHeader(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var sheetText = state.catalogue && state.catalogue.text;
+    var count = cartCount(state.cart);
+
+    return d.el('header', { className: 'hdr' },
+      d.el('div', { className: 'wrap' },
+        d.el('a', { className: 'brand', href: '/', 'data-nav': '/' },
+          d.el('span', { className: 'logo' }, d.svgIcon('note')),
+          I18n.t(lang, 'brand', null, sheetText)
+        ),
+        d.el('div', { className: 'hdr-actions' },
+          d.el('a', { className: 'hdr-link', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, sheetText)),
+          d.el('button', { className: 'ib', type: 'button', 'data-action': 'toggle-lang', 'aria-label': 'Language' }, '中/EN'),
+          d.el('button', { className: 'ib', type: 'button', 'data-action': 'open-cart', 'aria-label': I18n.t(lang, 'cart', null, sheetText) },
+            d.svgIcon('bag'),
+            count > 0 ? d.el('span', { className: 'badge', text: String(count) }) : null
+          ),
+          d.el('button', {
+            className: 'ib',
+            type: 'button',
+            'data-action': 'open-menu',
+            'aria-label': I18n.t(lang, 'menu', null, sheetText),
+            'aria-expanded': state.menuOpen ? 'true' : 'false'
+          }, d.svgIcon('menu'))
+        )
+      )
+    );
+  }
+
+  function renderFooter(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    var pickupText = (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'pickup_bar', null, text);
+    var contactText = (text.contact && text.contact[lang]) || '';
+    var footerNote = (text.footer_note && text.footer_note[lang]) || 'UTHM CSV Music Club';
+
+    return d.el('footer', { className: 'ft' },
+      d.el('div', { className: 'wrap' },
+        d.el('div', { className: 'row' },
+          d.el('span', { className: 'logo ft-logo' }, d.svgIcon('note')),
+          d.el('span', { className: 'ft-brand', text: I18n.t(lang, 'brand', null, text) })
+        ),
+        d.el('div', { className: 'ft-section-title', text: I18n.t(lang, 'contact_heading', null, text) }),
+        contactText ? d.el('div', { text: contactText }) : null,
+        d.el('div', { className: 'ft-box' },
+          d.el('div', { text: pickupText }),
+          d.el('div', { className: 'small muted', text: 'DuitNow QR · 48h' })
+        ),
+        d.el('div', { className: 'ft-links' },
+          d.el('a', { href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
+          d.el('a', { href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text)),
+          d.el('a', { href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text))
+        ),
+        d.el('div', { className: 'ft-meta', text: footerNote })
+      )
+    );
+  }
+
+  function renderMenuDrawer(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    var hasFaq = Boolean(text.faq && (text.faq.zh || text.faq.en));
+
+    return d.el('div', null,
+      d.el('div', { className: 'scrim', 'data-action': 'close-overlay' }),
+      d.el('nav', { className: 'menu-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': I18n.t(lang, 'menu', null, text) },
+        d.el('div', { className: 'row between' },
+          d.el('h2', { text: I18n.t(lang, 'menu', null, text) }),
+          d.el('button', { className: 'copy-btn', type: 'button', 'data-action': 'close-overlay' }, I18n.t(lang, 'close', null, text))
+        ),
+        d.el('a', { className: 'menu-item', href: '/', 'data-nav': '/' }, I18n.t(lang, 'shop', null, text)),
+        d.el('a', { className: 'menu-item', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text)),
+        d.el('a', { className: 'menu-item', href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
+        d.el('a', { className: 'menu-item', href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text)),
+        hasFaq ? d.el('a', { className: 'menu-item', href: '/policy#faq', 'data-nav': '/policy#faq' }, I18n.t(lang, 'faq_title', null, text)) : null
+      )
+    );
+  }
+
+  function renderShopSkeleton(doc, state) {
+    var d = createDomHelper(doc);
+    var tiles = [];
+    for (var i = 0; i < 4; i++) {
+      tiles.push(d.el('div', { className: 'stack-sm' },
+        d.el('div', { className: 'skel skel-tile' }),
+        d.el('div', { className: 'skel skel-bar' })
+      ));
+    }
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'wrap stack', 'aria-busy': 'true' },
+        d.el('div', { className: 'skel skel-bar' }),
+        d.el('div', { className: 'grid' }, tiles)
+      ),
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderProductTile(doc, item, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = state.catalogue && state.catalogue.text;
+    var title = localizedName(item, lang);
+    var tag = null;
+    if (item.isSoldOut) {
+      tag = d.el('span', { className: 'tag sold', text: I18n.t(lang, 'sold_out', null, text) });
+    } else if (item.lowStockTag) {
+      var lowLabel = I18n.t(lang, 'only_left', { n: item.lowStockTag.available }, text);
+      if (item.lowStockTag.variant_label) lowLabel += ' · ' + item.lowStockTag.variant_label;
+      tag = d.el('span', { className: 'tag low', text: lowLabel });
+    }
+
+    var firstImg = item.images && item.images[0];
+    var media = firstImg ? d.pictureEl(firstImg.url, lang === 'zh' ? firstImg.alt_zh : firstImg.alt_en) : null;
+
+    return d.el('button', {
+      className: 'tile',
+      type: 'button',
+      'data-action': 'open-product',
+      'data-item-id': item.item_id
+    },
+      d.el('div', { className: 'art' },
+        tag,
+        media || (title ? title.charAt(0) : '•')
+      ),
+      d.el('div', { className: 'pname', text: title }),
+      d.el('div', { className: 'price', text: item.minPriceSen > 0 ? I18n.formatRM(item.minPriceSen) : '—' })
+    );
+  }
+
+  function renderShopHome(doc, state) {
+    if (state.catalogueLoading && !state.catalogue) {
+      return renderShopSkeleton(doc, state);
+    }
+
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var cat = state.catalogue || { collections: [], skus: [], announcements: [], text: {}, shop: { state: 'open' } };
+    var text = cat.text || {};
+    var pickupText = (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'pickup_bar', null, text);
+
+    var anns = Array.isArray(cat.announcements) ? cat.announcements : [];
+    var textAnns = anns.filter(function (a) { return !a.photo; });
+    var photoAnns = anns.filter(function (a) { return Boolean(a.photo && State.isSafePhotoPath(a.photo)); });
+
+    var shopState = (cat.shop && cat.shop.state) || 'open';
+    var shopBanner = null;
+    if (shopState === 'closed' || shopState === 'paused') {
+      var shopMsg = (cat.shop && cat.shop.message) || I18n.t(lang, shopState === 'closed' ? 'e_SHOP_CLOSED' : 'e_SHOP_PAUSED', null, text);
+      shopBanner = d.el('div', { className: 'wrap' },
+        d.el('div', { className: 'notice warn', role: 'status', text: shopMsg })
+      );
+    }
+
+    var carouselItems = State.buildCarouselItems(cat);
+    var carouselSection = null;
+    if (carouselItems.length >= 2) {
+      var activeSlide = Math.min(state.carouselIndex || 0, carouselItems.length - 1);
+      var slides = carouselItems.map(function (it, idx) {
+        var firstImg = it.images && it.images[0];
+        var pic = firstImg ? d.pictureEl(firstImg.url, localizedName(it, lang), 'slide-img') : null;
+        return d.el('button', {
+          type: 'button',
+          className: 'slide slide-' + (idx % 4),
+          'data-action': 'open-product',
+          'data-item-id': it.item_id
+        },
+          pic,
+          d.el('div', { className: 'slide-content' },
+            d.el('span', { className: 'slide-title', text: localizedName(it, lang) }),
+            d.el('span', { text: I18n.formatRM(it.minPriceSen) })
+          )
+        );
+      });
+      var dots = carouselItems.map(function (_it, idx) {
+        return d.el('button', {
+          type: 'button',
+          className: 'dot-btn',
+          'data-action': 'carousel-dot',
+          'data-index': String(idx),
+          'aria-label': 'Slide ' + (idx + 1),
+          'aria-current': idx === activeSlide ? 'true' : 'false'
+        }, d.el('span', { className: 'dot-pip' }));
+      });
+      carouselSection = d.el('div', { className: 'wrap carousel-wrap' },
+        d.el('div', { className: 'car', id: 'hero-carousel' }, slides),
+        d.el('div', { className: 'carousel-controls' },
+          d.el('div', { className: 'dots' }, dots),
+          d.el('div', { className: 'carousel-nav' },
+            d.el('button', { type: 'button', className: 'carousel-pause carousel-arrow', 'data-action': 'carousel-prev', 'aria-label': I18n.t(lang, 'carousel_prev', null, text) }, '‹'),
+            d.el('button', { type: 'button', className: 'carousel-pause carousel-arrow', 'data-action': 'carousel-next', 'aria-label': I18n.t(lang, 'carousel_next', null, text) }, '›'),
+            d.el('button', {
+              type: 'button',
+              className: 'carousel-pause',
+              'data-action': 'carousel-pause',
+              'aria-pressed': state.carouselPaused ? 'true' : 'false'
+            }, I18n.t(lang, state.carouselPaused ? 'carousel_play' : 'carousel_pause', null, text))
+          )
+        )
+      );
+    }
+
+    var allItems = State.groupCatalogueItems(cat);
+    var cols = Array.isArray(cat.collections) ? cat.collections.slice().sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); }) : [];
+    var rooms = [];
+    for (var c = 0; c < cols.length; c++) {
+      var col = cols[c];
+      var colItems = allItems.filter(function (it) { return it.collection_id === col.collection_id; });
+      if (colItems.length === 0) continue;
+      var roomCls = 'room';
+      if (col.collection_id === 'shiguang') roomCls += ' sg';
+      else if (col.collection_id === 'gongming') roomCls += ' gm';
+      rooms.push(d.el('section', { className: roomCls, id: 'col-' + col.collection_id },
+        d.el('div', { className: 'wrap' },
+          d.el('div', { className: 'banner', text: localizedName(col, lang) }),
+          d.el('div', { className: 'grid' }, colItems.map(function (it) { return renderProductTile(doc, it, state); }))
+        )
+      ));
+    }
+
+    var photoAnnNodes = photoAnns.map(function (ann) {
+      var title = lang === 'zh' ? (ann.title_zh || ann.title_en) : (ann.title_en || ann.title_zh);
+      var body = lang === 'zh' ? (ann.body_zh || ann.body_en) : (ann.body_en || ann.body_zh);
+      return d.el('div', { className: 'wrap' },
+        d.el('article', { className: 'ann-photo-card' },
+          d.el('div', { className: 'ann-photo-media' }, d.pictureEl(ann.photo, title)),
+          d.el('div', { className: 'ann-photo-body' },
+            d.el('h3', { text: title }),
+            body ? d.el('p', { className: 'muted', text: body }) : null
+          )
+        )
+      );
+    });
+
+    var count = cartCount(state.cart);
+    var total = cartTotalSen(state.cart, cat);
+    var stickyBar = count > 0
+      ? d.el('div', { className: 'cartbar' },
+          d.el('div', { className: 'wrap row between' },
+            d.el('b', { text: I18n.t(lang, 'items', { n: count }, text) + ' · ' + I18n.formatRM(total) }),
+            d.el('button', { type: 'button', className: 'btn', 'data-action': 'open-cart' }, I18n.t(lang, 'cart', null, text))
+          )
+        )
+      : null;
+
+    var topAnn = textAnns.length > 0
+      ? d.el('div', { className: 'sale-banner', text: (lang === 'zh' ? (textAnns[0].title_zh || textAnns[0].body_zh) : (textAnns[0].title_en || textAnns[0].body_en)) })
+      : null;
+
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('div', { className: 'pickupbar', text: pickupText }),
+      topAnn,
+      state.catalogueError ? d.el('div', { className: 'wrap' }, renderErrorBanner(doc, lang, state.catalogueError, null, text)) : null,
+      shopBanner,
+      carouselSection,
+      photoAnnNodes,
+      rooms.length > 0 ? rooms : d.el('div', { className: 'wrap muted', text: I18n.t(lang, 'no_items', null, text) }),
+      stickyBar,
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderProductSheet(doc, state, item) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var cat = state.catalogue || {};
+    var text = cat.text || {};
+    var sheet = state.productSheet || { itemId: item.item_id, skuId: null, qty: 1, galleryIndex: 0 };
+    var hasMultipleSizes = item.variants.length > 1 || (item.variants[0] && item.variants[0].variant_label && item.variants.length > 1);
+    var selectedSku = null;
+    for (var i = 0; i < item.variants.length; i++) {
+      if (item.variants[i].sku_id === sheet.skuId) { selectedSku = item.variants[i]; break; }
+    }
+    if (!selectedSku && item.variants.length === 1) selectedSku = item.variants[0];
+
+    var shopClosedOrPaused = cat.shop && (cat.shop.state === 'closed' || cat.shop.state === 'paused');
+    var unitPrice = selectedSku && typeof selectedSku.price_sen === 'number' ? selectedSku.price_sen : item.minPriceSen;
+    var maxQty = selectedSku ? Math.max(0, Number(selectedSku.available) || 0) : item.totalAvailable;
+    var qty = Math.max(1, Math.min(sheet.qty || 1, Math.max(1, maxQty)));
+    var canAdd = Boolean(selectedSku && selectedSku.sellable && maxQty > 0 && !shopClosedOrPaused);
+
+    var images = item.images && item.images.length > 0 ? item.images : [null];
+    var gIdx = Math.max(0, Math.min(sheet.galleryIndex || 0, images.length - 1));
+    var slides = images.map(function (im) {
+      return d.el('div', { className: 'gallery-slide' },
+        im ? d.pictureEl(im.url, lang === 'zh' ? im.alt_zh : im.alt_en) : localizedName(item, lang).charAt(0)
+      );
+    });
+    var gDots = images.length > 1
+      ? d.el('div', { className: 'gallery-dots' },
+          images.map(function (_im, idx) {
+            return d.el('button', {
+              type: 'button',
+              className: 'dot-btn',
+              'data-action': 'gallery-dot',
+              'data-index': String(idx),
+              'aria-current': idx === gIdx ? 'true' : 'false',
+              'aria-label': 'Image ' + (idx + 1)
+            }, d.el('span', { className: 'dot-pip' }));
+          })
+        )
+      : null;
+
+    var sizeSection = null;
+    if (item.variants.length > 1 || (item.variants[0] && item.variants[0].variant_label)) {
+      var sgRows = (cat.size_guides && item.size_guide_key && Array.isArray(cat.size_guides[item.size_guide_key]))
+        ? cat.size_guides[item.size_guide_key]
+        : null;
+      sizeSection = d.el('div', { className: 'stack-sm' },
+        d.el('div', { className: 'row between' },
+          d.el('b', { text: I18n.t(lang, 'size', null, text) }),
+          sgRows
+            ? d.el('button', {
+                type: 'button',
+                className: 'copy-btn',
+                'data-action': 'toggle-size-guide',
+                'aria-expanded': sheet.showSizeGuide ? 'true' : 'false'
+              }, I18n.t(lang, 'size_guide', null, text))
+            : null
+        ),
+        d.el('div', { className: 'sizes' },
+          item.variants.map(function (v) {
+            var out = !v.sellable || Number(v.available) <= 0;
+            var low = !out && Number(v.available) <= 5;
+            return d.el('button', {
+              type: 'button',
+              className: 'size',
+              disabled: out,
+              'data-action': 'select-sku',
+              'data-sku-id': v.sku_id,
+              'aria-pressed': selectedSku && selectedSku.sku_id === v.sku_id ? 'true' : 'false'
+            },
+              d.el('span', { text: v.variant_label || v.sku_id }),
+              low ? d.el('div', { className: 'small', text: I18n.t(lang, 'only_left', { n: v.available }, text) }) : null
+            );
+          })
+        ),
+        (sgRows && sheet.showSizeGuide)
+          ? d.el('table', { className: 'size-table' },
+              d.el('thead', null,
+                d.el('tr', null,
+                  d.el('th', { text: I18n.t(lang, 'size_col', null, text) }),
+                  d.el('th', { text: I18n.t(lang, 'chest_col', null, text) }),
+                  d.el('th', { text: I18n.t(lang, 'length_col', null, text) }),
+                  d.el('th', { text: I18n.t(lang, 'notes_col', null, text) })
+                )
+              ),
+              d.el('tbody', null,
+                sgRows.map(function (r) {
+                  return d.el('tr', null,
+                    d.el('td', { text: r.size }),
+                    d.el('td', { text: r.chest_cm }),
+                    d.el('td', { text: r.length_cm }),
+                    d.el('td', { text: lang === 'zh' ? (r.notes_zh || r.notes_en || '') : (r.notes_en || r.notes_zh || '') })
+                  );
+                })
+              )
+            )
+          : null
+      );
+    }
+
+    var desc = lang === 'zh' ? (item.description_zh || item.description_en) : (item.description_en || item.description_zh);
+
+    return d.el('div', null,
+      d.el('div', { className: 'scrim', 'data-action': 'close-overlay' }),
+      d.el('div', { className: 'sheet stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': localizedName(item, lang), tabindex: '-1', id: 'product-dialog' },
+        d.el('div', { className: 'grab' }),
+        d.el('div', { className: 'row between' },
+          d.el('h2', { text: localizedName(item, lang) }),
+          d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
+        ),
+        d.el('div', { className: 'gallery-track', id: 'product-gallery', tabindex: '0', 'aria-label': localizedName(item, lang) }, slides),
+        gDots,
+        d.el('b', { text: I18n.formatRM(unitPrice) }),
+        desc ? d.el('p', { className: 'muted', text: desc }) : null,
+        item.materials ? d.el('div', { className: 'small muted', text: I18n.t(lang, 'materials', null, text) + ': ' + item.materials }) : null,
+        sizeSection,
+        d.el('div', { className: 'row between' },
+          d.el('b', { text: I18n.t(lang, 'qty', null, text) }),
+          d.el('div', { className: 'step' },
+            d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '-1', 'aria-label': 'Decrease quantity' }, '−'),
+            d.el('b', { text: String(qty) }),
+            d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '1', 'aria-label': 'Increase quantity' }, '+')
+          )
+        ),
+        sheet.msg ? d.el('div', { className: 'notice warn', role: 'status', text: sheet.msg }) : null,
+        d.el('button', {
+          type: 'button',
+          className: 'btn block',
+          disabled: !canAdd,
+          'data-action': 'add-to-cart'
+        }, item.isSoldOut ? I18n.t(lang, 'sold_out', null, text) : (I18n.t(lang, 'add', null, text) + ' · ' + I18n.formatRM(unitPrice * qty)))
+      )
+    );
+  }
+
+  function renderCartSheet(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var cat = state.catalogue || { skus: [], text: {} };
+    var text = cat.text || {};
+    var skusById = {};
+    var skus = Array.isArray(cat.skus) ? cat.skus : [];
+    for (var i = 0; i < skus.length; i++) skusById[skus[i].sku_id] = skus[i];
+
+    var hasStockWarning = false;
+    var lines = (state.cart || []).map(function (line, idx) {
+      var sku = skusById[line.sku_id];
+      var unitSen = sku && typeof sku.price_sen === 'number' ? sku.price_sen : (line.unit_price_sen || 0);
+      var avail = sku ? Number(sku.available) : 99;
+      if (sku && (!sku.sellable || line.qty > avail)) hasStockWarning = true;
+      var title = sku ? localizedName(sku, lang) : (line.name_zh || line.sku_id);
+      if (sku && sku.variant_label) title += ' (' + sku.variant_label + ')';
+      return d.el('div', { className: 'card row between' },
+        d.el('div', null,
+          d.el('b', { text: title }),
+          d.el('div', { className: 'muted small', text: I18n.formatRM(unitSen) + ' × ' + line.qty })
+        ),
+        d.el('div', { className: 'row' },
+          d.el('b', { text: I18n.formatRM(unitSen * line.qty) }),
+          d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'remove-cart-line', 'data-index': String(idx), 'aria-label': 'Remove' }, '✕')
+        )
+      );
+    });
+
+    return d.el('div', null,
+      d.el('div', { className: 'scrim', 'data-action': 'close-overlay' }),
+      d.el('div', { className: 'sheet stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': I18n.t(lang, 'cart', null, text), tabindex: '-1', id: 'cart-dialog' },
+        d.el('div', { className: 'grab' }),
+        d.el('div', { className: 'row between' },
+          d.el('h2', { text: I18n.t(lang, 'cart', null, text) }),
+          d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
+        ),
+        lines.length > 0
+          ? d.el('div', { className: 'stack' },
+              hasStockWarning ? d.el('div', { className: 'notice warn', role: 'status', text: I18n.t(lang, 'stock_dropped', null, text) }) : null,
+              lines,
+              d.el('div', { className: 'row between' },
+                d.el('b', { text: I18n.t(lang, 'total', null, text) }),
+                d.el('b', { className: 'amount-sm', text: I18n.formatRM(cartTotalSen(state.cart, cat)) })
+              ),
+              d.el('div', { className: 'muted small', text: (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'pickup_bar', null, text) }),
+              d.el('button', { type: 'button', className: 'btn block', 'data-action': 'go-checkout' }, I18n.t(lang, 'checkout', null, text))
+            )
+          : d.el('p', { className: 'muted', text: I18n.t(lang, 'empty_cart', null, text) + ' — ' + I18n.t(lang, 'empty_cart_sub', null, text) })
+      )
+    );
+  }
+
+  function renderSlotButtons(doc, slots, selectedSlotId, lang, sheetText) {
+    var d = createDomHelper(doc);
+    if (!slots || slots.length === 0) {
+      return d.el('div', { className: 'notice warn', text: I18n.t(lang, 'no_slots', null, sheetText) });
+    }
+    return d.el('div', { className: 'stack-sm' },
+      slots.map(function (s) {
+        var left = Number(s.spaces_left) || 0;
+        var label = s.date + ' ' + s.start + '–' + s.end + ' · ' + s.location;
+        var meta = (left > 0 ? I18n.t(lang, 'spaces_left', { n: left }, sheetText) : I18n.t(lang, 'e_SLOT_FULL', null, sheetText)) +
+          ' · ' + I18n.t(lang, 'slot_cutoff', { t: I18n.formatKLTime(s.booking_cutoff) }, sheetText);
+        return d.el('button', {
+          type: 'button',
+          className: 'slot',
+          disabled: left <= 0,
+          'data-action': 'select-slot',
+          'data-slot-id': s.slot_id,
+          'aria-pressed': selectedSlotId === s.slot_id ? 'true' : 'false'
+        },
+          d.el('span', { className: 'slot-body' },
+            d.el('b', { text: label }),
+            d.el('span', { className: 'small muted', text: meta })
+          )
+        );
+      })
+    );
+  }
+
+  function renderCheckout(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var cat = state.catalogue || { slots: [], skus: [], text: {}, policy_version: '2026-10-a' };
+    var text = cat.text || {};
+    var f = state.form || {};
+    var e = state.formErrors || {};
+    var skusById = {};
+    (cat.skus || []).forEach(function (s) { skusById[s.sku_id] = s; });
+
+    var quoteTotal = state.priceChangedQuote ? state.priceChangedQuote.total_sen : cartTotalSen(state.cart, cat);
+    var quoteLines = (state.cart || []).map(function (l) {
+      var sku = skusById[l.sku_id];
+      var unitSen = sku && typeof sku.price_sen === 'number' ? sku.price_sen : (l.unit_price_sen || 0);
+      if (state.priceChangedQuote && Array.isArray(state.priceChangedQuote.lines)) {
+        var found = state.priceChangedQuote.lines.find(function (ql) { return ql.sku_id === l.sku_id; });
+        if (found) unitSen = found.unit_price_sen;
+      }
+      var title = sku ? localizedName(sku, lang) : l.sku_id;
+      if (sku && sku.variant_label) title += ' (' + sku.variant_label + ')';
+      return d.el('div', { className: 'row between' },
+        d.el('span', { text: title + ' × ' + l.qty }),
+        d.el('span', { text: I18n.formatRM(unitSen * l.qty) })
+      );
+    });
+
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'flow-wrap stack' },
+        d.el('div', { className: 'muted small', text: '1 / 3' }),
+        d.el('h1', { text: I18n.t(lang, 'checkout', null, text) }),
+        e._top ? renderErrorBanner(doc, lang, e._code || 'INVALID_INPUT', e._top, text) : null,
+        state.checkoutStatus === 'checking'
+          ? d.el('div', { className: 'notice info', role: 'status', text: I18n.t(lang, 'checking', null, text) })
+          : null,
+        state.checkoutStatus === 'unknown'
+          ? d.el('div', { className: 'notice warn stack-sm', role: 'status' },
+              d.el('div', { text: I18n.t(lang, 'e_OFFLINE', null, text) }),
+              d.el('button', { type: 'button', className: 'btn', 'data-action': 'retry-checkout' }, I18n.t(lang, 'retry_check', null, text))
+            )
+          : null,
+        state.priceChangedQuote
+          ? d.el('div', { className: 'notice warn stack-sm', role: 'alert' },
+              d.el('div', { text: I18n.t(lang, 'e_PRICE_CHANGED', null, text) + ' (' + I18n.formatRM(state.priceChangedQuote.total_sen) + ')' }),
+              d.el('button', { type: 'button', className: 'btn', 'data-action': 'confirm-price-change' }, I18n.t(lang, 'confirm_new_quote', null, text))
+            )
+          : null,
+        d.el('div', null,
+          d.el('label', { className: 'f', for: 'chk-name', text: I18n.t(lang, 'name', null, text) }),
+          d.el('input', { id: 'chk-name', type: 'text', 'data-field': 'name', value: f.name || '', className: e.name ? 'bad' : '' }),
+          e.name ? d.el('div', { className: 'err', text: e.name }) : null
+        ),
+        d.el('div', null,
+          d.el('label', { className: 'f', for: 'chk-wa', text: I18n.t(lang, 'whatsapp', null, text) }),
+          d.el('input', { id: 'chk-wa', type: 'tel', inputmode: 'tel', placeholder: '012-345 6789', 'data-field': 'whatsapp', value: f.whatsapp || '', className: e.whatsapp ? 'bad' : '' }),
+          e.whatsapp ? d.el('div', { className: 'err', text: e.whatsapp }) : null
+        ),
+        d.el('div', null,
+          d.el('label', { className: 'f', for: 'chk-email', text: I18n.t(lang, 'email', null, text) }),
+          d.el('input', { id: 'chk-email', type: 'email', 'data-field': 'email', value: f.email || '', className: e.email ? 'bad' : '' }),
+          e.email ? d.el('div', { className: 'err', text: e.email }) : null
+        ),
+        d.el('div', null,
+          d.el('label', { className: 'f', text: I18n.t(lang, 'slot', null, text) }),
+          renderSlotButtons(doc, cat.slots || [], f.slot_id, lang, text),
+          e.slot_id ? d.el('div', { className: 'err', text: e.slot_id }) : null
+        ),
+        d.el('div', { className: 'card stack-sm' },
+          quoteLines,
+          d.el('div', { className: 'row between divider-top' },
+            d.el('b', { text: I18n.t(lang, 'total', null, text) }),
+            d.el('b', { text: I18n.formatRM(quoteTotal) })
+          ),
+          d.el('div', { className: 'small muted', text: I18n.t(lang, 'server_quote_note', null, text) })
+        ),
+        d.el('label', { className: 'consent-row' },
+          d.el('input', { type: 'checkbox', className: 'consent-check', 'data-field': 'consent', checked: Boolean(f.consent) }),
+          d.el('span', null,
+            I18n.t(lang, 'consent', null, text) + ' ',
+            d.el('a', { href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text)),
+            ' ' + I18n.t(lang, 'consent_v', { v: cat.policy_version || '2026-10-a' }, text)
+          )
+        ),
+        e.consent ? d.el('div', { className: 'err', text: e.consent }) : null,
+        d.el('button', {
+          type: 'button',
+          className: 'btn block',
+          disabled: state.checkoutStatus === 'checking' || !state.cart || state.cart.length === 0,
+          'data-action': 'submit-checkout'
+        }, I18n.t(lang, 'continue_pay', null, text))
+      ),
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderPayment(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    var order = state.order;
+    if (!order) {
+      return d.el('div', null,
+        renderHeader(doc, state),
+        d.el('main', { className: 'flow-wrap stack' },
+          renderErrorBanner(doc, lang, 'TOKEN_INVALID', null, text),
+          d.el('a', { className: 'btn alt', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text))
+        ),
+        renderFooter(doc, state)
+      );
+    }
+
+    var pay = order.payment || {};
+    var dueSen = typeof order.amount_due_sen === 'number' ? order.amount_due_sen : order.total_sen;
+    var dueRm = (dueSen / 100).toFixed(2);
+    var qrValid = State.isSafeQrDataUrl(pay.qr_data_url);
+    var helpText = (text.payment_help_banking_apps && text.payment_help_banking_apps[lang]) || I18n.t(lang, 'bank_help_default', null, text);
+    var up = state.uploadState || { status: 'idle', progress: 0, errorCode: null };
+    var canUpload = order.can && order.can.upload;
+
+    var uploadBody;
+    if (up.status === 'busy') {
+      uploadBody = d.el('div', { className: 'stack-sm' },
+        d.el('progress', { className: 'upload-progress', max: '100', value: String(up.progress || 50) }),
+        d.el('div', { className: 'small', text: I18n.t(lang, 'uploading', null, text) })
+      );
+    } else if (up.status === 'done' || order.receipt_status === 'received') {
+      uploadBody = d.el('div', { className: 'stack-sm' },
+        d.el('div', { className: 'notice ok', role: 'status', text: I18n.t(lang, 'receipt_received', null, text) }),
+        canUpload ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'trigger-upload' }, I18n.t(lang, 'upload_receipt', null, text)) : null
+      );
+    } else if (up.status === 'fail') {
+      uploadBody = d.el('div', { className: 'stack-sm' },
+        renderErrorBanner(doc, lang, up.errorCode || 'FILE_REJECTED', up.errorMessage, text),
+        d.el('button', { type: 'button', className: 'btn block', 'data-action': 'trigger-upload' }, I18n.t(lang, 'upload_retry', null, text))
+      );
+    } else {
+      uploadBody = d.el('div', { className: 'stack-sm' },
+        d.el('button', { type: 'button', className: 'btn block', disabled: !canUpload, 'data-action': 'trigger-upload' }, I18n.t(lang, 'upload_receipt', null, text)),
+        d.el('div', { className: 'small muted', text: I18n.t(lang, 'upload_formats', null, text) })
+      );
+    }
+
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'flow-wrap stack' },
+        d.el('div', { className: 'muted small', text: '2 / 3' }),
+        d.el('h1', { text: I18n.t(lang, 'pay_title', null, text) }),
+        // 1-2: Exact amount + Copy, Reference (order_id) + Copy
+        d.el('div', { className: 'card stack' },
+          d.el('div', { className: 'muted', text: I18n.t(lang, 'pay_exact', null, text) }),
+          d.el('div', { className: 'row between' },
+            d.el('div', { className: 'amount', text: I18n.formatRM(dueSen) }),
+            d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': dueRm }, I18n.t(lang, 'copy', null, text))
+          ),
+          d.el('div', { className: 'muted', text: I18n.t(lang, 'pay_ref', null, text) }),
+          d.el('div', { className: 'row between' },
+            d.el('b', { className: 'mono ref-code', text: pay.reference || order.order_id }),
+            d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': pay.reference || order.order_id }, I18n.t(lang, 'copy', null, text))
+          )
+        ),
+        // 3-6: QR + "no amount" note + recipient + Save QR
+        d.el('div', { className: 'card stack center-text' },
+          d.el('div', { className: 'qr-box' },
+            qrValid
+              ? d.el('img', { src: pay.qr_data_url, alt: 'DuitNow QR' })
+              : d.el('span', { text: I18n.t(lang, 'qr_unavailable', null, text) })
+          ),
+          d.el('div', { className: 'notice info', text: I18n.t(lang, 'pay_noamt', null, text) }),
+          d.el('div', null,
+            d.el('span', { className: 'muted', text: I18n.t(lang, 'pay_to', null, text) + ' ' }),
+            d.el('b', { text: pay.recipient_name || '' })
+          ),
+          qrValid
+            ? d.el('button', { type: 'button', className: 'btn alt', 'data-action': 'save-qr' }, I18n.t(lang, 'save_qr', null, text))
+            : null
+        ),
+        // 7: Collapsed manual bank details
+        d.el('details', null,
+          d.el('summary', { text: I18n.t(lang, 'bank_fallback', null, text) }),
+          d.el('div', { className: 'details-body row between' },
+            d.el('span', { className: 'mono', text: pay.fallback_details || '' }),
+            pay.fallback_details
+              ? d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': pay.fallback_details }, I18n.t(lang, 'copy', null, text))
+              : null
+          )
+        ),
+        // 8: Collapsed banking-app help
+        d.el('details', null,
+          d.el('summary', { text: I18n.t(lang, 'bank_help', null, text) }),
+          d.el('div', { className: 'details-body muted', text: helpText })
+        ),
+        // 9: Deadline
+        d.el('div', { className: 'notice warn', text: I18n.t(lang, 'pay_deadline', { t: I18n.formatKLTime(order.expires_at) }, text) }),
+        // 10: Upload card (never renders receipt preview) + Upload later
+        d.el('div', { className: 'card stack' },
+          d.el('b', { text: I18n.t(lang, 'upload_receipt', null, text) }),
+          d.el('input', { id: 'receipt-file-input', type: 'file', accept: 'image/jpeg,image/png,application/pdf', className: 'file-input-hidden' }),
+          uploadBody,
+          d.el('a', { href: '/order' + State.buildOrderFragment(order.order_id, state.orderToken), 'data-nav': '/order', className: 'small' }, I18n.t(lang, 'upload_later', null, text))
+        ),
+        // 11: Save-link note
+        d.el('div', { className: 'notice info', text: I18n.t(lang, 'save_link', null, text) })
+      ),
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderOrder(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+
+    if (state.orderLoading && !state.order) {
+      return d.el('div', null,
+        renderHeader(doc, state),
+        d.el('main', { className: 'flow-wrap stack', 'aria-busy': 'true' },
+          d.el('div', { className: 'notice info', role: 'status', text: I18n.t(lang, 'checking', null, text) }),
+          d.el('div', { className: 'skel skel-bar' })
+        ),
+        renderFooter(doc, state)
+      );
+    }
+
+    if (state.orderError || !state.order) {
+      return d.el('div', null,
+        renderHeader(doc, state),
+        d.el('main', { className: 'flow-wrap stack' },
+          renderErrorBanner(doc, lang, state.orderError || 'TOKEN_INVALID', null, text),
+          d.el('a', { className: 'btn alt', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text))
+        ),
+        renderFooter(doc, state)
+      );
+    }
+
+    var o = state.order;
+    var flags = Array.isArray(o.flags) ? o.flags : [];
+    var pickupInfo = State.getPickupCodeDisplay(o);
+    var actions = State.getOrderActionVisibility(o);
+
+    var pickupNode = null;
+    if (pickupInfo.mode === 'prominent') {
+      pickupNode = d.el('div', { className: 'card pickup-code-card' },
+        d.el('div', { className: 'muted', text: I18n.t(lang, 'pickup_code', null, text) }),
+        d.el('div', { className: 'pcode mono', text: pickupInfo.code }),
+        d.el('div', { className: 'small muted', text: I18n.t(lang, 'show_code', null, text) })
+      );
+    } else if (pickupInfo.mode === 'subtle') {
+      pickupNode = d.el('div', { className: 'pickup-code-subtle' },
+        d.el('div', { className: 'row between' },
+          d.el('span', { className: 'small muted', text: I18n.t(lang, 'pickup_code', null, text) }),
+          d.el('b', { className: 'mono', text: pickupInfo.code })
+        ),
+        d.el('div', { className: 'small muted', text: I18n.t(lang, 'pickup_code_subtle_note', null, text) })
+      );
+    }
+
+    var refundNode = null;
+    if (o.display_state === 'refund_pending') {
+      refundNode = d.el('div', { className: 'notice warn', text: I18n.t(lang, 'refund_pending_copy', { amount: I18n.formatRM(o.refund_owed_sen || o.total_sen) }, text) });
+    } else if (o.display_state === 'refunded') {
+      refundNode = d.el('div', { className: 'notice ok', text: I18n.t(lang, 'refunded_copy', null, text) });
+    }
+
+    var flagNodes = [];
+    if (o.display_state === 'expired' && flags.indexOf('late_receipt') !== -1) {
+      flagNodes.push(d.el('div', { className: 'notice warn', text: I18n.t(lang, 'late_receipt', null, text) }));
+    }
+    if (flags.indexOf('cancel_requested') !== -1) {
+      flagNodes.push(d.el('div', { className: 'notice info', text: I18n.t(lang, 'cancel_requested', null, text) }));
+    }
+
+    var slotSummary = o.slot
+      ? d.el('div', { className: 'card stack-sm' },
+          d.el('b', { text: I18n.t(lang, 'slot', null, text) }),
+          d.el('div', { text: o.slot.date + ' ' + o.slot.start + '–' + o.slot.end + ' · ' + o.slot.location })
+        )
+      : null;
+
+    var lineNodes = (o.lines || []).map(function (ln) {
+      var nm = localizedName(ln, lang) + (ln.variant_label ? ' (' + ln.variant_label + ')' : '');
+      return d.el('div', { className: 'row between' },
+        d.el('span', { text: nm + ' × ' + ln.qty }),
+        d.el('span', { text: I18n.formatRM((ln.unit_price_sen || 0) * (ln.qty || 1)) })
+      );
+    });
+
+    var modalNode = null;
+    if (state.orderModal === 'reschedule') {
+      var slots = (state.catalogue && state.catalogue.slots) || [];
+      modalNode = d.el('dialog', { className: 'modal-sheet stack', open: true, 'aria-modal': 'true', 'aria-label': I18n.t(lang, 'reschedule', null, text) },
+        d.el('div', { className: 'row between' },
+          d.el('h2', { text: I18n.t(lang, 'reschedule', null, text) }),
+          d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'close-order-modal' }, I18n.t(lang, 'close', null, text))
+        ),
+        renderSlotButtons(doc, slots, state.rescheduleSlotId, lang, text),
+        d.el('button', {
+          type: 'button',
+          className: 'btn block',
+          disabled: !state.rescheduleSlotId,
+          'data-action': 'confirm-reschedule'
+        }, I18n.t(lang, 'confirm_reschedule', null, text))
+      );
+    } else if (state.orderModal === 'cancel' || state.orderModal === 'request_cancel') {
+      var isReq = state.orderModal === 'request_cancel';
+      modalNode = d.el('dialog', { className: 'modal-sheet stack', open: true, 'aria-modal': 'true', 'aria-label': I18n.t(lang, isReq ? 'req_cancel_confirm_title' : 'cancel_confirm_title', null, text) },
+        d.el('h2', { text: I18n.t(lang, isReq ? 'req_cancel_confirm_title' : 'cancel_confirm_title', null, text) }),
+        d.el('p', { text: I18n.t(lang, isReq ? 'req_cancel_confirm_body' : 'cancel_confirm_body', null, text) }),
+        d.el('div', { className: 'row between' },
+          d.el('button', { type: 'button', className: 'btn alt', 'data-action': 'close-order-modal' }, I18n.t(lang, 'back', null, text)),
+          d.el('button', { type: 'button', className: 'btn danger', 'data-action': isReq ? 'confirm-request-cancel' : 'confirm-cancel' }, I18n.t(lang, 'confirm_btn', null, text))
+        )
+      );
+    }
+
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'flow-wrap stack' },
+        d.el('div', { className: 'row between' },
+          d.el('h1', { className: 'mono order-heading', text: o.order_id }),
+          d.el('span', { className: 'status-chip', text: I18n.t(lang, 'o_' + o.display_state, null, text) })
+        ),
+        state.orderActionError ? renderErrorBanner(doc, lang, state.orderActionError, null, text) : null,
+        pickupNode,
+        refundNode,
+        flagNodes,
+        d.el('div', { className: 'card stack-sm' },
+          lineNodes,
+          d.el('div', { className: 'row between divider-top' },
+            d.el('b', { text: I18n.t(lang, 'total', null, text) }),
+            d.el('b', { text: I18n.formatRM(o.total_sen) })
+          )
+        ),
+        slotSummary,
+        actions.payNow
+          ? d.el('a', { className: 'btn block', href: '/pay' + State.buildOrderFragment(o.order_id, state.orderToken), 'data-nav': '/pay' },
+              I18n.t(lang, 'pay_title', null, text) + ' · ' + I18n.formatRM(o.amount_due_sen !== undefined ? o.amount_due_sen : o.total_sen))
+          : null,
+        actions.upload && !actions.payNow
+          ? d.el('a', { className: 'btn alt block', href: '/pay' + State.buildOrderFragment(o.order_id, state.orderToken), 'data-nav': '/pay' }, I18n.t(lang, 'upload_receipt', null, text))
+          : null,
+        actions.reschedule
+          ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'open-reschedule' }, I18n.t(lang, 'reschedule', null, text))
+          : null,
+        actions.cancel
+          ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'open-cancel' }, I18n.t(lang, 'cancel_order', null, text))
+          : null,
+        actions.requestCancel
+          ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'open-request-cancel' }, I18n.t(lang, 'request_cancel', null, text))
+          : null,
+        d.el('div', { className: 'small muted', text: (text.policy && text.policy[lang]) || I18n.t(lang, 'refund_text', null, text) }),
+        modalNode
+      ),
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderFindOrder(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'flow-wrap stack' },
+        d.el('h1', { text: I18n.t(lang, 'find_order', null, text) }),
+        d.el('p', { className: 'muted', text: I18n.t(lang, 'find_order_sub', null, text) }),
+        state.findError ? renderErrorBanner(doc, lang, state.findError, null, text) : null,
+        d.el('input', {
+          id: 'find-contact-input',
+          type: 'text',
+          'data-field': 'findContact',
+          value: state.findContact || '',
+          placeholder: I18n.t(lang, 'email', null, text) + ' / WhatsApp'
+        }),
+        d.el('button', { type: 'button', className: 'btn block', 'data-action': 'submit-find' }, I18n.t(lang, 'find_order', null, text)),
+        state.findSent ? d.el('div', { className: 'notice ok', role: 'status', text: I18n.t(lang, 'find_sent', null, text) }) : null
+      ),
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderPolicy(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var cat = state.catalogue || {};
+    var text = cat.text || {};
+
+    function trilingualCard(entry, fallbackText) {
+      var zh = (entry && entry.zh) || fallbackText || '';
+      var en = (entry && entry.en) || fallbackText || '';
+      var ms = (entry && entry.ms) || '';
+      return d.el('div', { className: 'card stack-sm' },
+        zh ? d.el('p', { text: zh }) : null,
+        en ? d.el('p', { text: en }) : null,
+        ms ? d.el('p', { className: 'muted', text: ms }) : null
+      );
+    }
+
+    var hasFaq = Boolean(text.faq && (text.faq.zh || text.faq.en || text.faq.ms));
+
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'flow-wrap stack' },
+        d.el('h1', { text: I18n.t(lang, 'refund_title', null, text) }),
+        trilingualCard(text.policy, I18n.t(lang, 'refund_text', null, text)),
+        d.el('h2', { id: 'privacy', text: I18n.t(lang, 'privacy_title', null, text) + (cat.policy_version ? ' (' + cat.policy_version + ')' : '') }),
+        trilingualCard(text.privacy_notice, I18n.t(lang, 'privacy', null, text)),
+        hasFaq
+          ? d.el('section', { id: 'faq', className: 'stack-sm' },
+              d.el('h2', { text: I18n.t(lang, 'faq_title', null, text) }),
+              trilingualCard(text.faq, '')
+            )
+          : null
+      ),
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderNotFound(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'flow-wrap stack' },
+        d.el('h1', { text: I18n.t(lang, 'not_found_title', null, text) }),
+        d.el('p', { className: 'muted', text: I18n.t(lang, 'not_found_body', null, text) }),
+        d.el('a', { className: 'btn', href: '/', 'data-nav': '/' }, I18n.t(lang, 'home', null, text))
+      ),
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderOverlay(doc, state) {
+    var d = createDomHelper(doc);
+    if (state.menuOpen) return renderMenuDrawer(doc, state);
+    if (state.cartOpen) return renderCartSheet(doc, state);
+    if (state.productSheet && state.catalogue) {
+      var items = State.groupCatalogueItems(state.catalogue);
+      var item = items.find(function (it) { return it.item_id === state.productSheet.itemId; });
+      if (item) return renderProductSheet(doc, state, item);
+    }
+    return null;
+  }
+
+  var api = {
+    createDomHelper: createDomHelper,
+    renderErrorBanner: renderErrorBanner,
+    renderHeader: renderHeader,
+    renderFooter: renderFooter,
+    renderMenuDrawer: renderMenuDrawer,
+    renderShopHome: renderShopHome,
+    renderProductSheet: renderProductSheet,
+    renderCartSheet: renderCartSheet,
+    renderCheckout: renderCheckout,
+    renderPayment: renderPayment,
+    renderOrder: renderOrder,
+    renderFindOrder: renderFindOrder,
+    renderPolicy: renderPolicy,
+    renderNotFound: renderNotFound,
+    renderOverlay: renderOverlay
+  };
+
+  if (typeof root !== 'undefined') {
+    root.CSVStore = root.CSVStore || {};
+    root.CSVStore.Render = api;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
