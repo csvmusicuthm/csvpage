@@ -25,6 +25,8 @@ When you open the Google Sheet:
   - **Amber (`PaymentEntries`, `Handover`, `AdjustmentRequests`, `Actions`):** Command-tab fallback for staff actions.
   - **Raw database tabs** (`Orders`, `OrderLines`, `StockLedger`, `BankTransactions`, `Allocations`, etc.) are hidden by default. **Do not unhide or edit them directly.**
 - **Open the Sidebar:** Click **CSV Store Admin → Open Control Panel** in the top menu bar.
+  - *Note:* **Refresh Dashboard** and **Organize Tabs** in the menu are owner-only; `Dashboard` auto-refreshes every 5 minutes via the club owner account.
+- **How Sidebar Actions Work (Queued Command Protocol):** When you work as an Editor (President/Treasurer/Pickup Duty) and click any action button in the sidebar, your request is safely queued into the corresponding Amber command tab (`SUBMIT`), shows an amber **`Queued for owner worker...`** banner, and automatically polls until the club owner's background worker applies it (immediately on edit or within 5 minutes) and displays **`APPLIED`** or **`REJECTED`**.
 
 ---
 
@@ -39,7 +41,7 @@ Perform this check **every day** while orders are open (missing >3 days triggers
 3. Match the bank statement entry (`Order ID` in payment reference + exact RM amount + receiving account `dest_id`):
    - Enter your **Staff Name** at the top of the sidebar.
    - Enter the **Bank Reference**, **Amount RM**, and **Reason/Note**, then click **Record Payment**.
-   - Wait for the green **`APPLIED`** banner.
+   - Wait for the **`Queued for owner worker...`** banner to resolve to green **`APPLIED`** (within seconds on edit, or up to 5 minutes).
    - If `amount_due === 0` and there are no blocking flags, click **Confirm Payment** to mark the order `paid` (this queues the buyer's confirmation email).
 4. **Check `Health` tab** (or the daily digest email) once per day for any open alerts.
 
@@ -69,7 +71,7 @@ If you prefer using the Amber spreadsheet tabs (`PaymentEntries`, `Handover`, `A
 1. Ask the buyer (or their proxy) for their **Order ID** and **6-digit Pickup Code** (shown on their order link page).
 2. In the **CSV Store Admin** sidebar, open **Ready for Pickup** (or search by Order ID / name / phone).
 3. Enter the **6-digit Pickup Code** and click **Mark Collected**.
-4. **CRITICAL RULE:** **NEVER hand over merchandise until the result banner says `APPLIED`.**
+4. **CRITICAL RULE:** **NEVER hand over merchandise until the result banner resolves from `Queued` to `APPLIED`.**
 5. **If the Sheet/internet is down at the booth:**
    - Check the buyer's order page on their phone (`Ready for Pickup` + matching pickup code).
    - Record the handover on the **paper fallback log** (Order ID, 6-digit pickup code, buyer name, time, your initials).
