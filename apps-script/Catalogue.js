@@ -238,7 +238,9 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
         var parsedSnap = JSON.parse(latest.json);
         if (parsedSnap && typeof parsedSnap === 'object') {
           parsedSnap.version = snapVersion;
-          if (!bypassCache) cache.put(CATALOGUE_CACHE_KEY_, JSON.stringify(parsedSnap), 60);
+          if (!bypassCache) {
+            try { cache.put(CATALOGUE_CACHE_KEY_, JSON.stringify(parsedSnap), 60); } catch (_) { /* ignore >100KB */ }
+          }
           return parsedSnap;
         }
       } catch (_) {
@@ -286,7 +288,7 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
     announcements: annRows
   };
   if (!bypassCache) {
-    cache.put(CATALOGUE_CACHE_KEY_, JSON.stringify(built), 60);
+    try { cache.put(CATALOGUE_CACHE_KEY_, JSON.stringify(built), 60); } catch (_) { /* ignore >100KB */ }
   }
   return built;
 }

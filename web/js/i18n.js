@@ -80,7 +80,7 @@
       upload_later: '稍后上传（前往订单页）',
       view_order: '查看订单状态',
       view_order_now: '查看订单状态',
-      replace_receipt: '重新上传凭证',
+      replace_receipt: '重新上传付款凭证',
       compressing_image: '正在压缩图片…',
       uploading_receipt: '正在上传凭证，请稍候…',
       uploading: '正在处理并上传…',
@@ -319,10 +319,29 @@
     return 'RM ' + (n / 100).toFixed(2);
   }
 
-  function formatKLTime(iso) {
+  function formatKLTime(iso, lang) {
     if (!iso) return '';
     var ms = Date.parse(iso);
     if (!Number.isFinite(ms)) return String(iso);
+    if (lang === 'zh') {
+      try {
+        var dStr = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Kuala_Lumpur',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit'
+        }).format(new Date(ms));
+        var tStr = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Kuala_Lumpur',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false
+        }).format(new Date(ms));
+        return dStr + ' ' + tStr + ' MYT';
+      } catch (_) {
+        return new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') + ' MYT';
+      }
+    }
     try {
       var fmt = new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Asia/Kuala_Lumpur',

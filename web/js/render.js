@@ -109,6 +109,12 @@
     return lang === 'zh' ? (obj.name_zh || obj.title_zh || obj.name_en || obj.title_en || '') : (obj.name_en || obj.title_en || obj.name_zh || obj.title_zh || '');
   }
 
+  function formatVariantSuffix(label) {
+    var s = String(label || '').trim();
+    if (!s || s.toLowerCase() === 'std') return '';
+    return ' (' + s + ')';
+  }
+
   function renderErrorBanner(doc, lang, code, customMessage, sheetText) {
     var d = createDomHelper(doc);
     var msg = customMessage || I18n.t(lang, 'e_' + (code || 'INTERNAL'), null, sheetText);
@@ -548,7 +554,7 @@
       var avail = sku ? Number(sku.available) : 99;
       if (sku && (!sku.sellable || line.qty > avail)) hasStockWarning = true;
       var title = sku ? localizedName(sku, lang) : (line.name_zh || line.sku_id);
-      if (sku && sku.variant_label) title += ' (' + sku.variant_label + ')';
+      if (sku) title += formatVariantSuffix(sku.variant_label);
       return d.el('div', { className: 'card row between' },
         d.el('div', null,
           d.el('b', { text: title }),
@@ -595,7 +601,7 @@
         var left = Number(s.spaces_left) || 0;
         var label = I18n.formatSlotLabel(s);
         var meta = (left > 0 ? I18n.t(lang, 'spaces_left', { n: left }, sheetText) : I18n.t(lang, 'e_SLOT_FULL', null, sheetText)) +
-          ' · ' + I18n.t(lang, 'slot_cutoff', { t: I18n.formatKLTime(s.booking_cutoff) }, sheetText);
+          ' · ' + I18n.t(lang, 'slot_cutoff', { t: I18n.formatKLTime(s.booking_cutoff, lang) }, sheetText);
         return d.el('button', {
           type: 'button',
           className: 'slot',
@@ -632,7 +638,7 @@
         if (found) unitSen = found.unit_price_sen;
       }
       var title = sku ? localizedName(sku, lang) : l.sku_id;
-      if (sku && sku.variant_label) title += ' (' + sku.variant_label + ')';
+      if (sku) title += formatVariantSuffix(sku.variant_label);
       return d.el('div', { className: 'row between' },
         d.el('span', { text: title + ' × ' + l.qty }),
         d.el('span', { text: I18n.formatRM(unitSen * l.qty) })
@@ -812,7 +818,7 @@
           d.el('div', { className: 'details-body muted', text: helpText })
         ),
         // 9: Deadline
-        d.el('div', { className: 'notice warn', text: I18n.t(lang, 'pay_deadline', { t: I18n.formatKLTime(order.expires_at) }, text) }),
+        d.el('div', { className: 'notice warn', text: I18n.t(lang, 'pay_deadline', { t: I18n.formatKLTime(order.expires_at, lang) }, text) }),
         // 10: Upload card (never renders receipt preview) + Upload later
         d.el('div', { className: 'card stack' },
           d.el('b', { text: I18n.t(lang, 'upload_receipt', null, text) }),
@@ -908,7 +914,7 @@
       : null;
 
     var lineNodes = (o.lines || []).map(function (ln) {
-      var nm = localizedName(ln, lang) + (ln.variant_label ? ' (' + ln.variant_label + ')' : '');
+      var nm = localizedName(ln, lang) + formatVariantSuffix(ln.variant_label);
       return d.el('div', { className: 'row between' },
         d.el('span', { text: nm + ' × ' + ln.qty }),
         d.el('span', { text: I18n.formatRM((ln.unit_price_sen || 0) * (ln.qty || 1)) })
@@ -967,7 +973,8 @@
               I18n.t(lang, 'pay_title', null, text) + ' · ' + I18n.formatRM(o.amount_due_sen !== undefined ? o.amount_due_sen : o.total_sen))
           : null,
         actions.upload && !actions.payNow
-          ? d.el('a', { className: 'btn alt block', href: '/pay' + State.buildOrderFragment(o.order_id, state.orderToken), 'data-nav': '/pay' }, I18n.t(lang, 'upload_receipt', null, text))
+          ? d.el('a', { className: 'btn alt block', href: '/pay' + State.buildOrderFragment(o.order_id, state.orderToken), 'data-nav': '/pay' },
+              I18n.t(lang, (o.receipt_status === 'submitted' || o.receipt_status === 'received') ? 'replace_receipt' : 'upload_receipt', null, text))
           : null,
         actions.reschedule
           ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'open-reschedule' }, I18n.t(lang, 'reschedule', null, text))

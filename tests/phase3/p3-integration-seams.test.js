@@ -752,6 +752,34 @@ test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72
     App.state.orderToken = null;
     await App.loadOrderFromFragment();
     assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create', 'order.uploadReceipt', 'order.get']);
+
+    // 5) Late-receipt upload on expired order keeps display_state='expired' and does not show awaiting-verification banner
+    App.state.route = { page: 'pay', itemId: null };
+    App.state.orderToken = 'TOK-EXP';
+    App.state.order = Object.assign({}, createdOrder, {
+      order_id: 'ORD-EXP-1',
+      display_state: 'expired',
+      receipt_status: 'none',
+      can: { upload: true, cancel: false, request_cancel: false, reschedule: false }
+    });
+    const lateExpiredOrder = Object.assign({}, App.state.order, {
+      display_state: 'expired',
+      receipt_status: 'received',
+      flags: ['late_receipt']
+    });
+    globalThis.fetch = async (_url, fetchOpts) => {
+      const body = fetchOpts && fetchOpts.body ? JSON.parse(fetchOpts.body) : {};
+      if (body.op === 'order.uploadReceipt') {
+        return { text: async () => JSON.stringify({ ok: true, data: { order: lateExpiredOrder } }) };
+      }
+      return { text: async () => JSON.stringify({ ok: true, data: { order: lateExpiredOrder } }) };
+    };
+    await App.handleReceiptFileChange({ name: 'late.jpg', type: 'image/jpeg', size: 5000 });
+    assert.equal(App.state.order.display_state, 'expired');
+    await new Promise((r) => setTimeout(r, 1250));
+    assert.equal(App.state.route.page, 'order');
+    assert.equal(App.state.order.display_state, 'expired');
+    assert.equal(appContainer.findOne((n) => n.attrs['data-banner'] === 'receipt-received'), null);
   } finally {
     globalThis.FileReader = prevFR;
     globalThis.Image = prevImg;
@@ -759,6 +787,79 @@ test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72
     globalThis.window = prevWin;
     globalThis.fetch = prevFetch;
   }
+});
+
+test('UI Polish & Safety: status-chip/order-heading CSS, replace_receipt wording, hide (Std), zh date format, and CacheService.put resilience', () => {
+  // 1) CSS checks
+  const css = fs.readFileSync(path.resolve(__dirname, '../../web/css/styles.css'), 'utf8');
+  assert.match(css, /\.order-heading\s*\{[^}]*clamp\(1\.05rem,\s*4\.5vw,\s*1\.5rem\)[^}]*overflow-wrap:\s*anywhere/s);
+  assert.match(css, /\.status-chip\s*\{[^}]*white-space:\s*nowrap[^}]*flex-shrink:\s*0/s);
+
+  // 2) Chinese date formatting vs English
+  assert.equal(I18n.formatKLTime('2026-12-17T18:00:00+08:00', 'zh'), '2026-12-17 18:00 MYT');
+  assert.equal(I18n.formatKLTime('2026-12-17T18:00:00+08:00', 'en'), '17 Dec 2026, 18:00 MYT');
+
+  // 3) Hide (Std) in Cart, Checkout, and Order while preserving real sizes like (M)
+  const doc = createDomShim();
+  const cat = {
+    policy_version: '2026-10-a',
+    skus: [
+      { sku_id: 'SG-BAG', item_id: 'SG-BAG', name_zh: '帆布袋', name_en: 'Tote Bag', variant_label: 'Std', price_sen: 2500, available: 5, sellable: true },
+      { sku_id: 'SG-TEE-M', item_id: 'SG-TEE', name_zh: '时光衣', name_en: 'Time Tee', variant_label: 'M', price_sen: 4500, available: 5, sellable: true }
+    ],
+    slots: [],
+    text: {}
+  };
+  const cart = [{ sku_id: 'SG-BAG', qty: 1, unit_price_sen: 2500 }, { sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }];
+  const cartTree = Render.renderCartSheet(doc, { lang: 'en', catalogue: cat, cart });
+  assert.equal(cartTree.textContent.includes('(Std)'), false);
+  assert.ok(cartTree.textContent.includes('Tote Bag'));
+  assert.ok(cartTree.textContent.includes('Time Tee (M)'));
+
+  const chkTree = Render.renderCheckout(doc, { lang: 'zh', catalogue: cat, cart, form: {}, formErrors: {} });
+  assert.equal(chkTree.textContent.includes('(Std)'), false);
+  assert.ok(chkTree.textContent.includes('时光衣 (M)'));
+
+  // 4) Order page hides (Std) and uses replace_receipt wording when receipt_status is submitted/received
+  const baseOrder = {
+    order_id: 'ORD-UI-1',
+    display_state: 'awaiting_verification',
+    total_sen: 2500,
+    lines: [
+      { sku_id: 'SG-BAG', name_zh: '帆布袋', name_en: 'Tote Bag', variant_label: 'std', qty: 1, unit_price_sen: 2500 },
+      { sku_id: 'SG-TEE-M', name_zh: '时光衣', name_en: 'Time Tee', variant_label: 'M', qty: 1, unit_price_sen: 4500 }
+    ],
+    receipt_status: 'submitted',
+    can: { upload: true, cancel: false, request_cancel: true, reschedule: true }
+  };
+  const ordZh = Render.renderOrder(doc, { lang: 'zh', catalogue: cat, order: baseOrder, orderToken: 'TOK', cart: [] });
+  assert.equal(ordZh.textContent.includes('(std)'), false);
+  assert.ok(ordZh.textContent.includes('时光衣 (M)'));
+  assert.ok(ordZh.textContent.includes('重新上传付款凭证'));
+
+  const ordEn = Render.renderOrder(doc, { lang: 'en', catalogue: cat, order: baseOrder, orderToken: 'TOK', cart: [] });
+  assert.ok(ordEn.textContent.includes('Replace receipt'));
+
+  const ordNone = Render.renderOrder(doc, {
+    lang: 'zh',
+    catalogue: cat,
+    order: Object.assign({}, baseOrder, { display_state: 'expired', receipt_status: 'none' }),
+    orderToken: 'TOK',
+    cart: []
+  });
+  assert.ok(ordNone.textContent.includes('上传付款截图'));
+
+  // 5) Backend CacheService.put throwing (>100KB) does not fail getCurrentCatalogueSnapshot_
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+  rt.vm.CacheService.getScriptCache = () => ({
+    get: () => null,
+    put: () => { throw new Error('Argument too large'); },
+    remove: () => {}
+  });
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const snap = rt.vm.getCurrentCatalogueSnapshot_(ctx, false);
+  assert.ok(Array.isArray(snap.merch) && snap.merch.length > 0);
 });
 
 

@@ -649,7 +649,7 @@ input.bad { border-color: var(--err); }
 /* Payment & Order */
 .amount { font: 600 44px/1.1 var(--font-head); }
 .amount-sm { font: 600 28px/1.1 var(--font-head); }
-.order-heading { font-size: 28px; }
+.order-heading { font-size: clamp(1.05rem, 4.5vw, 1.5rem); overflow-wrap: anywhere; }
 .ref-code { font-size: 16px; word-break: break-all; }
 .qr-box {
   width: 220px;
@@ -693,6 +693,8 @@ input.bad { border-color: var(--err); }
 }
 .status-chip {
   display: inline-block;
+  white-space: nowrap;
+  flex-shrink: 0;
   padding: 4px 12px;
   border-radius: 14px;
   font-weight: 700;
