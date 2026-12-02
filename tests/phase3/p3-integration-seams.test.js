@@ -85,8 +85,8 @@ test('Seam 1 (Photo Pipeline): Publishing.js syncPhotos_/publishSnapshot_ <-> bu
   const committedRepoPath = committedRepoPaths[0];
   assert.equal(committedRepoPath.split('/')[0], SOURCE_PHOTOS_DIR_NAME);
 
-  // 2) Verify exact HEAD URL checked by syncPhotos_ (no double slash)
-  const headCall = fetched.find((f) => f.method === 'head');
+  // 2) Verify exact live URL checked by syncPhotos_ (no double slash)
+  const headCall = fetched.find((f) => (f.method === 'head' || f.method === 'get') && f.url.startsWith('https://csvtestpage.pages.dev/'));
   assert.ok(headCall);
   assert.equal(headCall.url, `https://csvtestpage.pages.dev/photos/${fileId}-1200.jpg`);
 

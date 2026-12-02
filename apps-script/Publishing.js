@@ -307,7 +307,7 @@ function publishSnapshot_(ctx) {
     textMap[String(tr.key)] = entry;
   }
   if (!textMap.policy || !String(textMap.policy.zh || '').trim() || !String(textMap.policy.en || '').trim() || !String(textMap.policy.ms || '').trim() ||
-      !textMap.privacy_notice || !String(textMap.privacy_notice.zh || '').trim() || !String(textMap.privacy_notice.en || '').trim() || !String(textMap.privacy_notice.ms || '').trim()) {
+    !textMap.privacy_notice || !String(textMap.privacy_notice.zh || '').trim() || !String(textMap.privacy_notice.en || '').trim() || !String(textMap.privacy_notice.ms || '').trim()) {
     errors.push('Text: policy and privacy_notice require zh, en, and ms');
   }
 
@@ -470,7 +470,7 @@ function syncPhotos_(ctx) {
       var putBody = JSON.parse(putRes.getContentText());
       var commitSha = putBody.commit && putBody.commit.sha ? putBody.commit.sha : '';
       var pubUrl = photoPublicUrl_(safeFileId);
-      var headRes = UrlFetchApp.fetch(siteOrigin + pubUrl, { method: 'head', muteHttpExceptions: true });
+      var headRes = UrlFetchApp.fetch(siteOrigin + pubUrl, { method: 'get', muteHttpExceptions: true });
       if (headRes.getResponseCode() !== 200) {
         updateRowFields_(ctx, 'Photos', row._rowIndex, { status: 'failed', last_error: 'LIVE_HTTP_' + headRes.getResponseCode() });
         rejected++;
