@@ -74,7 +74,38 @@ var TAB_SCHEMAS_ = {
     'show_from', 'show_until', 'active'
   ],
   UploadLog: [
-    'upload_id', 'order_id', 'file_id', 'sha256', 'created_at', 'status', 'superseded_by'
+    'upload_id', 'order_id', 'file_id', 'sha256', 'created_at', 'status',
+    'superseded_by', 'mime_type', 'bytes', 'error_stage', 'error_code'
+  ],
+  EmailLog: [
+    'message_key', 'order_id', 'type', 'event_ref', 'priority', 'status',
+    'attempts', 'last_error', 'queued_at', 'sent_at', 'instructions_version',
+    'token_version', 'recipient_email'
+  ],
+  CommandLog: [
+    'command_id', 'tab_name', 'row_id', 'payload_json', 'payload_hash',
+    'submitted_at', 'self_reported_by', 'status', 'result_message', 'processed_at'
+  ],
+  Photos: [
+    'file_id', 'target', 'sort', 'alt_zh', 'alt_en', 'model_permission',
+    'approved', 'replaces', 'status', 'commit_sha', 'published_url', 'last_error'
+  ],
+  PaymentEntries: [
+    'row_id', 'submit', 'result', 'dest_id', 'bank_reference', 'amount_rm',
+    'txn_time', 'order_id', 'alloc_amount_rm', 'entry_type', 'reason',
+    'self_reported_by', 'command_id', 'payload_hash'
+  ],
+  AdjustmentRequests: [
+    'row_id', 'submit', 'result', 'sku_id', 'delta', 'reason',
+    'self_reported_by', 'command_id', 'payload_hash'
+  ],
+  Handover: [
+    'row_id', 'submit', 'result', 'order_id', 'pickup_code',
+    'self_reported_by', 'command_id', 'payload_hash'
+  ],
+  Actions: [
+    'row_id', 'submit', 'result', 'action', 'order_id', 'target_value',
+    'reason', 'self_reported_by', 'command_id', 'payload_hash'
   ]
 };
 
@@ -90,6 +121,11 @@ var DEFAULT_CONFIG_ = {
   max_units_per_order: 20,
   max_orders_per_hour: 60,
   max_uploads_per_order: 3,
+  max_upload_bytes: 2500000,
+  daily_email_quota: 90,
+  link_resend_daily_cap: 3,
+  reminder_d3_days: 3,
+  reminder_d5_days: 5,
   recovery_age_minutes: 2,
   worker_stale_hours: 6,
   staff_backlog_days: 3,

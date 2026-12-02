@@ -383,9 +383,10 @@ test('Audit #6, #8, #10, #11: ready_for_pickup slot end (+08:00), after_order_he
   assert.equal(resched.ok, true);
   assert.equal(resched.data.order.slot.slot_id, 'S2');
 
-  // Audit #11: order.uploadReceipt authenticates first (TOKEN_INVALID on forged, INVALID_STATE on valid)
-  const badUp = rt.callPost({ op: 'order.uploadReceipt', order_id: oid, token: 'bad' });
+  // Audit #11: order.uploadReceipt authenticates first (TOKEN_INVALID on forged, INVALID_STATE on paid order)
+  const pngB64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64');
+  const badUp = rt.callPost({ op: 'order.uploadReceipt', order_id: oid, token: 'bad', mime_type: 'image/png', file_base64: pngB64 });
   assert.equal(badUp.error.code, 'TOKEN_INVALID');
-  const stubUp = rt.callPost({ op: 'order.uploadReceipt', order_id: oid, token: tok });
+  const stubUp = rt.callPost({ op: 'order.uploadReceipt', order_id: oid, token: tok, mime_type: 'image/png', file_base64: pngB64 });
   assert.equal(stubUp.error.code, 'INVALID_STATE');
 });

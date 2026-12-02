@@ -1,0 +1,440 @@
+/**
+ * @fileoverview PaymentDestinations integrity & withdrawal, Slot edits & assignment,
+ * Content Snapshots validation/publishing, Photos staging->GitHub publisher, and
+ * expiry persistence job.
+ * Authority: handoff-v4.md Sections 5.2, 5.7, 5.8, 5.9, 10 (T31, T32, T62, T63, T66).
+ */
+
+/**
+ * Compute immutable content_hash for a PaymentDestinations row (Section 5.7).
+ */
+function computeDestinationHash_(dest) {
+  var canonical = JSON.stringify({
+    dest_id: String(dest.dest_id || ''),
+    recipient_name: String(dest.recipient_name || ''),
+    qr_file_id: String(dest.qr_file_id || ''),
+    fallback_details: String(dest.fallback_details || '')
+  });
+  return bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, canonical, Utilities.Charset.UTF_8));
+}
+
+/**
+ * Verify all PaymentDestinations rows against content_hash; flag mutations in Health (T63).
+ */
+function verifyDestinationsIntegrity_(ctx) {
+  var dests = readTable_(ctx, 'PaymentDestinations');
+  var violations = [];
+  for (var i = 0; i < dests.length; i++) {
+    var d = dests[i];
+    if (!d.content_hash) continue;
+    var expected = computeDestinationHash_(d);
+    if (expected !== d.content_hash) {
+      violations.push(d.dest_id);
+      upsertHealth_(ctx, 'dest_hash_violation:' + d.dest_id, 'destination_integrity', 'critical',
+        d.dest_id, 'PaymentDestination content_hash mismatch');
+    } else {
+      clearHealth_(ctx, 'dest_hash_violation:' + d.dest_id);
+    }
+  }
+  return { ok: violations.length === 0, violations: violations };
+}
+
+/**
+ * Withdraw a payment destination (blocks new orders; late bank evidence remains recordable) (T63).
+ */
+function withdrawDestination_(ctx, params) {
+  if (!ctx.lockHeld) {
+    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+      return withdrawDestination_(lockedCtx, params);
+    });
+  }
+  var destId = String(params.dest_id || '').trim();
+  var dests = readTable_(ctx, 'PaymentDestinations');
+  for (var i = 0; i < dests.length; i++) {
+    if (dests[i].dest_id === destId) {
+      updateRowCell_(ctx, 'PaymentDestinations', dests[i]._rowIndex, 'status', 'withdrawn');
+      writeTransition_(ctx, {
+        order_id: '',
+        from_status: 'dest:' + dests[i].status,
+        to_status: 'dest:withdrawn',
+        actor: params.actor || 'committee',
+        reason: params.reason || 'withdraw_destination'
+      });
+      return { ok: true, data: { dest_id: destId, status: 'withdrawn' } };
+    }
+  }
+  return { ok: false, error: { code: 'INVALID_INPUT', message: 'Destination not found', detail: {} } };
+}
+
+/**
+ * Reissue payment instructions on an existing order to the current active destination (T31, T63).
+ * Increments instructions_version without creating a new order or changing stock/money.
+ */
+function reissueInstructions_(ctx, params) {
+  if (!ctx.lockHeld) {
+    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+      return reissueInstructions_(lockedCtx, params);
+    });
+  }
+  var orders = readTable_(ctx, 'Orders');
+  var ord = orders.find(function (o) { return o.order_id === params.order_id; });
+  if (!ord) return { ok: false, error: { code: 'INVALID_INPUT', message: 'Order not found', detail: {} } };
+
+  var currentDest = findDestination_(ctx, null);
+  if (!currentDest) return { ok: false, error: { code: 'INTERNAL', message: 'No active current destination', detail: {} } };
+
+  var nextVer = (Number(ord.instructions_version) || 1) + 1;
+  updateRowFields_(ctx, 'Orders', ord._rowIndex, {
+    dest_id: currentDest.dest_id,
+    instructions_version: nextVer,
+    last_reviewed_at: ctx.nowIso
+  });
+  writeTransition_(ctx, {
+    order_id: ord.order_id,
+    from_status: ord.status,
+    to_status: ord.status,
+    actor: params.actor || 'committee',
+    reason: 'reissue_instructions:' + currentDest.dest_id + ':v' + nextVer
+  });
+  return { ok: true, data: { order_id: ord.order_id, dest_id: currentDest.dest_id, instructions_version: nextVer } };
+}
+
+/**
+ * Update a Slots row. Material edits (date, start, end, location, cancel) increment version,
+ * set `needs_new_slot` on affected open orders, and queue `slot_changed` emails (T32, T57).
+ */
+function updateSlot_(ctx, params) {
+  if (!ctx.lockHeld) {
+    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+      return updateSlot_(lockedCtx, params);
+    });
+  }
+  var slot = findSlot_(ctx, params.slot_id);
+  if (!slot) return { ok: false, error: { code: 'INVALID_INPUT', message: 'Slot not found', detail: {} } };
+
+  var isMaterial =
+    (params.date !== undefined && String(params.date) !== String(slot.date)) ||
+    (params.start !== undefined && String(params.start) !== String(slot.start)) ||
+    (params.end !== undefined && String(params.end) !== String(slot.end)) ||
+    (params.location !== undefined && String(params.location) !== String(slot.location)) ||
+    (params.status !== undefined && params.status === 'cancelled' && slot.status !== 'cancelled');
+
+  var nextVer = Number(slot.version) || 1;
+  if (isMaterial) nextVer++;
+
+  var patch = { version: nextVer };
+  if (params.date !== undefined) patch.date = params.date;
+  if (params.start !== undefined) patch.start = params.start;
+  if (params.end !== undefined) patch.end = params.end;
+  if (params.location !== undefined) patch.location = params.location;
+  if (params.capacity_orders !== undefined) patch.capacity_orders = params.capacity_orders;
+  if (params.booking_cutoff !== undefined) patch.booking_cutoff = params.booking_cutoff;
+  if (params.status !== undefined) patch.status = params.status;
+
+  updateRowFields_(ctx, 'Slots', slot._rowIndex, patch);
+
+  var affectedOrders = 0;
+  if (isMaterial) {
+    var orders = readTable_(ctx, 'Orders');
+    for (var i = 0; i < orders.length; i++) {
+      var ord = orders[i];
+      if (ord.slot_id !== slot.slot_id) continue;
+      var eff = effectiveStatus_(ord, ctx.nowMs);
+      if (eff === 'pending_payment' || eff === 'payment_submitted' || eff === 'paid') {
+        updateOrderFlag_(ctx, ord, 'needs_new_slot', true);
+        enqueueEmail_(ctx, {
+          order_id: ord.order_id,
+          type: 'slot_changed',
+          event_ref: slot.slot_id + '_v' + nextVer,
+          instructions_version: ord.instructions_version,
+          token_version: ord.token_version,
+          recipient_email: ord.email_norm
+        });
+        affectedOrders++;
+      }
+    }
+  }
+  return { ok: true, data: { slot_id: slot.slot_id, version: nextVer, material: isMaterial, affected_orders: affectedOrders } };
+}
+
+/**
+ * Committee assign_slot for an order (Section 5.8 / T62).
+ */
+function assignSlot_(ctx, params) {
+  if (!ctx.lockHeld) {
+    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+      return assignSlot_(lockedCtx, params);
+    });
+  }
+  var orders = readTable_(ctx, 'Orders');
+  var ord = orders.find(function (o) { return o.order_id === params.order_id; });
+  if (!ord) return { ok: false, error: { code: 'INVALID_INPUT', message: 'Order not found', detail: {} } };
+  var eff = effectiveStatus_(ord, ctx.nowMs);
+  if (eff === 'collected' || eff === 'cancelled' || eff === 'expired') {
+    return { ok: false, error: { code: 'INVALID_STATE', message: 'Cannot assign slot in final state', detail: {} } };
+  }
+
+  var targetSlot = findSlot_(ctx, params.slot_id);
+  if (!targetSlot || targetSlot.status !== 'open') {
+    return { ok: false, error: { code: 'SLOT_INVALID', message: 'Target slot not open', detail: {} } };
+  }
+  var occ = computeSlotOccupancy_(orders, ctx.nowMs);
+  if (ord.slot_id !== targetSlot.slot_id && (occ[targetSlot.slot_id] || 0) >= (Number(targetSlot.capacity_orders) || 0)) {
+    return { ok: false, error: { code: 'SLOT_FULL', message: 'Target slot is full', detail: {} } };
+  }
+
+  var filteredFlags = parseFlags_(ord.flags).filter(function (f) { return f !== 'needs_new_slot'; });
+  var snapObj = {
+    slot_id: targetSlot.slot_id, date: targetSlot.date,
+    start: targetSlot.start, end: targetSlot.end, location: targetSlot.location
+  };
+  updateRowFields_(ctx, 'Orders', ord._rowIndex, {
+    slot_id: targetSlot.slot_id,
+    slot_snapshot: JSON.stringify(snapObj),
+    slot_version_booked: Number(targetSlot.version) || 1,
+    flags: serializeFlags_(filteredFlags)
+  });
+  writeTransition_(ctx, {
+    order_id: ord.order_id,
+    from_status: eff,
+    to_status: eff,
+    actor: params.actor || 'committee',
+    reason: 'assign_slot:' + targetSlot.slot_id
+  });
+  return { ok: true, data: { order_id: ord.order_id, slot_id: targetSlot.slot_id } };
+}
+
+/**
+ * Validate draft tabs and publish a new Snapshots row (Section 5.7).
+ * Leaves previous snapshot live if validation fails.
+ */
+function publishSnapshot_(ctx) {
+  if (!ctx.lockHeld) {
+    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+      return publishSnapshot_(lockedCtx);
+    });
+  }
+  var merch = readTable_(ctx, 'Merch');
+  var cols = readTable_(ctx, 'Collections');
+  var textRows = readTable_(ctx, 'Text');
+  var sgRows = readTable_(ctx, 'SizeGuides');
+  var annRows = readTable_(ctx, 'Announcements');
+  var photos = readTable_(ctx, 'Photos');
+  var errors = [];
+
+  var seenSkus = {};
+  for (var m = 0; m < merch.length; m++) {
+    var sku = merch[m];
+    if (!sku.sku_id) {
+      errors.push('Merch row ' + sku._rowIndex + ': missing sku_id');
+    } else if (seenSkus[sku.sku_id]) {
+      errors.push('Merch row ' + sku._rowIndex + ': duplicate sku_id ' + sku.sku_id);
+    } else {
+      seenSkus[sku.sku_id] = true;
+    }
+    if (isTruthyBool_(sku.is_public) && isTruthyBool_(sku.active) && parsePriceSen_(sku.price_rm) === null) {
+      errors.push('Merch row ' + sku._rowIndex + ': invalid price_rm');
+    }
+  }
+
+  var textMap = {};
+  for (var t = 0; t < textRows.length; t++) {
+    var tr = textRows[t];
+    if (!tr.key) continue;
+    var entry = { zh: tr.zh || '', en: tr.en || '' };
+    if (tr.ms !== undefined && tr.ms !== '') entry.ms = tr.ms;
+    textMap[String(tr.key)] = entry;
+  }
+  if (!textMap.policy || !textMap.policy.ms || !textMap.privacy_notice || !textMap.privacy_notice.ms) {
+    errors.push('Text: policy and privacy_notice require zh, en, and ms');
+  }
+
+  if (errors.length > 0) {
+    upsertHealth_(ctx, 'publish_draft_errors', 'publish', 'high', 'Snapshots', errors.join('; '));
+    return { ok: false, error: { code: 'INVALID_INPUT', message: 'Draft validation failed; previous snapshot kept live', detail: { errors: errors } } };
+  }
+  clearHealth_(ctx, 'publish_draft_errors');
+
+  // Attach ONLY published & approved photos (T66).
+  var photosBySku = {};
+  for (var p = 0; p < photos.length; p++) {
+    var ph = photos[p];
+    if (ph.status === 'published' && isTruthyBool_(ph.approved) && String(ph.target || '').indexOf('sku:') === 0) {
+      var targetSku = String(ph.target).slice(4);
+      if (!photosBySku[targetSku]) photosBySku[targetSku] = [];
+      photosBySku[targetSku].push({
+        url: ph.published_url || ('/photos/' + ph.file_id + '-1200.jpg'),
+        alt_zh: ph.alt_zh || '',
+        alt_en: ph.alt_en || '',
+        sort: Number(ph.sort) || 0
+      });
+    }
+  }
+  var merchOut = merch.map(function (row) {
+    var copy = Object.assign({}, row);
+    var imgs = photosBySku[row.sku_id] || [];
+    imgs.sort(function (a, b) { return a.sort - b.sort; });
+    copy.images = imgs.map(function (im) { return { url: im.url, alt_zh: im.alt_zh, alt_en: im.alt_en }; });
+    return copy;
+  });
+
+  var sizeGuides = {};
+  for (var s = 0; s < sgRows.length; s++) {
+    var sg = sgRows[s];
+    if (!sg.guide_key) continue;
+    if (!sizeGuides[sg.guide_key]) sizeGuides[sg.guide_key] = [];
+    sizeGuides[sg.guide_key].push({
+      size: sg.size_label, chest_cm: sg.chest_cm, length_cm: sg.length_cm,
+      notes_zh: sg.notes_zh || '', notes_en: sg.notes_en || ''
+    });
+  }
+
+  var existingSnaps = readTable_(ctx, 'Snapshots');
+  var nextVer = existingSnaps.length > 0 ? (Number(existingSnaps[existingSnaps.length - 1].version) || 0) + 1 : 1;
+  var payload = {
+    version: nextVer,
+    merch: merchOut,
+    collections: cols,
+    text: textMap,
+    size_guides: sizeGuides,
+    announcements: annRows
+  };
+  appendRows_(ctx, 'Snapshots', [{
+    version: nextVer,
+    published_at: ctx.nowIso,
+    json: JSON.stringify(payload)
+  }]);
+  CacheService.getScriptCache().remove(CATALOGUE_CACHE_KEY_);
+  return { ok: true, data: { version: nextVer } };
+}
+
+/**
+ * Sync Photos staging -> GitHub site repo (Section 5.9 / T66).
+ * Enforces model_permission (never inherited via `replaces`) and removes un-approved copies.
+ */
+function syncPhotos_(ctx) {
+  var repo = ctx.props.GITHUB_REPO || '';
+  var token = ctx.props.GITHUB_TOKEN || '';
+  var stagingFolderId = ctx.props.PHOTO_STAGING_FOLDER_ID || '';
+  var siteOrigin = ctx.props.SITE_ORIGIN || 'https://csvtestpage.pages.dev';
+  if (!repo || !token || !stagingFolderId) {
+    return { ok: false, error: { code: 'INVALID_INPUT', message: 'GitHub/staging config missing', detail: {} } };
+  }
+
+  var photos = readTable_(ctx, 'Photos');
+  var photosById = {};
+  for (var i = 0; i < photos.length; i++) photosById[photos[i].file_id] = photos[i];
+
+  var published = 0;
+  var removed = 0;
+  var rejected = 0;
+
+  for (var p = 0; p < photos.length; p++) {
+    var row = photos[p];
+    var isApproved = isTruthyBool_(row.approved);
+
+    // Carry over alt text from `replaces`, NEVER model_permission (T66).
+    if (row.replaces && photosById[row.replaces]) {
+      var prev = photosById[row.replaces];
+      var altPatch = {};
+      if (!row.alt_zh && prev.alt_zh) { altPatch.alt_zh = prev.alt_zh; row.alt_zh = prev.alt_zh; }
+      if (!row.alt_en && prev.alt_en) { altPatch.alt_en = prev.alt_en; row.alt_en = prev.alt_en; }
+      if (Object.keys(altPatch).length > 0) updateRowFields_(ctx, 'Photos', row._rowIndex, altPatch);
+    }
+
+    if (isApproved && row.status !== 'published') {
+      if (!isTruthyBool_(row.model_permission)) {
+        updateRowFields_(ctx, 'Photos', row._rowIndex, { status: 'failed', last_error: 'MODEL_PERMISSION_REQUIRED' });
+        rejected++;
+        continue;
+      }
+
+      var file = DriveApp.getFileById(row.file_id);
+      var bytes = file.getBlob().getBytes();
+      var ghPath = 'photos/' + row.file_id + '-1200.jpg';
+      var putRes = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + ghPath, {
+        method: 'put',
+        contentType: 'application/json',
+        muteHttpExceptions: true,
+        headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' },
+        payload: JSON.stringify({ message: 'Publish approved photo ' + row.file_id, content: Utilities.base64Encode(bytes) })
+      });
+      if (putRes.getResponseCode() !== 201 && putRes.getResponseCode() !== 200) {
+        updateRowFields_(ctx, 'Photos', row._rowIndex, { status: 'failed', last_error: 'GITHUB_HTTP_' + putRes.getResponseCode() });
+        rejected++;
+        continue;
+      }
+      var putBody = JSON.parse(putRes.getContentText());
+      var commitSha = putBody.commit && putBody.commit.sha ? putBody.commit.sha : '';
+      var pubUrl = '/' + ghPath;
+      var headRes = UrlFetchApp.fetch(siteOrigin + pubUrl, { method: 'head', muteHttpExceptions: true });
+      if (headRes.getResponseCode() !== 200) {
+        updateRowFields_(ctx, 'Photos', row._rowIndex, { status: 'failed', last_error: 'LIVE_HTTP_' + headRes.getResponseCode() });
+        rejected++;
+        continue;
+      }
+
+      updateRowFields_(ctx, 'Photos', row._rowIndex, {
+        status: 'published',
+        commit_sha: commitSha,
+        published_url: pubUrl,
+        last_error: ''
+      });
+      published++;
+    } else if (!isApproved && row.status === 'published') {
+      // Un-approved: remove committed file from repo (T66).
+      var delPath = 'photos/' + row.file_id + '-1200.jpg';
+      var getRes = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + delPath, {
+        method: 'get',
+        muteHttpExceptions: true,
+        headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' }
+      });
+      if (getRes.getResponseCode() === 200) {
+        var fileMeta = JSON.parse(getRes.getContentText());
+        UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + delPath, {
+          method: 'delete',
+          contentType: 'application/json',
+          muteHttpExceptions: true,
+          headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' },
+          payload: JSON.stringify({ message: 'Remove unapproved photo ' + row.file_id, sha: fileMeta.sha })
+        });
+      }
+      updateRowFields_(ctx, 'Photos', row._rowIndex, {
+        status: 'removed',
+        published_url: '',
+        last_error: ''
+      });
+      removed++;
+    }
+  }
+
+  return { ok: true, data: { published: published, removed: removed, rejected: rejected } };
+}
+
+/**
+ * Scheduled job: persist stored status = 'expired' for orders effectively expired (Section 5.2).
+ */
+function persistExpiredOrders_(ctx) {
+  if (!ctx.lockHeld) {
+    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+      return persistExpiredOrders_(lockedCtx);
+    });
+  }
+  var orders = readTable_(ctx, 'Orders');
+  var persisted = 0;
+  for (var i = 0; i < orders.length; i++) {
+    var ord = orders[i];
+    if (ord.status === 'pending_payment' && effectiveStatus_(ord, ctx.nowMs) === 'expired') {
+      updateRowCell_(ctx, 'Orders', ord._rowIndex, 'status', 'expired');
+      writeTransition_(ctx, {
+        order_id: ord.order_id,
+        from_status: 'pending_payment',
+        to_status: 'expired',
+        actor: 'system',
+        reason: 'expire_job'
+      });
+      persisted++;
+    }
+  }
+  return { ok: true, data: { persisted: persisted } };
+}

@@ -507,6 +507,17 @@ function recordRefund_(ctx, params) {
     reason: 'refund:' + (params.reason || 'recorded')
   });
 
+  if (typeof enqueueEmail_ === 'function') {
+    enqueueEmail_(ctx, {
+      order_id: orderId,
+      type: 'refund_notice',
+      event_ref: allocRow.alloc_id,
+      instructions_version: ord.instructions_version,
+      token_version: ord.token_version,
+      recipient_email: ord.email_norm
+    });
+  }
+
   return { ok: true, data: { op_id: opId, txn_id: txnId, balances: newBalances } };
 }
 

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Menu panel</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fredoka:wght@500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width:390px;min-height:620px;background:#F4F6F7;color:#1B1B1A;font-family:'DM Sans','Noto Sans SC',system-ui,sans-serif;font-size:15px;line-height:1.45">
+<header style="height:56px;box-sizing:border-box;padding:0 8px 0 16px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #E6E0D6">
+<span style="font-family:'Fredoka','Noto Sans SC',sans-serif;font-weight:600;font-size:17px">CSV Music</span>
+<a href="Main.dc.html" aria-label="Close menu" style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#1B1B1A"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></a>
+</header>
+<nav style="padding:8px 16px;display:flex;flex-direction:column">
+<a href="Main.dc.html" style="min-height:56px;display:flex;align-items:center;justify-content:space-between;text-decoration:none;color:#1B1B1A;font-size:20px;font-weight:700;border-bottom:1px solid #E6E0D6"><span>Home 首页</span></a>
+<a href="Shop.dc.html" style="min-height:56px;display:flex;align-items:center;justify-content:space-between;text-decoration:none;color:#1B1B1A;font-size:20px;font-weight:700;border-bottom:1px solid #E6E0D6"><span>Shop 周边</span><span style="font-size:12px;font-weight:700;background:#16181A;color:#F4F6F7;border-radius:10px;padding:3px 8px">Open</span></a>
+<a href="Events.dc.html" style="min-height:56px;display:flex;align-items:center;text-decoration:none;color:#1B1B1A;font-size:20px;font-weight:700;border-bottom:1px solid #E6E0D6"><span>Events 活动</span></a>
+<a href="Gallery.dc.html" style="min-height:56px;display:flex;align-items:center;text-decoration:none;color:#1B1B1A;font-size:20px;font-weight:700;border-bottom:1px solid #E6E0D6"><span>Gallery 相册</span></a>
+<a href="About.dc.html" style="min-height:56px;display:flex;align-items:center;text-decoration:none;color:#1B1B1A;font-size:20px;font-weight:700;border-bottom:1px solid #E6E0D6"><span>About 关于我们</span></a>
+<a href="Contact.dc.html" style="min-height:56px;display:flex;align-items:center;text-decoration:none;color:#1B1B1A;font-size:20px;font-weight:700;border-bottom:1px solid #E6E0D6"><span>Contact 联系我们</span></a>
+<a href="#" style="min-height:56px;display:flex;align-items:center;justify-content:space-between;text-decoration:none;color:#1B1B1A;font-size:20px;font-weight:700"><span>[Extra page]</span><span style="font-size:12px;color:#5B5852;font-weight:500">from the Pages tab</span></a>
+</nav>
+<div style="padding:8px 16px 28px;font-size:13px;color:#5B5852">Solid panel, no glass. Items appear and disappear from the Sheet: the shop link shows only while the shop switch is on.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":620}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

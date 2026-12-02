@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cart sheet</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fredoka:wght@500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div style="position:relative;width:390px;height:844px;overflow:hidden;background:#F4F6F7;color:#1B1B1A;font-family:'DM Sans','Noto Sans SC',system-ui,sans-serif;font-size:15px;line-height:1.45">
+
+<div style="padding:72px 16px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
+<div style="aspect-ratio:4/5;border-radius:18px;background:radial-gradient(circle at 50% 42%,#FFF8EC 0 4%,#E26A1B 5% 7%,#E8923F 8% 30%,#D9772A 31% 33%,transparent 34%),#F3EBDD"></div>
+<div style="aspect-ratio:4/5;border-radius:18px;background:radial-gradient(circle at 50% 42%,#FFF8EC 0 4%,#E26A1B 5% 7%,#E8923F 8% 30%,#D9772A 31% 33%,transparent 34%),#F3EBDD"></div>
+<div style="aspect-ratio:4/5;border-radius:18px;background:repeating-radial-gradient(circle at 30% 40%,#1C1C1E 0 6px,#4A4A4F 7px 8px),#2A2A2D"></div>
+<div style="aspect-ratio:4/5;border-radius:18px;background:repeating-radial-gradient(circle at 30% 40%,#1C1C1E 0 6px,#4A4A4F 7px 8px),#2A2A2D"></div>
+</div>
+<div style="position:absolute;inset:0;background:rgba(0,0,0,0.35)"></div>
+
+<section style="position:absolute;left:0;right:0;bottom:0;height:560px;box-sizing:border-box;border-radius:28px 28px 0 0;padding:8px 20px 20px;background:rgba(244,246,247,0.78);backdrop-filter:blur(30px) saturate(1.4);-webkit-backdrop-filter:blur(30px) saturate(1.4);border-top:1px solid rgba(255,255,255,0.6)">
+<div style="display:flex;justify-content:center;padding:4px 0 6px"><div style="width:40px;height:5px;border-radius:3px;background:rgba(27,27,26,0.3)"></div></div>
+<a href="Shop.dc.html" aria-label="Close" style="position:absolute;top:10px;right:10px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#1B1B1A"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></a>
+<h2 style="margin:6px 0 14px;font-family:'Fredoka','Noto Sans SC',sans-serif;font-weight:600;font-size:26px">购物袋 Your bag</h2>
+
+<div style="display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid rgba(27,27,26,0.1)">
+<div style="flex:0 0 64px;height:80px;border-radius:12px;background:radial-gradient(circle at 50% 42%,#FFF8EC 0 4%,#E26A1B 5% 7%,#E8923F 8% 30%,#D9772A 31% 33%,transparent 34%),#F3EBDD"></div>
+<div style="flex:1;min-width:0"><div style="font-weight:700">时光衣 · L</div><div style="color:#5B5852;font-size:14px">Time Tee</div><div style="font-weight:700;margin-top:2px">RM 30</div></div>
+<div style="display:flex;align-items:center;background:#fff;border:1px solid #E6E0D6;border-radius:22px">
+<button aria-label="Decrease" style="width:44px;height:44px;border:0;background:transparent;font:700 20px 'DM Sans',sans-serif;color:#1B1B1A">−</button>
+<span style="min-width:18px;text-align:center;font-weight:700">1</span>
+<button aria-label="Increase" style="width:44px;height:44px;border:0;background:transparent;font:700 20px 'DM Sans',sans-serif;color:#1B1B1A">+</button>
+</div>
+</div>
+<div style="display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid rgba(27,27,26,0.1)">
+<div style="flex:0 0 64px;height:80px;border-radius:12px;background:repeating-radial-gradient(circle at 30% 40%,#1C1C1E 0 6px,#4A4A4F 7px 8px),#2A2A2D"></div>
+<div style="flex:1;min-width:0"><div style="font-weight:700">共鸣帆布袋</div><div style="color:#5B5852;font-size:14px">Resonance Tote</div><div style="font-weight:700;margin-top:2px">RM 15</div></div>
+<div style="display:flex;align-items:center;background:#fff;border:1px solid #E6E0D6;border-radius:22px">
+<button aria-label="Decrease" style="width:44px;height:44px;border:0;background:transparent;font:700 20px 'DM Sans',sans-serif;color:#1B1B1A">−</button>
+<span style="min-width:18px;text-align:center;font-weight:700">1</span>
+<button aria-label="Increase" style="width:44px;height:44px;border:0;background:transparent;font:700 20px 'DM Sans',sans-serif;color:#1B1B1A">+</button>
+</div>
+</div>
+
+<div style="margin-top:14px;padding:12px 14px;border-radius:14px;background:rgba(29,110,140,0.1);color:#16181A;font-size:14px;font-weight:500">Campus pickup only · [Day, time, place]. Stock is held for 48 hours once you order.</div>
+
+<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:16px"><span style="font-weight:700">Total 合计</span><span style="font-size:24px;font-weight:700">RM 45</span></div>
+<a href="Checkout.dc.html" style="margin-top:14px;min-height:52px;border-radius:26px;background:#1D6E8C;color:#fff;text-decoration:none;font-weight:700;font-size:16px;display:flex;align-items:center;justify-content:center">结账 Checkout</a>
+<a href="Shop.dc.html" style="min-height:44px;margin-top:4px;display:flex;align-items:center;justify-content:center;color:#1B1B1A;font-weight:700;text-decoration:underline">Keep shopping 继续选购</a>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

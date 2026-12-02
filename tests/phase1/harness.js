@@ -47,22 +47,41 @@ function assertUniqueGlobals(files) {
  */
 function createMockSheet(name, initialRows = []) {
   const rows = initialRows.map((r) => r.slice());
+  const protections = [];
 
   function ensureCell(rIdx, cIdx) {
     while (rows.length <= rIdx) rows.push([]);
     while (rows[rIdx].length <= cIdx) rows[rIdx].push('');
   }
 
+  function makeProtectionMock(desc = '') {
+    let editors = ['editor@example.com'];
+    let warningOnly = false;
+    let description = desc;
+    const p = {
+      setDescription: (d) => { description = d; return p; },
+      setWarningOnly: (w) => { warningOnly = w; return p; },
+      getEditors: () => editors.slice(),
+      removeEditors: (list) => { editors = editors.filter((e) => !list.includes(e)); return p; },
+      _meta: () => ({ description, editors, warningOnly })
+    };
+    protections.push(p);
+    return p;
+  }
+
   return {
     getName: () => name,
     getLastRow: () => rows.length,
     getLastColumn: () => rows.reduce((max, r) => Math.max(max, r.length), 0),
+    protect: () => makeProtectionMock(name),
+    _protections: protections,
     deleteRow: (row1Based) => {
       if (row1Based >= 1 && row1Based <= rows.length) {
         rows.splice(row1Based - 1, 1);
       }
     },
     getRange: (row, col, numRows = 1, numCols = 1) => ({
+      protect: () => makeProtectionMock(`${name}:C${col}`),
       getValues: () => {
         const out = [];
         for (let r = 0; r < numRows; r++) {
@@ -129,8 +148,48 @@ function createPhase1Runtime(opts = {}) {
 
   const scriptProperties = Object.assign({
     server_secret: 'test-phase1-server-secret-do-not-use-in-prod',
-    SPREADSHEET_ID: 'TEST_SHEET_ID'
+    SPREADSHEET_ID: 'TEST_SHEET_ID',
+    RECEIPT_FOLDER_ID: 'TEST_RECEIPT_FOLDER_ID',
+    PHOTO_STAGING_FOLDER_ID: 'TEST_PHOTO_STAGING_FOLDER_ID',
+    GITHUB_REPO: 'FubDuck88/csvtestpage',
+    GITHUB_TOKEN: 'ghp_test_token_never_used_in_prod',
+    SITE_ORIGIN: 'https://csvtestpage.pages.dev'
   }, opts.properties || {});
+
+  const driveFiles = new Map();
+  const driveFolders = new Map([
+    ['TEST_RECEIPT_FOLDER_ID', []],
+    ['TEST_PHOTO_STAGING_FOLDER_ID', []]
+  ]);
+  const sentEmails = [];
+  let mailQuota = opts.mailQuota !== undefined ? opts.mailQuota : 90;
+  let ownerEmail = opts.ownerEmail || 'club-owner@example.com';
+  let activeUserEmail = opts.activeUserEmail || 'editor@example.com';
+  const ghRepoFiles = new Map();
+  let driveWriteFail = false;
+
+  function makeDriveFileMock(id, name, bytes, mime) {
+    let trashed = false;
+    let sharing = 'PRIVATE';
+    const f = {
+      getId: () => id,
+      getName: () => name,
+      setSharing: (acc) => { sharing = acc; },
+      getSharingAccess: () => sharing,
+      setTrashed: (t) => { trashed = Boolean(t); },
+      isTrashed: () => trashed,
+      getMimeType: () => mime,
+      getBlob: () => ({
+        getContentType: () => mime,
+        getBytes: () => bytes.slice()
+      })
+    };
+    driveFiles.set(id, f);
+    return f;
+  }
+  makeDriveFileMock('QR-FILE-1', 'qr.png', [137, 80, 78, 71], 'image/png');
+  makeDriveFileMock('STAGED-PHOTO-1', 'tee.jpg', [255, 216, 255, 224], 'image/jpeg');
+  makeDriveFileMock('STAGED-PHOTO-2', 'tee-v2.jpg', [255, 216, 255, 224], 'image/jpeg');
 
   const cacheStore = new Map();
   let lockBusy = Boolean(opts.lockBusy);
@@ -138,6 +197,7 @@ function createPhase1Runtime(opts = {}) {
   let flushShouldThrow = false;
 
   const spreadsheetMock = {
+    getOwner: () => ({ getEmail: () => ownerEmail }),
     getSheetByName: (name) => {
       stats.getSheetByNameCalls++;
       const s = sheetsMap[name] || null;
@@ -220,7 +280,11 @@ function createPhase1Runtime(opts = {}) {
         return Array.from(buf, (b) => (b > 127 ? b - 256 : b));
       },
       computeDigest: (_alg, msg) => {
-        const buf = crypto.createHash('sha256').update(String(msg), 'utf8').digest();
+        const buf = Buffer.isBuffer(msg)
+          ? crypto.createHash('sha256').update(msg).digest()
+          : Array.isArray(msg)
+            ? crypto.createHash('sha256').update(Uint8Array.from(msg, (b) => (b < 0 ? b + 256 : b))).digest()
+            : crypto.createHash('sha256').update(String(msg), 'utf8').digest();
         return Array.from(buf, (b) => (b > 127 ? b - 256 : b));
       },
       base64EncodeWebSafe: (bytes) => {
@@ -230,6 +294,10 @@ function createPhase1Runtime(opts = {}) {
       base64Encode: (bytes) => {
         const u8 = Uint8Array.from(bytes, (b) => (b < 0 ? b + 256 : b));
         return Buffer.from(u8).toString('base64');
+      },
+      base64Decode: (str) => {
+        const buf = Buffer.from(String(str), 'base64');
+        return Array.from(buf, (b) => (b > 127 ? b - 256 : b));
       }
     },
     ContentService: {
@@ -241,15 +309,68 @@ function createPhase1Runtime(opts = {}) {
       })
     },
     DriveApp: {
-      getFileById: () => {
+      Access: { PRIVATE: 'PRIVATE' },
+      Permission: { NONE: 'NONE' },
+      getFileById: (id) => {
         if (stats.lockHeldNow) stats.driveReadsInsideLock++;
-        return {
-          getBlob: () => ({
-            getContentType: () => 'image/png',
-            getBytes: () => [137, 80, 78, 71]
-          })
-        };
+        return driveFiles.get(id) || makeDriveFileMock(id, id, [137, 80, 78, 71], 'image/png');
+      },
+      getFolderById: (folderId) => ({
+        createFile: (name, bytes, mime) => {
+          if (driveWriteFail) throw new Error('DRIVE_WRITE_ERR');
+          const id = 'DRV-' + crypto.randomUUID().slice(0, 8);
+          const f = makeDriveFileMock(id, name, bytes, mime);
+          if (!driveFolders.has(folderId)) driveFolders.set(folderId, []);
+          driveFolders.get(folderId).push(f);
+          return f;
+        },
+        getFiles: () => {
+          const list = (driveFolders.get(folderId) || []).slice();
+          let idx = 0;
+          return {
+            hasNext: () => idx < list.length,
+            next: () => list[idx++]
+          };
+        }
+      })
+    },
+    MailApp: {
+      getRemainingDailyQuota: () => mailQuota,
+      sendEmail: (msg) => {
+        if (mailQuota <= 0) throw new Error('QUOTA_EXCEEDED');
+        mailQuota--;
+        sentEmails.push(msg);
       }
+    },
+    UrlFetchApp: {
+      fetch: (url, fetchOpts = {}) => {
+        const method = String(fetchOpts.method || 'get').toLowerCase();
+        if (url.startsWith('https://api.github.com/repos/')) {
+          const pathPart = url.split('/contents/')[1];
+          if (method === 'put') {
+            const sha = crypto.createHash('sha1').update(pathPart + Date.now()).digest('hex');
+            ghRepoFiles.set(pathPart, { sha, content: JSON.parse(fetchOpts.payload).content });
+            return { getResponseCode: () => 201, getContentText: () => JSON.stringify({ commit: { sha } }) };
+          }
+          if (method === 'get') {
+            const entry = ghRepoFiles.get(pathPart);
+            if (!entry) return { getResponseCode: () => 404, getContentText: () => '{}' };
+            return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ sha: entry.sha }) };
+          }
+          if (method === 'delete') {
+            ghRepoFiles.delete(pathPart);
+            return { getResponseCode: () => 200, getContentText: () => '{}' };
+          }
+        }
+        if (url.startsWith('https://csvtestpage.pages.dev/')) {
+          const p = url.replace('https://csvtestpage.pages.dev/', '');
+          return { getResponseCode: () => (ghRepoFiles.has(p) ? 200 : 404), getContentText: () => '' };
+        }
+        return { getResponseCode: () => 404, getContentText: () => '{}' };
+      }
+    },
+    Session: {
+      getActiveUser: () => ({ getEmail: () => activeUserEmail })
     }
   };
 
@@ -276,6 +397,12 @@ function createPhase1Runtime(opts = {}) {
     setLockBusy: (v) => { lockBusy = Boolean(v); },
     setLockFailCount: (n) => { lockFailCount = Number(n); },
     setFlushThrow: (v) => { flushShouldThrow = Boolean(v); },
+    setDriveWriteFail: (v) => { driveWriteFail = Boolean(v); },
+    setMailQuota: (n) => { mailQuota = Number(n); },
+    setActiveUserEmail: (e) => { activeUserEmail = e; },
+    getSentEmails: () => sentEmails.slice(),
+    getDriveFolderFiles: (fid = 'TEST_RECEIPT_FOLDER_ID') => (driveFolders.get(fid) || []).slice(),
+    getGhRepoFiles: () => ghRepoFiles,
     clearCache: () => { cacheStore.clear(); },
     callGet: (op) => {
       const out = sandbox.doGet({ parameter: { op } });

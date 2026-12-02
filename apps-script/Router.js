@@ -83,12 +83,8 @@ function doPost(e) {
         return resultToEnvelope_(handleOrderReschedule_(ctx, body));
       case 'order.find':
         return resultToEnvelope_(handleOrderFind_(ctx, body));
-      case 'order.uploadReceipt': {
-        var cfg = readConfig_(ctx);
-        var auth = authenticateOrder_(ctx, body.order_id, body.token, cfg);
-        if (!auth.ok) return resultToEnvelope_(auth);
-        return errEnvelope_('INVALID_STATE', 'Receipt upload pipeline is scheduled for Phase 2 integration', {});
-      }
+      case 'order.uploadReceipt':
+        return resultToEnvelope_(handleOrderUploadReceipt_(ctx, body));
       default:
         return errEnvelope_('UNKNOWN_OP', 'Unsupported operation', {});
     }

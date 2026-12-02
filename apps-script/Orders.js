@@ -529,7 +529,19 @@ function handleOrderCreate_(ctx, body) {
   }
   if (!lockedResult.ok) return lockedResult;
 
-  // 3. Outside ScriptLock: fetch/cache QR data URL and assemble identical order shape + sibling token.
+  // 3. Outside ScriptLock: fetch/cache QR data URL, best-effort order_ack enqueue, and assemble response.
+  if (!lockedResult.replay && typeof enqueueEmail_ === 'function') {
+    try {
+      enqueueEmail_(ctx, {
+        order_id: lockedResult.order.order_id,
+        type: 'order_ack',
+        event_ref: 'initial',
+        instructions_version: lockedResult.order.instructions_version,
+        token_version: lockedResult.order.token_version,
+        recipient_email: lockedResult.order.email_norm
+      });
+    } catch (_) { /* Email reconciler (5.10) recovers missed order_ack */ }
+  }
   var qrDataUrl = getDestinationQrDataUrl_(ctx, lockedResult.dest);
   var token = deriveOrderToken_(lockedResult.order.order_id, lockedResult.order.token_version, ctx.props.server_secret);
   var payload = formatOrderPayload_(
@@ -765,6 +777,42 @@ function handleOrderFind_(ctx, body) {
   if (!contact) {
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'Email or Malaysian mobile number required', detail: { fields: { contact: 'required' } } } };
   }
+
+  var emailNorm = normalizeEmail_(contact);
+  var phoneNorm = normalizeMalaysiaPhone_(contact);
+  if ((emailNorm || phoneNorm) && typeof enqueueEmail_ === 'function') {
+    var cfg = readConfig_(ctx);
+    var cap = cfg.link_resend_daily_cap || 3;
+    var dayAgoMs = ctx.nowMs - 86400000;
+    var orders = readTable_(ctx, 'Orders');
+    var emailLog = readTable_(ctx, 'EmailLog');
+
+    for (var i = 0; i < orders.length; i++) {
+      var ord = orders[i];
+      var matches = (emailNorm && ord.email_norm === emailNorm) || (phoneNorm && ord.whatsapp_norm === phoneNorm);
+      if (!matches || !isLinkAccessible_(ord, ctx.nowMs, cfg)) continue;
+
+      var recentCount = 0;
+      for (var e = 0; e < emailLog.length; e++) {
+        var row = emailLog[e];
+        if (row.order_id === ord.order_id && row.type === 'link_resend') {
+          var qMs = Date.parse(row.queued_at);
+          if (Number.isFinite(qMs) && qMs >= dayAgoMs) recentCount++;
+        }
+      }
+      if (recentCount < cap) {
+        enqueueEmail_(ctx, {
+          order_id: ord.order_id,
+          type: 'link_resend',
+          event_ref: generateId_('LR'),
+          instructions_version: ord.instructions_version,
+          token_version: ord.token_version,
+          recipient_email: ord.email_norm
+        });
+      }
+    }
+  }
+
   return {
     ok: true,
     data: {
@@ -847,6 +895,17 @@ function confirmPayment_(ctx, params) {
     actor: params.actor || 'treasurer',
     reason: params.reason || (eff === 'expired' ? 'reinstate_and_confirm' : 'confirm_payment')
   });
+
+  if (typeof enqueueEmail_ === 'function') {
+    enqueueEmail_(ctx, {
+      order_id: orderId,
+      type: 'payment_confirmed',
+      event_ref: 'paid',
+      instructions_version: ord.instructions_version,
+      token_version: ord.token_version,
+      recipient_email: ord.email_norm
+    });
+  }
 
   return { ok: true, data: { order_id: orderId, status: 'paid', balances: balances } };
 }

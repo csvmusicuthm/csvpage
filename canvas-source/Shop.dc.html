@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shop</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fredoka:wght@500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width:390px;min-height:3050px;display:flex;flex-direction:column;background:#F4F6F7;color:#16181A;font-family:'DM Sans','Noto Sans SC',system-ui,sans-serif;font-size:15px;line-height:1.45">
+<header style="position:sticky;top:0;z-index:5;height:56px;box-sizing:border-box;padding:0 8px 0 16px;display:flex;align-items:center;justify-content:space-between;background:rgba(244,246,247,0.72);backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop-filter:blur(24px) saturate(1.4);border-bottom:1px solid rgba(22,24,26,0.08)">
+<a href="Main.dc.html" style="display:flex;align-items:center;gap:8px;text-decoration:none;color:#16181A;min-height:44px">
+<span style="width:28px;height:28px;border-radius:8px;background:#16181A;color:#F4F6F7;display:flex;align-items:center;justify-content:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span>
+<span style="font-family:'Fredoka','Noto Sans SC',sans-serif;font-weight:600;font-size:17px">CSV Music</span>
+</a>
+<div style="display:flex;align-items:center;gap:2px">
+<a href="Pay.dc.html" style="height:32px;padding:0 12px;border-radius:16px;background:#fff;border:1px solid #DDE1E3;color:#16181A;text-decoration:none;font-size:13px;font-weight:700;display:flex;align-items:center">My order</a>
+<button aria-label="Language: 中文 or English" style="min-width:44px;height:44px;border:0;background:transparent;font:700 14px 'DM Sans','Noto Sans SC',sans-serif;color:#16181A">中/EN</button>
+<a href="Cart.dc.html" aria-label="Cart, 2 items" style="position:relative;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#16181A"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 11h10.2L20 7H6.2"/><circle cx="9" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></svg><span style="position:absolute;top:4px;right:2px;min-width:18px;height:18px;border-radius:9px;background:#1D6E8C;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center">2</span></a>
+<a href="Menu.dc.html" aria-label="Menu" style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#16181A"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></a>
+</div>
+</header>
+
+<div style="background:#16181A;color:#F4F6F7;font-size:13px;padding:10px 16px;text-align:center">Campus pickup only · [Day, time, place]</div>
+<div style="background:rgba(29,110,140,0.13);color:#145268;font-size:13px;font-weight:700;padding:10px 16px;text-align:center">优惠 Sale · 时光钥匙扣 RM 3 (was RM 3.50) · until [date]</div>
+
+<section style="padding:16px 0 0">
+<div style="display:flex;gap:10px;padding-left:16px;overflow:hidden">
+<a href="Product.dc.html" aria-label="时光衣, Time Tee, RM 30" style="flex:0 0 322px;height:216px;border-radius:22px;position:relative;overflow:hidden;text-decoration:none;color:#16181A;background:radial-gradient(circle at 72% 50%,#FFF8EC 0 5%,#E26A1B 6% 8%,#E8923F 9% 30%,#D9772A 31% 33%,transparent 34%),#FFF8EC;border:1px solid #E7DCC6;box-sizing:border-box">
+<div style="position:absolute;left:12px;bottom:12px;background:#fff;border-radius:14px;padding:8px 12px"><div style="font-weight:700">时光衣</div><div style="font-size:13px;color:#5B5852">Time Tee · RM 30</div></div></a>
+<a href="Product.dc.html" aria-label="共鸣衣, Resonance Tee" style="flex:0 0 322px;height:216px;border-radius:22px;position:relative;overflow:hidden;text-decoration:none;color:#16181A;background:repeating-radial-gradient(circle at 72% 50%,#1C1C1E 0 6px,#4A4A4F 7px 8px),#2A2A2D">
+<div style="position:absolute;left:12px;bottom:12px;background:#fff;border-radius:14px;padding:8px 12px"><div style="font-weight:700">共鸣衣</div><div style="font-size:13px;color:#5B5852">Resonance Tee · RM 35</div></div></a>
+<a href="Product.dc.html" aria-label="时光帆布袋, Time Tote" style="flex:0 0 322px;height:216px;border-radius:22px;position:relative;overflow:hidden;text-decoration:none;color:#16181A;background:radial-gradient(circle at 72% 50%,#FFF8EC 0 5%,#E26A1B 6% 8%,#E8923F 9% 30%,#D9772A 31% 33%,transparent 34%),#FFF8EC;border:1px solid #E7DCC6;box-sizing:border-box">
+<div style="position:absolute;left:12px;bottom:12px;background:#fff;border-radius:14px;padding:8px 12px"><div style="font-weight:700">时光帆布袋</div><div style="font-size:13px;color:#5B5852">Time Tote · RM 15</div></div></a>
+</div>
+<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px 0 16px">
+<div style="display:flex;gap:6px;align-items:center"><span style="width:20px;height:6px;border-radius:3px;background:#16181A"></span><span style="width:6px;height:6px;border-radius:3px;background:#B3B9BC"></span><span style="width:6px;height:6px;border-radius:3px;background:#B3B9BC"></span><span style="width:6px;height:6px;border-radius:3px;background:#B3B9BC"></span></div>
+<button aria-label="Pause slideshow" style="width:44px;height:44px;border:0;background:transparent;color:#16181A;display:flex;align-items:center;justify-content:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+</div>
+</section>
+
+<section style="padding:8px 16px 0;display:flex;flex-direction:column;gap:12px">
+<a href="#shiguang" style="height:104px;border-radius:24px;background:#1F4D36;color:#FAF7F2;text-decoration:none;display:flex;align-items:center;justify-content:space-between;padding:0 24px;overflow:hidden">
+<div><div style="font-family:'Fredoka','Noto Sans SC',sans-serif;font-weight:600;font-size:36px;line-height:1">时光</div><div style="font-size:14px;margin-top:6px">Music &amp; Time · 4 items</div></div>
+<div style="width:112px;height:112px;border-radius:56px;background:radial-gradient(circle,#FFF8EC 0 6%,#E26A1B 7% 9%,#E8923F 10% 62%,#D9772A 63% 66%,transparent 67%);margin-right:-18px"></div>
+</a>
+<a href="#gongming" style="height:104px;border-radius:24px;background:#1C1C1E;color:#fff;text-decoration:none;display:flex;align-items:center;justify-content:space-between;padding:0 24px;overflow:hidden">
+<div><div style="font-family:'Fredoka','Noto Sans SC',sans-serif;font-weight:600;font-size:36px;line-height:1;color:#FF6A2B">共鸣</div><div style="font-size:14px;margin-top:6px">Resonance · 3 items</div></div>
+<div style="width:130px;height:104px;background:repeating-radial-gradient(circle at 80% 50%,#1C1C1E 0 5px,#8C8C90 6px 7px)"></div>
+</a>
+</section>
+
+<section id="shiguang" style="margin-top:28px;background:#F6EFE2;padding:28px 16px 32px">
+<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:14px"><h2 style="margin:0;font-family:'Fredoka','Noto Sans SC',sans-serif;font-weight:600;font-size:28px;color:#1F4D36">时光</h2><span style="color:#5B5852">Music &amp; Time</span></div>
+<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px">
+<a href="Product.dc.html" style="text-decoration:none;color:#16181A">
+<div style="aspect-ratio:4/5;border-radius:18px;background:radial-gradient(circle at 50% 42%,#FFF8EC 0 4%,#E26A1B 5% 7%,#E8923F 8% 30%,#D9772A 31% 33%,transparent 34%),#FFF8EC;border:1px solid #E7DCC6;box-sizing:border-box;display:flex;align-items:flex-end;padding:12px;color:#1F4D36;font-weight:700;font-size:20px;font-family:'Fredoka','Noto Sans SC',sans-serif">时光衣</div>
+<div style="font-weight:700;margin-top:8px">时光衣</div><div style="color:#5B5852;font-size:14px">Time Tee</div><div style="font-weight:700;margin-top:2px">RM 30</div></a>
+<a href="Product.dc.html" style="text-decoration:none;color:#16181A">
+<div style="aspect-ratio:4/5;border-radius:18px;background:radial-gradient(circle at 50% 42%,#FFF8EC 0 4%,#E26A1B 5% 7%,#E8923F 8% 30%,#D9772A 31% 33%,transparent 34%),#FFF8EC;border:1px solid #E7DCC6;box-sizing:border-box;display:flex;align-items:flex-end;padding:12px;color:#1F4D36;font-weight:700;font-size:20px;font-family:'Fredoka','Noto Sans SC',sans-serif">时光帆布袋</div>
+<div style="font-weight:700;margin-top:8px">时光帆布袋</div><div style="color:#5B5852;font-size:14px">Time Tote</div><div style="font-weight:700;margin-top:2px">RM 15</div></a>
+<a href="Product.dc.html" style="text-decoration:none;color:#16181A">
+<div style="aspect-ratio:4/5;border-radius:18px;background:radial-gradient(circle at 50% 42%,#FFF8EC 0 4%,#E26A1B 5% 7%,#E8923F 8% 30%,#D9772A 31% 33%,transparent 34%),#FFF8EC;border:1px solid #E7DCC6;box-sizing:border-box;display:flex;align-items:flex-end;padding:12px;color:#1F4D36;font-weight:700;font-size:20px;font-family:'Fredoka','Noto Sans SC',sans-serif">时光扇子</div>
+<div style="font-weight:700;margin-top:8px">时光扇子</div><div style="color:#5B5852;font-size:14px">Time Fan</div><div style="font-weight:700;margin-top:2px">RM 3</div></a>
+<a href="Product.dc.html" style="text-decoration:none;color:#16181A">
+<div style="position:relative;aspect-ratio:4/5;border-radius:18px;background:radial-gradient(circle at 50% 42%,#FFF8EC 0 4%,#E26A1B 5% 7%,#E8923F 8% 30%,#D9772A 31% 33%,transparent 34%),#FFF8EC;border:1px solid #E7DCC6;box-sizing:border-box;display:flex;align-items:flex-end;padding:12px;color:#1F4D36;font-weight:700;font-size:20px;font-family:'Fredoka','Noto Sans SC',sans-serif">时光钥匙扣<span style="position:absolute;top:10px;left:10px;background:#1D6E8C;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:10px;font-family:'DM Sans','Noto Sans SC',sans-serif">Sale</span></div>
+<div style="font-weight:700;margin-top:8px">时光钥匙扣</div><div style="color:#5B5852;font-size:14px">Time Keychain</div><div style="margin-top:2px"><span style="font-weight:700">RM 3</span> <s style="color:#5B5852;font-size:14px;margin-left:4px">RM 3.50</s></div></a>
+</div>
+</section>
+
+<section id="gongming" style="background:#1C1C1E;color:#fff;padding:28px 16px 36px">
+<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:14px"><h2 style="margin:0;font-family:'Fredoka','Noto Sans SC',sans-serif;font-weight:600;font-size:28px;color:#FF6A2B">共鸣</h2><span style="color:#C9C9CE">Resonance</span></div>
+<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px">
+<a href="Product.dc.html" style="text-decoration:none;color:#fff">
+<div style="position:relative;aspect-ratio:4/5;border-radius:18px;background:repeating-radial-gradient(circle at 30% 40%,#1C1C1E 0 6px,#4A4A4F 7px 8px),#2A2A2D;display:flex;align-items:flex-end;padding:12px;box-sizing:border-box;color:#fff;font-weight:700;font-size:20px;font-family:'Fredoka','Noto Sans SC',sans-serif;border:1px solid #3A3A3E">共鸣衣<span style="position:absolute;top:10px;left:10px;background:#FF6A2B;color:#1C1C1E;font-size:12px;font-weight:700;padding:3px 8px;border-radius:10px;font-family:'DM Sans','Noto Sans SC',sans-serif">Only 1 left in M</span></div>
+<div style="font-weight:700;margin-top:8px">共鸣衣</div><div style="color:#C9C9CE;font-size:14px">Resonance Tee</div><div style="font-weight:700;margin-top:2px">RM 35</div></a>
+<a href="Product.dc.html" style="text-decoration:none;color:#fff">
+<div style="aspect-ratio:4/5;border-radius:18px;background:repeating-radial-gradient(circle at 30% 40%,#1C1C1E 0 6px,#4A4A4F 7px 8px),#2A2A2D;display:flex;align-items:flex-end;padding:12px;box-sizing:border-box;color:#fff;font-weight:700;font-size:20px;font-family:'Fredoka','Noto Sans SC',sans-serif;border:1px solid #3A3A3E">共鸣帆布袋</div>
+<div style="font-weight:700;margin-top:8px">共鸣帆布袋</div><div style="color:#C9C9CE;font-size:14px">Resonance Tote</div><div style="font-weight:700;margin-top:2px">RM 15</div></a>
+<a href="Product.dc.html" style="text-decoration:none;color:#fff">
+<div style="aspect-ratio:4/5;border-radius:18px;background:repeating-radial-gradient(circle at 30% 40%,#1C1C1E 0 6px,#4A4A4F 7px 8px),#2A2A2D;display:flex;align-items:flex-end;padding:12px;box-sizing:border-box;color:#fff;font-weight:700;font-size:20px;font-family:'Fredoka','Noto Sans SC',sans-serif;border:1px solid #3A3A3E">共鸣别扣</div>
+<div style="font-weight:700;margin-top:8px">共鸣别扣</div><div style="color:#C9C9CE;font-size:14px">Resonance Pin</div><div style="font-weight:700;margin-top:2px">RM 5</div></a>
+</div>
+<div style="font-size:12px;color:#C9C9CE;margin-top:18px">Prices shown are placeholders from the Sheet.</div>
+</section>
+
+<footer style="margin-top:auto;background:#16181A;color:#F4F6F7;padding:32px 16px 100px;font-size:14px;line-height:1.45">
+<div style="display:flex;align-items:center;gap:10px;min-height:44px"><span style="width:32px;height:32px;border-radius:9px;background:#F4F6F7;color:#16181A;display:flex;align-items:center;justify-content:center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><div><div style="font-family:'Fredoka','Noto Sans SC',sans-serif;font-weight:600;font-size:18px;line-height:1.1">CSV Music</div><div style="color:#B3B9BC;font-size:13px">Unit Muzik CSV · Tiong Hua UTHM</div></div></div>
+<div style="font-size:12px;letter-spacing:0.08em;color:#B3B9BC;margin:20px 0 2px">EXPLORE 探索</div>
+<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr))">
+<a href="Main.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">Home 首页</a>
+<a href="Shop.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">Shop 周边</a>
+<a href="Events.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">Events 活动</a>
+<a href="Gallery.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">Gallery 相册</a>
+<a href="About.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">About 关于</a>
+<a href="Contact.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">Contact 联系</a>
+</div>
+<div style="font-size:12px;letter-spacing:0.08em;color:#B3B9BC;margin:16px 0 2px">CONTACT 联系</div>
+<a href="Contact.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">WhatsApp · [+60 number]</a>
+<a href="Contact.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">Email · [shared club email]</a>
+<a href="Contact.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:none">Instagram · @csvmusicuthm</a>
+<div style="margin-top:16px;border:1px solid #3A3F43;border-radius:14px;padding:12px 14px"><div>Campus pickup only · [Day, time, place]</div><div style="color:#B3B9BC">Payment by DuitNow · orders held 48 hours</div></div>
+<div style="display:flex;flex-wrap:wrap;gap:0 18px;margin-top:8px">
+<a href="Policy.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:underline">Refund 退换</a>
+<a href="Policy.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:underline">Privacy 隐私</a>
+<a href="Policy.dc.html" style="min-height:44px;display:flex;align-items:center;color:#F4F6F7;text-decoration:underline">Terms 条款</a>
+</div>
+<div style="border-top:1px solid #3A3F43;margin-top:12px;padding-top:14px;color:#B3B9BC;font-size:12px">© [Year] UTHM CSV Music Club<br>[Official-site wording: confirm with advisor]</div>
+</footer>
+
+<div style="position:sticky;bottom:12px;margin:0 12px;z-index:6;height:60px;box-sizing:border-box;padding:0 8px 0 18px;border-radius:30px;display:flex;align-items:center;justify-content:space-between;background:rgba(244,246,247,0.72);backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop-filter:blur(24px) saturate(1.4);border:1px solid rgba(22,24,26,0.12)">
+<div style="font-weight:700">2 items · RM 45</div>
+<a href="Cart.dc.html" style="min-height:44px;padding:0 20px;border-radius:22px;background:#1D6E8C;color:#fff;text-decoration:none;font-weight:700;display:flex;align-items:center">View cart 查看</a>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":2400}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
