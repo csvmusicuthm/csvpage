@@ -216,11 +216,10 @@ h3 {
 }
 
 .logo {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   border-radius: 8px;
-  background: var(--ink);
-  color: var(--bg);
+  background: url("/img/csv-logo.png") center / contain no-repeat;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1233,8 +1232,10 @@ footer.ft {
 }
 
 .ft-logo {
-  background: var(--bg);
-  color: var(--ink);
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: url("/img/csv-logo.png") center / 34px 34px no-repeat, rgba(255, 255, 255, 0.94);
 }
 
 .ft-brand {

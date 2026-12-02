@@ -145,7 +145,7 @@
     return d.el('header', { className: 'hdr' },
       d.el('div', { className: 'wrap' },
         d.el('a', { className: 'brand', href: '/', 'data-nav': '/' },
-          d.el('span', { className: 'logo' }, d.svgIcon('note')),
+          d.el('span', { className: 'logo', 'aria-hidden': 'true' }),
           I18n.t(lang, 'brand', null, sheetText)
         ),
         d.el('div', { className: 'hdr-actions' },
@@ -178,7 +178,7 @@
     return d.el('footer', { className: 'ft' },
       d.el('div', { className: 'wrap' },
         d.el('div', { className: 'row' },
-          d.el('span', { className: 'logo ft-logo' }, d.svgIcon('note')),
+          d.el('span', { className: 'logo ft-logo', 'aria-hidden': 'true' }),
           d.el('span', { className: 'ft-brand', text: I18n.t(lang, 'brand', null, text) })
         ),
         d.el('div', { className: 'ft-section-title', text: I18n.t(lang, 'contact_heading', null, text) }),
