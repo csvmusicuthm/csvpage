@@ -124,6 +124,10 @@ function dispatchCapturedCommand_(ctx, tabName, payload) {
       case 'reissue_instructions': return reissueInstructions_(ctx, { order_id: oid, actor: actor, reason: actReason });
       case 'withdraw_destination': return withdrawDestination_(ctx, { dest_id: targetVal, actor: actor, reason: actReason });
       case 'assign_slot': return assignSlot_(ctx, { order_id: oid, slot_id: targetVal, actor: actor, reason: actReason });
+      case 'override_flag': return overrideFlag_(ctx, { order_id: oid, flag: targetVal, reason: actReason, actor: actor });
+      case 'void_entry': return targetVal.indexOf('TXN-') === 0
+        ? voidEntry_(ctx, { txn_id: targetVal, reason: actReason, recorded_by: actor })
+        : voidEntry_(ctx, { alloc_id: targetVal, reason: actReason, recorded_by: actor });
       case 'pause': return setPause_(ctx, { kind: targetVal || 'manual_pause', enabled: true });
       case 'resume': return setPause_(ctx, { kind: targetVal || 'manual_pause', enabled: false });
       case 'publish': return publishSnapshot_(ctx);
@@ -178,6 +182,10 @@ function sweepCommands_(ctx) {
 
       if (logged) {
         // CommandLog is authoritative: never re-execute; flag post-processing edits in Health (T33, T55).
+        if (logged.status === 'captured') {
+          upsertHealth_(ctx, 'cmd_incomplete:' + logKey, 'command_incomplete', 'high', logKey,
+            'Command captured in CommandLog without completion (command_id=' + logged.command_id + ')');
+        }
         if (logged.payload_hash !== canon.hash) {
           summary.tampered++;
           upsertHealth_(ctx, 'cmd_tamper:' + logKey, 'command_tamper', 'high', logKey,
@@ -205,6 +213,7 @@ function sweepCommands_(ctx) {
         result_message: '',
         processed_at: ''
       }]);
+      logByTabRow[logKey] = { command_id: cmdId, payload_hash: canon.hash, status: 'captured' };
 
       var res = dispatchCapturedCommand_(ctx, tabName, canon.payload);
       var status = (res && res.ok) ? 'applied' : 'rejected';
@@ -317,7 +326,7 @@ function applySheetProtections_(ctx) {
   for (var s = 0; s < STAFF_COMMAND_TABS_.length; s++) {
     var sh = getTabHandle_(ctx, STAFF_COMMAND_TABS_[s]);
     if (typeof sh.sheet.protect === 'function') {
-      var maxRows = Math.max(sh.sheet.getLastRow(), 2);
+      var maxRows = typeof sh.sheet.getMaxRows === 'function' ? sh.sheet.getMaxRows() : Math.max(sh.sheet.getLastRow(), 1000);
       // Protect system output columns (row_id, result, command_id, payload_hash)
       var sysCols = ['row_id', 'result', 'command_id', 'payload_hash'];
       for (var c = 0; c < sysCols.length; c++) {

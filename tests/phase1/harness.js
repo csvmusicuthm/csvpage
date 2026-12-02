@@ -72,6 +72,7 @@ function createMockSheet(name, initialRows = []) {
   return {
     getName: () => name,
     getLastRow: () => rows.length,
+    getMaxRows: () => Math.max(rows.length, 1000),
     getLastColumn: () => rows.reduce((max, r) => Math.max(max, r.length), 0),
     protect: () => makeProtectionMock(name),
     _protections: protections,
@@ -131,6 +132,7 @@ function createPhase1Runtime(opts = {}) {
     lockAttempts: 0,
     lockHeldNow: false,
     driveReadsInsideLock: 0,
+    driveWritesInsideLock: 0,
     flushCalls: 0
   };
 
@@ -171,9 +173,11 @@ function createPhase1Runtime(opts = {}) {
   function makeDriveFileMock(id, name, bytes, mime) {
     let trashed = false;
     let sharing = 'PRIVATE';
+    const createdAtMs = fakeNowMs;
     const f = {
       getId: () => id,
       getName: () => name,
+      getDateCreated: () => new FakeDate(createdAtMs),
       setSharing: (acc) => { sharing = acc; },
       getSharingAccess: () => sharing,
       setTrashed: (t) => { trashed = Boolean(t); },
@@ -298,7 +302,12 @@ function createPhase1Runtime(opts = {}) {
       base64Decode: (str) => {
         const buf = Buffer.from(String(str), 'base64');
         return Array.from(buf, (b) => (b > 127 ? b - 256 : b));
-      }
+      },
+      newBlob: (bytes, mime = 'application/octet-stream', name = 'blob') => ({
+        getBytes: () => bytes.slice(),
+        getContentType: () => mime,
+        getName: () => name
+      })
     },
     ContentService: {
       MimeType: { JSON: 'application/json' },
@@ -316,10 +325,19 @@ function createPhase1Runtime(opts = {}) {
         return driveFiles.get(id) || makeDriveFileMock(id, id, [137, 80, 78, 71], 'image/png');
       },
       getFolderById: (folderId) => ({
-        createFile: (name, bytes, mime) => {
+        createFile: (nameOrBlob, bytes, mime) => {
+          if (stats.lockHeldNow) stats.driveWritesInsideLock++;
           if (driveWriteFail) throw new Error('DRIVE_WRITE_ERR');
+          let name = nameOrBlob;
+          let contentBytes = bytes;
+          let contentMime = mime;
+          if (nameOrBlob && typeof nameOrBlob === 'object' && typeof nameOrBlob.getBytes === 'function') {
+            name = nameOrBlob.getName();
+            contentBytes = nameOrBlob.getBytes();
+            contentMime = nameOrBlob.getContentType();
+          }
           const id = 'DRV-' + crypto.randomUUID().slice(0, 8);
-          const f = makeDriveFileMock(id, name, bytes, mime);
+          const f = makeDriveFileMock(id, name, contentBytes, contentMime);
           if (!driveFolders.has(folderId)) driveFolders.set(folderId, []);
           driveFolders.get(folderId).push(f);
           return f;

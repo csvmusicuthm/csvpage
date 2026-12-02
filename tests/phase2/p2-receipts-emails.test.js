@@ -165,3 +165,110 @@ test('T29, T30, T38, T42, T57: Email reconciler, no duplicates on re-edit, order
   rt.vm.recordRefund_(ctx, { order_id: ord.order_id, amount_sen: 100, override_exceeding: false, reason: 'r2', bank_reference: 'REF-2' });
   assert.equal(rt.dumpTable('EmailLog').filter((e) => e.type === 'refund_notice').length, 2);
 });
+
+test('Stage 1 Audit: Receipt magic bytes, outside-lock Drive write, failed-upload exclusion, orphan age guard, Step 3 revalidation', () => {
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+  const { order, token } = createOrder(rt, 'req-audit-rcpt');
+
+  // 1) Magic-byte validation: JPEG, PNG, PDF pass; spoofed PNG & mislabeled HEIC rejected
+  const badPng = Buffer.from('NOT_A_PNG_FILE').toString('base64');
+  const spoofRes = rt.callPost({ op: 'order.uploadReceipt', order_id: order.order_id, token, mime_type: 'image/png', file_base64: badPng });
+  assert.equal(spoofRes.ok, false);
+  assert.equal(spoofRes.error.code, 'FILE_REJECTED');
+  assert.equal(spoofRes.error.detail.reason, 'MAGIC_BYTE_MISMATCH');
+
+  const heicBytes = Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0, 0, 0, 0]).toString('base64');
+  const mislabeledHeic = rt.callPost({ op: 'order.uploadReceipt', order_id: order.order_id, token, mime_type: 'image/jpeg', file_base64: heicBytes });
+  assert.equal(mislabeledHeic.ok, false);
+  assert.equal(mislabeledHeic.error.code, 'FILE_REJECTED');
+  assert.equal(mislabeledHeic.error.detail.reason, 'HEIC_UNSUPPORTED');
+
+  // Failed Drive write does NOT inflate receipt_status or block can.upload
+  rt.setDriveWriteFail(true);
+  const jpgB64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString('base64');
+  const failUp = rt.callPost({ op: 'order.uploadReceipt', order_id: order.order_id, token, mime_type: 'image/jpeg', file_base64: jpgB64 });
+  assert.equal(failUp.ok, false);
+  rt.setDriveWriteFail(false);
+
+  const afterFail = rt.callPost({ op: 'order.get', order_id: order.order_id, token });
+  assert.equal(afterFail.data.order.receipt_status, 'none');
+  assert.equal(afterFail.data.order.can.upload, true);
+
+  // Valid JPEG & PDF succeed, and Drive writes occur strictly OUTSIDE ScriptLock
+  const pdfB64 = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]).toString('base64');
+  const okJpg = rt.callPost({ op: 'order.uploadReceipt', order_id: order.order_id, token, mime_type: 'image/jpeg', file_base64: jpgB64 });
+  assert.equal(okJpg.ok, true);
+  assert.equal(rt.stats.driveWritesInsideLock, 0);
+
+  const okPdf = rt.callPost({ op: 'order.uploadReceipt', order_id: order.order_id, token, mime_type: 'application/pdf', file_base64: pdfB64 });
+  assert.equal(okPdf.ok, true);
+  assert.equal(rt.stats.driveWritesInsideLock, 0);
+
+  // 2) Orphan Drive file younger than recovery_age_minutes is NOT trashed; once aged, IS trashed
+  const { order: ord2, token: tok2 } = createOrder(rt, 'req-audit-orphan', { email: 'o2@example.com', whatsapp: '019-1112233' });
+  rt.setCrashHook((p) => { if (p === 'receipt_after_drive_write') throw new Error('CRASH_ORPHAN'); });
+  assert.equal(rt.callPost({ op: 'order.uploadReceipt', order_id: ord2.order_id, token: tok2, mime_type: 'image/png', file_base64: PNG_B64_1 }).error.code, 'INTERNAL');
+  rt.clearCrashHook();
+
+  const ctxEarly = rt.vm.createExecContext_({ nowMs: rt.getNowMs() + 30000 }); // 30s < 2m
+  const earlyRec = rt.vm.reconcileOrphanReceipts_(ctxEarly);
+  assert.equal(earlyRec.data.trashed_files, 0);
+
+  rt.advanceMs(3 * 60000);
+  const ctxLate = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const lateRec = rt.vm.reconcileOrphanReceipts_(ctxLate);
+  assert.equal(lateRec.data.trashed_files, 1);
+
+  // 3) Step 3 revalidation: if order becomes 'paid' during Drive write, Step 3 rejects INVALID_STATE and trashes Drive file
+  const { order: ord3, token: tok3 } = createOrder(rt, 'req-audit-step3', { email: 'o3@example.com', whatsapp: '019-2223344' });
+  const filesBefore = rt.getDriveFolderFiles().filter((f) => !f.isTrashed()).length;
+  rt.setCrashHook((p) => {
+    if (p === 'receipt_after_drive_write') {
+      const c = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+      rt.vm.recordPayment_(c, { dest_id: 'D1', bank_reference: 'RACE-PAY', amount_sen: 4500, allocations: [{ order_id: ord3.order_id, amount_sen: 4500 }] });
+      rt.vm.confirmPayment_(c, { order_id: ord3.order_id });
+    }
+  });
+  const step3Fail = rt.callPost({ op: 'order.uploadReceipt', order_id: ord3.order_id, token: tok3, mime_type: 'image/png', file_base64: PNG_B64_2 });
+  rt.clearCrashHook();
+  assert.equal(step3Fail.ok, false);
+  assert.equal(step3Fail.error.code, 'INVALID_STATE');
+  assert.equal(rt.getDriveFolderFiles().filter((f) => !f.isTrashed()).length, filesBefore);
+});
+
+test('Stage 1 Audit: Stale email suppression, token/instructions regeneration, and order.find daily rate cap', () => {
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+  const { order } = createOrder(rt, 'req-audit-email');
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+
+  // Add D2, reissue instructions & rotate link BEFORE processing queue -> queued order_ack regenerates with new token & instructions_version
+  rt.seedRows('PaymentDestinations', [{
+    dest_id: 'D2', recipient_name: 'New Treas', qr_file_id: 'QR-FILE-1',
+    fallback_details: 'CIMB', status: 'current', effective_from: ctx.nowIso,
+    content_hash: '', instructions_version: 1
+  }]);
+  rt.vm.reissueInstructions_(ctx, { order_id: order.order_id, reason: 'rotate dest' });
+  const rot = rt.vm.reissueLink_(ctx, { order_id: order.order_id, reason: 'rotate link' });
+  const proc1 = rt.vm.processEmailQueue_(ctx);
+  assert.equal(proc1.data.sent, 1);
+  const sentBody = rt.getSentEmails()[0].body;
+  assert.match(sentBody, new RegExp(rot.data.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(sentBody, /instructions v2/);
+
+  // Cancelled order suppresses queued slot_changed & order_ack
+  rt.vm.enqueueEmail_(ctx, { order_id: order.order_id, type: 'slot_changed', event_ref: 'S1_v2', recipient_email: 'buyer@example.com' });
+  rt.vm.committeeCancel_(ctx, { order_id: order.order_id, reason: 'cancel test' });
+  const proc2 = rt.vm.processEmailQueue_(ctx);
+  assert.equal(proc2.data.suppressed, 1);
+
+  // order.find daily cap (max 3 per order per day)
+  const { order: ordActive } = createOrder(rt, 'req-audit-find', { email: 'findcap@example.com', whatsapp: '019-8889999' });
+  for (let i = 0; i < 5; i++) {
+    const f = rt.callPost({ op: 'order.find', contact: 'findcap@example.com' });
+    assert.equal(f.ok, true);
+  }
+  const resends = rt.dumpTable('EmailLog').filter((e) => e.order_id === ordActive.order_id && e.type === 'link_resend');
+  assert.equal(resends.length, 3);
+});

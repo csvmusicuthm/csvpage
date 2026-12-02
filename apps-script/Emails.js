@@ -137,12 +137,13 @@ function buildEmailContent_(ctx, row, ord) {
   var token = ord ? deriveOrderToken_(ord.order_id, ord.token_version, ctx.props.server_secret) : '';
   var link = ord ? (siteOrigin + '/order#o=' + encodeURIComponent(ord.order_id) + '&t=' + encodeURIComponent(token)) : siteOrigin;
   var pickupCode = ord ? derivePickupCode_(ord.order_id, ctx.props.server_secret) : '';
+  var dest = (ord && ord.dest_id && typeof findDestination_ === 'function') ? findDestination_(ctx, ord.dest_id) : null;
 
   var subject = '[CSV Club] Order ' + row.order_id + ' (' + row.type + ')';
   var body = 'Order ID: ' + row.order_id + '\n' +
     'Link: ' + link + '\n' +
     (pickupCode ? ('Pickup code: ' + pickupCode + '\n') : '') +
-    (ord ? ('Payment reference: ' + ord.order_id + ' (instructions v' + ord.instructions_version + ')\n') : '');
+    (ord ? ('Payment reference: ' + ord.order_id + ' (dest ' + (ord.dest_id || '') + (dest && dest.recipient_name ? (' - ' + dest.recipient_name) : '') + ', instructions v' + ord.instructions_version + ')\n') : '');
   return { subject: subject, body: body };
 }
 
@@ -180,6 +181,8 @@ function processEmailQueue_(ctx) {
       if (row.type === 'order_ack' && (eff === 'cancelled' || eff === 'expired')) shouldSuppress = true;
       if (row.type === 'reminder' && eff !== 'payment_submitted') shouldSuppress = true;
       if (row.type === 'payment_confirmed' && eff !== 'paid' && eff !== 'collected') shouldSuppress = true;
+      if (row.type === 'slot_changed' && (eff === 'cancelled' || eff === 'expired' || eff === 'collected')) shouldSuppress = true;
+      if (row.type === 'link_resend' && !isLinkAccessible_(ord, ctx.nowMs, cfg)) shouldSuppress = true;
     }
     if (shouldSuppress) {
       updateRowCell_(ctx, 'EmailLog', row._rowIndex, 'status', 'suppressed');
@@ -215,11 +218,14 @@ function processEmailQueue_(ctx) {
         token_version: ord ? ord.token_version : row.token_version,
         recipient_email: recipient
       });
+      clearHealth_(ctx, 'email_send_error:' + row.message_key);
     } catch (err) {
+      var errMsg = String(err && err.message ? err.message : 'SEND_FAILED');
       updateRowFields_(ctx, 'EmailLog', row._rowIndex, {
         attempts: (Number(row.attempts) || 0) + 1,
-        last_error: String(err && err.message ? err.message : 'SEND_FAILED')
+        last_error: errMsg
       });
+      upsertHealth_(ctx, 'email_send_error:' + row.message_key, 'email', 'medium', row.order_id || 'EmailLog', errMsg);
     }
   }
 

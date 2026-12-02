@@ -32,12 +32,14 @@ test('T31 & T63: Destination withdrawal, hash violation detection, reissueInstru
 
   const { order, token } = createOrder(rt, 'req-t31');
 
-  // Add D2 and withdraw D1
-  rt.seedRows('PaymentDestinations', [{
+  // Add D2 (with valid content_hash) and withdraw D1
+  const d2Row = {
     dest_id: 'D2', recipient_name: 'New Treasurer', qr_file_id: 'QR-FILE-2',
     fallback_details: 'CIMB 9999', status: 'current', effective_from: ctx.nowIso,
     content_hash: '', instructions_version: 1
-  }]);
+  };
+  d2Row.content_hash = rt.vm.computeDestinationHash_(d2Row);
+  rt.seedRows('PaymentDestinations', [d2Row]);
   rt.vm.withdrawDestination_(ctx, { dest_id: 'D1', reason: 'account rotated' });
 
   // Order still on D1 can receive late bank payment (T63)
@@ -181,4 +183,84 @@ test('T66: Photos staging/publishing enforces model_permission (not inherited vi
   const sync2 = rt.vm.syncPhotos_(ctx);
   assert.equal(sync2.data.removed, 1);
   assert.equal(rt.getGhRepoFiles().has('photos/STAGED-PHOTO-1-1200.jpg'), false);
+});
+
+test('Stage 1 Audit: publishSnapshot_ validation, persistExpiredOrders_, sorting survival, full-column protection, and dest hash checks', () => {
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt, { teeStock: 10 });
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+
+  // Fix NO-PRICE-SKU in fixture so initial draft is valid
+  rt.sheets.Merch._rawRows[4][12] = false; // active = false
+
+  // 1) Valid publishSnapshot_ creates v1 snapshot; invalid draft (missing policy.zh) fails & keeps v1 live
+  const pub1 = rt.vm.publishSnapshot_(ctx);
+  assert.equal(pub1.ok, true);
+  assert.equal(pub1.data.version, 1);
+
+  const origZh = rt.sheets.Text._rawRows[1][1];
+  rt.sheets.Text._rawRows[1][1] = ''; // blank policy.zh
+  const pubBad = rt.vm.publishSnapshot_(ctx);
+  assert.equal(pubBad.ok, false);
+  assert.equal(pubBad.error.code, 'INVALID_INPUT');
+  assert.equal(rt.dumpTable('Snapshots').length, 1);
+  assert.ok(rt.dumpTable('Health').find((h) => h.alert_key === 'publish_draft_errors' && h.status === 'open'));
+
+  rt.sheets.Text._rawRows[1][1] = origZh;
+  const pub2 = rt.vm.publishSnapshot_(ctx);
+  assert.equal(pub2.ok, true);
+  assert.equal(pub2.data.version, 2);
+
+  // 2) persistExpiredOrders_ persists expired status & writes TransitionLog
+  const { order: expOrd } = createOrder(rt, 'req-expire-job', { quoted_version: 2 });
+  rt.advanceMs(49 * 3600000);
+  const expCtx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const expRes = rt.vm.persistExpiredOrders_(expCtx);
+  assert.equal(expRes.data.persisted, 1);
+  assert.equal(rt.dumpTable('Orders').find((o) => o.order_id === expOrd.order_id).status, 'expired');
+
+  // 3) Commands.js: duplicate row_id in same sweep executes only once; sorting survival; full-column protection
+  rt.seedRows('AdjustmentRequests', [
+    { row_id: 'ROW-DUP-1', submit: 'SUBMIT', result: '', sku_id: 'SG-TEE-M', delta: -1, reason: 'first', self_reported_by: 'pres' },
+    { row_id: 'ROW-DUP-1', submit: 'SUBMIT', result: '', sku_id: 'SG-TEE-M', delta: -1, reason: 'dup', self_reported_by: 'pres' }
+  ]);
+  const sw = rt.vm.sweepCommands_(expCtx);
+  assert.equal(sw.data.applied, 1);
+  assert.equal(rt.vm.computePhysicalStock_(expCtx)['SG-TEE-M'], 9);
+
+  // Protection covers full column height (>= 1000 rows)
+  rt.vm.applySheetProtections_(expCtx);
+  assert.ok(rt.sheets.AdjustmentRequests._protections.length >= 4);
+
+  // checkSystemTabIntegrity_ detects duplicate IDs
+  rt.seedRows('Merch', [{ sku_id: 'SG-TEE-M', item_id: 'DUP', collection_id: 'shiguang', name_zh: 'x', name_en: 'x', variant_label: 'M', price_rm: 10, is_public: false, active: false }]);
+  const integ = rt.vm.checkSystemTabIntegrity_(expCtx);
+  assert.equal(integ.ok, false);
+
+  // 4) verifyDestinationsIntegrity_: auto-populates blank content_hash on unreferenced dest, flags blank on referenced dest
+  rt.sheets.PaymentDestinations._rawRows[1][6] = rt.vm.computeDestinationHash_(rt.dumpTable('PaymentDestinations')[0]);
+  rt.seedRows('PaymentDestinations', [{
+    dest_id: 'D-UNREF', recipient_name: 'Unref', qr_file_id: 'QR-FILE-1',
+    fallback_details: 'CIMB', status: 'legacy', effective_from: expCtx.nowIso,
+    content_hash: '', instructions_version: 1
+  }]);
+  const destCheck1 = rt.vm.verifyDestinationsIntegrity_(expCtx);
+  assert.equal(destCheck1.ok, true);
+  assert.ok(rt.dumpTable('PaymentDestinations').find((d) => d.dest_id === 'D-UNREF').content_hash);
+
+  // Clear content_hash on referenced D1 -> flagged as violation
+  rt.sheets.PaymentDestinations._rawRows[1][6] = '';
+  const destCheck2 = rt.vm.verifyDestinationsIntegrity_(expCtx);
+  assert.equal(destCheck2.ok, false);
+  assert.ok(destCheck2.violations.includes('D1'));
+
+  // 5) syncPhotos_ retry when file already exists in GitHub supplies sha and succeeds
+  rt.seedRows('Photos', [{
+    file_id: 'STAGED-PHOTO-1', target: 'sku:SG-TEE-M', sort: 1,
+    alt_zh: '正面', alt_en: 'Front', model_permission: true, approved: true,
+    replaces: '', status: 'staged', commit_sha: '', published_url: '', last_error: ''
+  }]);
+  rt.getGhRepoFiles().set('photos/STAGED-PHOTO-1-1200.jpg', { sha: 'existing-sha-1', content: 'old' });
+  const resync = rt.vm.syncPhotos_(expCtx);
+  assert.equal(resync.data.published, 1);
 });

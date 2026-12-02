@@ -7,6 +7,48 @@
 var ALLOWED_RECEIPT_MIMES_ = ['image/jpeg', 'image/png', 'application/pdf'];
 
 /**
+ * Validate receipt file magic bytes against declared MIME type and reject HEIC/HEIF
+ * even when mislabeled (Section 5.9).
+ */
+function validateReceiptMagicBytes_(bytes, mime) {
+  if (!bytes || bytes.length < 3) {
+    return { ok: false, reason: 'MAGIC_BYTE_MISMATCH', message: 'File contents do not match declared file type; please upload JPG, PNG, or PDF' };
+  }
+  var b = [];
+  var checkLen = Math.min(bytes.length, 12);
+  for (var i = 0; i < checkLen; i++) {
+    b.push(bytes[i] & 0xff);
+  }
+  if (bytes.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
+    var brand = String.fromCharCode(b[8], b[9], b[10], b[11]).toLowerCase();
+    var heicBrands = ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1'];
+    if (heicBrands.indexOf(brand) !== -1) {
+      return { ok: false, reason: 'HEIC_UNSUPPORTED', message: 'HEIC/HEIF files are not supported; please upload JPG, PNG, or PDF' };
+    }
+  }
+  if (mime === 'image/jpeg') {
+    if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ok: true };
+  } else if (mime === 'image/png') {
+    if (bytes.length >= 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { ok: true };
+  } else if (mime === 'application/pdf') {
+    if (bytes.length >= 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) return { ok: true };
+  }
+  return { ok: false, reason: 'MAGIC_BYTE_MISMATCH', message: 'File contents do not match declared file type; please upload JPG, PNG, or PDF' };
+}
+
+/**
+ * Return true if the order is open and in an uploadable effective state (Section 5.2, 5.9).
+ */
+function isOrderUploadableState_(order, eff, cfg, nowMs) {
+  if (!order || order.closed_at) return false;
+  if (eff === 'pending_payment' || eff === 'payment_submitted') return true;
+  if (eff === 'expired' || eff === 'cancelled') {
+    return isWithinLateEvidenceWindow_(order, eff, cfg, nowMs);
+  }
+  return false;
+}
+
+/**
  * Record structured receipt failure on UploadLog + Health (Phase 0 C3 obligation).
  */
 function logReceiptFailure_(ctx, uploadRowIndex, uploadId, orderId, stage, code) {
@@ -66,6 +108,11 @@ function handleOrderUploadReceipt_(ctx, body) {
     return { ok: false, error: { code: 'FILE_REJECTED', message: 'File size must be between 1 byte and ' + maxBytes + ' bytes', detail: { reason: 'SIZE_EXCEEDED' } } };
   }
 
+  var magicCheck = validateReceiptMagicBytes_(bytes, mime);
+  if (!magicCheck.ok) {
+    return { ok: false, error: { code: 'FILE_REJECTED', message: magicCheck.message, detail: { reason: magicCheck.reason } } };
+  }
+
   var sha256 = bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes));
 
   // Step 1 (under ScriptLock): authenticate, validate effective state, dedupe, cap, write UploadLog 'prepared'.
@@ -86,8 +133,7 @@ function handleOrderUploadReceipt_(ctx, body) {
     // Check allowed effective states (pending_payment, payment_submitted, or expired/cancelled within late_evidence_days).
     var slot = findSlot_(lctx, ord.slot_id);
     var balances = computeEffectiveOrderBalances_(lctx, ord, eff);
-    var can = computeCanActions_(ord, eff, parseFlags_(ord.flags), slot, completedUploads.length, lcfg, lctx.nowMs);
-    if (!can.upload && completedUploads.length < (lcfg.max_uploads_per_order || 3)) {
+    if (!isOrderUploadableState_(ord, eff, lcfg, lctx.nowMs)) {
       var pubState = computeDisplayState_(ord, eff, balances, slot, lctx.nowMs);
       return { ok: false, error: { code: 'INVALID_STATE', message: 'Receipt upload not allowed in current state', detail: { display_state: pubState } } };
     }
@@ -164,7 +210,8 @@ function handleOrderUploadReceipt_(ctx, body) {
     var ext = mime === 'image/png' ? '.png' : (mime === 'application/pdf' ? '.pdf' : '.jpg');
     var filename = step1.order_id + '_' + step1.upload_id + ext;
     var folder = DriveApp.getFolderById(folderId);
-    var file = folder.createFile(filename, bytes, mime);
+    var blob = Utilities.newBlob(bytes, mime, filename);
+    var file = folder.createFile(blob);
     if (typeof file.setSharing === 'function') {
       file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
     }
@@ -195,20 +242,76 @@ function handleOrderUploadReceipt_(ctx, body) {
 
     // Revalidate effective status using FRESH server timestamp (Section 5.2 / T48).
     var freshEff = effectiveStatus_(ord, lctx.nowMs);
-
-    // Supersede any prior completed uploads on this order (keep files for audit — T27).
     var allUploads = readTable_(lctx, 'UploadLog');
-    var completedCount = 0;
-    for (var u = 0; u < allUploads.length; u++) {
-      if (allUploads[u].order_id === ord.order_id && allUploads[u].status === 'completed') {
-        completedCount++;
-        if (!allUploads[u].superseded_by) {
-          updateRowCell_(lctx, 'UploadLog', allUploads[u]._rowIndex, 'superseded_by', step1.upload_id);
-        }
+    var prepRowIndex = step1.uploadRowIndex;
+    for (var p = 0; p < allUploads.length; p++) {
+      if (allUploads[p].upload_id === step1.upload_id) {
+        prepRowIndex = allUploads[p]._rowIndex;
+        break;
       }
     }
 
-    updateRowFields_(lctx, 'UploadLog', step1.uploadRowIndex, {
+    var slot = findSlot_(lctx, ord.slot_id);
+    var dest = findDestination_(lctx, ord.dest_id);
+    var completedUploads = [];
+    for (var u = 0; u < allUploads.length; u++) {
+      if (allUploads[u].order_id === ord.order_id && allUploads[u].status === 'completed') {
+        completedUploads.push(allUploads[u]);
+      }
+    }
+
+    if (!isOrderUploadableState_(ord, freshEff, lcfg, lctx.nowMs)) {
+      var invalidBalances = computeEffectiveOrderBalances_(lctx, ord, freshEff);
+      var invalidPubState = computeDisplayState_(ord, freshEff, invalidBalances, slot, lctx.nowMs);
+      logReceiptFailure_(lctx, prepRowIndex, step1.upload_id, ord.order_id, 'commit', 'INVALID_STATE');
+      return {
+        ok: false,
+        trashFileId: driveFileId,
+        error: { code: 'INVALID_STATE', message: 'Receipt upload no longer allowed in current state', detail: { display_state: invalidPubState } }
+      };
+    }
+
+    for (var d2 = 0; d2 < completedUploads.length; d2++) {
+      if (completedUploads[d2].sha256 === sha256) {
+        updateRowFields_(lctx, 'UploadLog', prepRowIndex, {
+          status: 'failed',
+          error_stage: 'commit',
+          error_code: 'CONCURRENT_DUPLICATE'
+        });
+        return {
+          ok: true,
+          duplicate: true,
+          trashFileId: driveFileId,
+          upload_id: completedUploads[d2].upload_id,
+          order: ord,
+          balances: computeEffectiveOrderBalances_(lctx, ord, freshEff),
+          slot: slot,
+          dest: dest,
+          uploadCount: completedUploads.length,
+          cfg: lcfg
+        };
+      }
+    }
+
+    var maxUploads = lcfg.max_uploads_per_order || 3;
+    if (completedUploads.length >= maxUploads) {
+      logReceiptFailure_(lctx, prepRowIndex, step1.upload_id, ord.order_id, 'commit', 'UPLOAD_LIMIT');
+      return {
+        ok: false,
+        trashFileId: driveFileId,
+        error: { code: 'UPLOAD_LIMIT', message: 'Maximum receipt uploads reached for this order', detail: { max: maxUploads } }
+      };
+    }
+
+    // Supersede any prior completed uploads on this order (keep files for audit — T27).
+    var completedCount = completedUploads.length;
+    for (var cu = 0; cu < completedUploads.length; cu++) {
+      if (!completedUploads[cu].superseded_by) {
+        updateRowCell_(lctx, 'UploadLog', completedUploads[cu]._rowIndex, 'superseded_by', step1.upload_id);
+      }
+    }
+
+    updateRowFields_(lctx, 'UploadLog', prepRowIndex, {
       file_id: driveFileId,
       status: 'completed'
     });
@@ -255,10 +358,9 @@ function handleOrderUploadReceipt_(ctx, body) {
     }
 
     var balances = computeEffectiveOrderBalances_(lctx, ord, effectiveStatus_(ord, lctx.nowMs));
-    var slot = findSlot_(lctx, ord.slot_id);
-    var dest = findDestination_(lctx, ord.dest_id);
     return {
       ok: true,
+      duplicate: false,
       order: ord,
       balances: balances,
       slot: slot,
@@ -267,6 +369,12 @@ function handleOrderUploadReceipt_(ctx, body) {
       cfg: lcfg
     };
   });
+
+  if (step3 && step3.trashFileId) {
+    try {
+      DriveApp.getFileById(step3.trashFileId).setTrashed(true);
+    } catch (_) { /* Orphan job cleans up if Drive trash fails */ }
+  }
 
   if (step3 && step3.busy) return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };
   if (!step3.ok) return step3;
@@ -278,8 +386,8 @@ function handleOrderUploadReceipt_(ctx, body) {
   return {
     ok: true,
     data: {
-      upload_id: step1.upload_id,
-      duplicate: false,
+      upload_id: step3.duplicate ? step3.upload_id : step1.upload_id,
+      duplicate: Boolean(step3.duplicate),
       order: formatOrderPayload_(freshCtx, step3.order, lines, step3.balances, step3.slot, step3.dest, qrDataUrl, step3.uploadCount, step3.cfg)
     }
   };
@@ -322,7 +430,10 @@ function reconcileOrphanReceipts_(ctx) {
     var files = folder.getFiles();
     while (files.hasNext()) {
       var f = files.next();
-      if (!f.isTrashed() && !completedFileIds[f.getId()]) {
+      var fileAgeMs = (typeof f.getDateCreated === 'function' && f.getDateCreated())
+        ? (ctx.nowMs - f.getDateCreated().getTime())
+        : Number.POSITIVE_INFINITY;
+      if (!f.isTrashed() && !completedFileIds[f.getId()] && fileAgeMs >= thresholdMs) {
         f.setTrashed(true);
         trashedCount++;
       }

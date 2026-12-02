@@ -23,11 +23,28 @@ function computeDestinationHash_(dest) {
  */
 function verifyDestinationsIntegrity_(ctx) {
   var dests = readTable_(ctx, 'PaymentDestinations');
+  var orders = readTable_(ctx, 'Orders');
+  var referencedDests = {};
+  for (var o = 0; o < orders.length; o++) {
+    if (orders[o].dest_id) referencedDests[String(orders[o].dest_id)] = true;
+  }
+
   var violations = [];
   for (var i = 0; i < dests.length; i++) {
     var d = dests[i];
-    if (!d.content_hash) continue;
     var expected = computeDestinationHash_(d);
+    if (!d.content_hash) {
+      if (referencedDests[String(d.dest_id)]) {
+        violations.push(d.dest_id);
+        upsertHealth_(ctx, 'dest_hash_violation:' + d.dest_id, 'destination_integrity', 'critical',
+          d.dest_id, 'PaymentDestination content_hash missing on referenced destination');
+      } else {
+        updateRowCell_(ctx, 'PaymentDestinations', d._rowIndex, 'content_hash', expected);
+        d.content_hash = expected;
+        clearHealth_(ctx, 'dest_hash_violation:' + d.dest_id);
+      }
+      continue;
+    }
     if (expected !== d.content_hash) {
       violations.push(d.dest_id);
       upsertHealth_(ctx, 'dest_hash_violation:' + d.dest_id, 'destination_integrity', 'critical',
@@ -222,6 +239,22 @@ function publishSnapshot_(ctx) {
   var photos = readTable_(ctx, 'Photos');
   var errors = [];
 
+  var seenCollections = {};
+  for (var c = 0; c < cols.length; c++) {
+    var col = cols[c];
+    var cid = String(col.collection_id || '').trim();
+    if (!cid) {
+      errors.push('Collections row ' + col._rowIndex + ': missing collection_id');
+    } else if (seenCollections[cid]) {
+      errors.push('Collections row ' + col._rowIndex + ': duplicate collection_id ' + cid);
+    } else {
+      seenCollections[cid] = true;
+    }
+    if (isTruthyBool_(col.active) && (!String(col.title_zh || '').trim() || !String(col.title_en || '').trim())) {
+      errors.push('Collections row ' + col._rowIndex + ': active collection requires title_zh and title_en');
+    }
+  }
+
   var seenSkus = {};
   for (var m = 0; m < merch.length; m++) {
     var sku = merch[m];
@@ -232,8 +265,16 @@ function publishSnapshot_(ctx) {
     } else {
       seenSkus[sku.sku_id] = true;
     }
-    if (isTruthyBool_(sku.is_public) && isTruthyBool_(sku.active) && parsePriceSen_(sku.price_rm) === null) {
-      errors.push('Merch row ' + sku._rowIndex + ': invalid price_rm');
+    if (isTruthyBool_(sku.is_public) && isTruthyBool_(sku.active)) {
+      if (parsePriceSen_(sku.price_rm) === null) {
+        errors.push('Merch row ' + sku._rowIndex + ': invalid price_rm');
+      }
+      if (!String(sku.name_zh || '').trim() || !String(sku.name_en || '').trim()) {
+        errors.push('Merch row ' + sku._rowIndex + ': public active SKU requires name_zh and name_en');
+      }
+      if (!sku.collection_id || !seenCollections[String(sku.collection_id).trim()]) {
+        errors.push('Merch row ' + sku._rowIndex + ': unknown collection_id ' + sku.collection_id);
+      }
     }
   }
 
@@ -245,8 +286,23 @@ function publishSnapshot_(ctx) {
     if (tr.ms !== undefined && tr.ms !== '') entry.ms = tr.ms;
     textMap[String(tr.key)] = entry;
   }
-  if (!textMap.policy || !textMap.policy.ms || !textMap.privacy_notice || !textMap.privacy_notice.ms) {
+  if (!textMap.policy || !String(textMap.policy.zh || '').trim() || !String(textMap.policy.en || '').trim() || !String(textMap.policy.ms || '').trim() ||
+      !textMap.privacy_notice || !String(textMap.privacy_notice.zh || '').trim() || !String(textMap.privacy_notice.en || '').trim() || !String(textMap.privacy_notice.ms || '').trim()) {
     errors.push('Text: policy and privacy_notice require zh, en, and ms');
+  }
+
+  var publishedPhotoIds = {};
+  for (var phIdx = 0; phIdx < photos.length; phIdx++) {
+    var phRow = photos[phIdx];
+    if (phRow.status === 'published' && isTruthyBool_(phRow.approved) && phRow.file_id) {
+      publishedPhotoIds[String(phRow.file_id)] = true;
+    }
+  }
+  for (var a = 0; a < annRows.length; a++) {
+    var ann = annRows[a];
+    if (isTruthyBool_(ann.active) && ann.photo_ref && !publishedPhotoIds[String(ann.photo_ref)]) {
+      errors.push('Announcements row ' + ann._rowIndex + ': photo_ref ' + ann.photo_ref + ' is not published and approved');
+    }
   }
 
   if (errors.length > 0) {
@@ -352,12 +408,27 @@ function syncPhotos_(ctx) {
       var file = DriveApp.getFileById(row.file_id);
       var bytes = file.getBlob().getBytes();
       var ghPath = 'photos/' + row.file_id + '-1200.jpg';
+      var existingSha = '';
+      var preGetRes = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + ghPath, {
+        method: 'get',
+        muteHttpExceptions: true,
+        headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' }
+      });
+      if (preGetRes.getResponseCode() === 200) {
+        try {
+          existingSha = JSON.parse(preGetRes.getContentText()).sha || '';
+        } catch (_) {
+          existingSha = '';
+        }
+      }
+      var putPayload = { message: 'Publish approved photo ' + row.file_id, content: Utilities.base64Encode(bytes) };
+      if (existingSha) putPayload.sha = existingSha;
       var putRes = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + ghPath, {
         method: 'put',
         contentType: 'application/json',
         muteHttpExceptions: true,
         headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' },
-        payload: JSON.stringify({ message: 'Publish approved photo ' + row.file_id, content: Utilities.base64Encode(bytes) })
+        payload: JSON.stringify(putPayload)
       });
       if (putRes.getResponseCode() !== 201 && putRes.getResponseCode() !== 200) {
         updateRowFields_(ctx, 'Photos', row._rowIndex, { status: 'failed', last_error: 'GITHUB_HTTP_' + putRes.getResponseCode() });
@@ -391,14 +462,23 @@ function syncPhotos_(ctx) {
       });
       if (getRes.getResponseCode() === 200) {
         var fileMeta = JSON.parse(getRes.getContentText());
-        UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + delPath, {
+        var delRes = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + delPath, {
           method: 'delete',
           contentType: 'application/json',
           muteHttpExceptions: true,
           headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' },
           payload: JSON.stringify({ message: 'Remove unapproved photo ' + row.file_id, sha: fileMeta.sha })
         });
+        var delCode = delRes.getResponseCode();
+        if (delCode !== 200 && delCode !== 204) {
+          updateRowFields_(ctx, 'Photos', row._rowIndex, { last_error: 'GITHUB_DELETE_HTTP_' + delCode });
+          upsertHealth_(ctx, 'photo_delete_error:' + row.file_id, 'photos', 'high', row.file_id,
+            'Failed to delete unapproved photo from GitHub: HTTP ' + delCode);
+          rejected++;
+          continue;
+        }
       }
+      clearHealth_(ctx, 'photo_delete_error:' + row.file_id);
       updateRowFields_(ctx, 'Photos', row._rowIndex, {
         status: 'removed',
         published_url: '',

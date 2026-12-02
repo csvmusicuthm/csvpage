@@ -89,21 +89,37 @@ function computeDisplayState_(order, eff, balances, slot, nowMs) {
 }
 
 /**
+ * Check whether an expired or cancelled order is still within the late-evidence window (Section 5.2, 5.9).
+ */
+function isWithinLateEvidenceWindow_(order, eff, cfg, nowMs) {
+  if (eff !== 'expired' && eff !== 'cancelled') return false;
+  var lateDaysMs = (cfg.late_evidence_days || 14) * 86400000;
+  var refIso = eff === 'expired' ? (order.expires_at || order.created_at) : (order.last_reviewed_at || order.created_at);
+  var refMs = Date.parse(refIso);
+  return Number.isFinite(refMs) && (nowMs < refMs + lateDaysMs);
+}
+
+/**
+ * Count completed receipt uploads for an order (excludes prepared/failed UploadLog rows).
+ */
+function countCompletedUploads_(ctx, orderId) {
+  var uploads = readTable_(ctx, 'UploadLog');
+  var count = 0;
+  for (var i = 0; i < uploads.length; i++) {
+    if (uploads[i].order_id === orderId && uploads[i].status === 'completed') count++;
+  }
+  return count;
+}
+
+/**
  * Derive server-computed can.* booleans (CONTRACT.md §3).
  */
 function computeCanActions_(order, eff, flags, slot, uploadCount, cfg, nowMs) {
   var closed = Boolean(order.closed_at);
-  var lateDaysMs = (cfg.late_evidence_days || 14) * 86400000;
-  var withinLateWindow = false;
-  if (eff === 'expired' || eff === 'cancelled') {
-    var refIso = eff === 'expired' ? (order.expires_at || order.created_at) : (order.last_reviewed_at || order.created_at);
-    var refMs = Date.parse(refIso);
-    withinLateWindow = Number.isFinite(refMs) && (nowMs < refMs + lateDaysMs);
-  }
+  var withinLateWindow = isWithinLateEvidenceWindow_(order, eff, cfg, nowMs);
 
   var canUpload = !closed &&
-    (eff === 'pending_payment' || eff === 'payment_submitted' ||
-     ((eff === 'expired' || eff === 'cancelled') && withinLateWindow)) &&
+    (eff === 'pending_payment' || eff === 'payment_submitted' || withinLateWindow) &&
     (uploadCount < (cfg.max_uploads_per_order || 3));
 
   var canCancel = !closed && eff === 'pending_payment';
@@ -285,7 +301,7 @@ function handleOrderCreate_(ctx, body) {
         });
         var existingEff = effectiveStatus_(existing, lctx.nowMs);
         var existingBalances = computeEffectiveOrderBalances_(lctx, existing, existingEff);
-        var existingUploads = readTable_(lctx, 'UploadLog').filter(function (u) { return u.order_id === existing.order_id; }).length;
+        var existingUploads = countCompletedUploads_(lctx, existing.order_id);
         var existingCfg = readConfig_(lctx);
         var existingSlot = findSlot_(lctx, existing.slot_id);
         var existingDest = findDestination_(lctx, existing.dest_id);
@@ -574,7 +590,7 @@ function handleOrderGet_(ctx, body) {
   });
   var eff = effectiveStatus_(ord, ctx.nowMs);
   var balances = computeEffectiveOrderBalances_(ctx, ord, eff);
-  var uploadCount = readTable_(ctx, 'UploadLog').filter(function (u) { return u.order_id === ord.order_id; }).length;
+  var uploadCount = countCompletedUploads_(ctx, ord.order_id);
   var slot = findSlot_(ctx, ord.slot_id);
   var dest = findDestination_(ctx, ord.dest_id);
   var qrDataUrl = getDestinationQrDataUrl_(ctx, dest);
@@ -637,7 +653,7 @@ function handleOrderCancel_(ctx, body) {
   if (!res.ok) return res;
 
   var lines = readTable_(ctx, 'OrderLines').filter(function (ln) { return ln.order_id === res.order.order_id && ln.op_id === res.order.op_id; });
-  var uploadCount = readTable_(ctx, 'UploadLog').filter(function (u) { return u.order_id === res.order.order_id; }).length;
+  var uploadCount = countCompletedUploads_(ctx, res.order.order_id);
   var dest = findDestination_(ctx, res.order.dest_id);
   var qrDataUrl = getDestinationQrDataUrl_(ctx, dest);
   return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, res.balances, res.slot, dest, qrDataUrl, uploadCount, res.cfg) } };
@@ -682,7 +698,7 @@ function handleOrderRequestCancel_(ctx, body) {
   if (!res.ok) return res;
 
   var lines = readTable_(ctx, 'OrderLines').filter(function (ln) { return ln.order_id === res.order.order_id && ln.op_id === res.order.op_id; });
-  var uploadCount = readTable_(ctx, 'UploadLog').filter(function (u) { return u.order_id === res.order.order_id; }).length;
+  var uploadCount = countCompletedUploads_(ctx, res.order.order_id);
   var dest = findDestination_(ctx, res.order.dest_id);
   var qrDataUrl = getDestinationQrDataUrl_(ctx, dest);
   return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, res.balances, res.slot, dest, qrDataUrl, uploadCount, res.cfg) } };
@@ -763,7 +779,7 @@ function handleOrderReschedule_(ctx, body) {
   if (!res.ok) return res;
 
   var lines = readTable_(ctx, 'OrderLines').filter(function (ln) { return ln.order_id === res.order.order_id && ln.op_id === res.order.op_id; });
-  var uploadCount = readTable_(ctx, 'UploadLog').filter(function (u) { return u.order_id === res.order.order_id; }).length;
+  var uploadCount = countCompletedUploads_(ctx, res.order.order_id);
   var dest = findDestination_(ctx, res.order.dest_id);
   var qrDataUrl = getDestinationQrDataUrl_(ctx, dest);
   return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, res.balances, res.slot, dest, qrDataUrl, uploadCount, res.cfg) } };
@@ -781,35 +797,44 @@ function handleOrderFind_(ctx, body) {
   var emailNorm = normalizeEmail_(contact);
   var phoneNorm = normalizeMalaysiaPhone_(contact);
   if ((emailNorm || phoneNorm) && typeof enqueueEmail_ === 'function') {
-    var cfg = readConfig_(ctx);
-    var cap = cfg.link_resend_daily_cap || 3;
-    var dayAgoMs = ctx.nowMs - 86400000;
-    var orders = readTable_(ctx, 'Orders');
-    var emailLog = readTable_(ctx, 'EmailLog');
+    var lockRes = withScriptLock_({ ctx: ctx }, function (lctx) {
+      var cfg = readConfig_(lctx);
+      var cap = cfg.link_resend_daily_cap || 3;
+      var dayAgoMs = lctx.nowMs - 86400000;
+      var orders = readTable_(lctx, 'Orders');
+      var emailLog = readTable_(lctx, 'EmailLog');
 
-    for (var i = 0; i < orders.length; i++) {
-      var ord = orders[i];
-      var matches = (emailNorm && ord.email_norm === emailNorm) || (phoneNorm && ord.whatsapp_norm === phoneNorm);
-      if (!matches || !isLinkAccessible_(ord, ctx.nowMs, cfg)) continue;
+      for (var i = 0; i < orders.length; i++) {
+        var ord = orders[i];
+        var matches = (emailNorm && ord.email_norm === emailNorm) || (phoneNorm && ord.whatsapp_norm === phoneNorm);
+        if (!matches || !isLinkAccessible_(ord, lctx.nowMs, cfg)) continue;
 
-      var recentCount = 0;
-      for (var e = 0; e < emailLog.length; e++) {
-        var row = emailLog[e];
-        if (row.order_id === ord.order_id && row.type === 'link_resend') {
-          var qMs = Date.parse(row.queued_at);
-          if (Number.isFinite(qMs) && qMs >= dayAgoMs) recentCount++;
+        var recentCount = 0;
+        for (var e = 0; e < emailLog.length; e++) {
+          var row = emailLog[e];
+          if (row.order_id === ord.order_id && row.type === 'link_resend') {
+            var qMs = Date.parse(row.queued_at);
+            if (Number.isFinite(qMs) && qMs >= dayAgoMs) recentCount++;
+          }
+        }
+        if (recentCount < cap) {
+          var enqRes = enqueueEmail_(lctx, {
+            order_id: ord.order_id,
+            type: 'link_resend',
+            event_ref: generateId_('LR'),
+            instructions_version: ord.instructions_version,
+            token_version: ord.token_version,
+            recipient_email: ord.email_norm
+          });
+          if (enqRes && enqRes.ok && !enqRes.duplicate) {
+            emailLog.push({ order_id: ord.order_id, type: 'link_resend', queued_at: lctx.nowIso });
+          }
         }
       }
-      if (recentCount < cap) {
-        enqueueEmail_(ctx, {
-          order_id: ord.order_id,
-          type: 'link_resend',
-          event_ref: generateId_('LR'),
-          instructions_version: ord.instructions_version,
-          token_version: ord.token_version,
-          recipient_email: ord.email_norm
-        });
-      }
+      return { ok: true };
+    });
+    if (lockRes && lockRes.busy) {
+      return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };
     }
   }
 
@@ -1237,8 +1262,8 @@ function recordReceiptSubmittedForP1_(ctx, orderId) {
   var ord = orders.find(function (o) { return o.order_id === orderId; });
   if (!ord) return { ok: false, error: { code: 'INVALID_INPUT', message: 'Order not found', detail: {} } };
 
-  var uploads = readTable_(ctx, 'UploadLog').filter(function (u) { return u.order_id === orderId; });
-  if (uploads.length >= (cfg.max_uploads_per_order || 3)) {
+  var uploadCount = countCompletedUploads_(ctx, orderId);
+  if (uploadCount >= (cfg.max_uploads_per_order || 3)) {
     return { ok: false, error: { code: 'UPLOAD_LIMIT', message: 'Maximum receipt uploads reached', detail: { max: cfg.max_uploads_per_order || 3 } } };
   }
 
