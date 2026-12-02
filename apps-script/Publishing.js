@@ -39,6 +39,7 @@ function computeDestinationHash_(dest) {
  * Verify all PaymentDestinations rows against content_hash; flag mutations in Health (T63).
  */
 function verifyDestinationsIntegrity_(ctx) {
+  invalidateRowCache_(ctx);
   var dests = readTable_(ctx, 'PaymentDestinations');
   var orders = readTable_(ctx, 'Orders');
   var referencedDests = {};
@@ -188,6 +189,7 @@ function updateSlot_(ctx, params) {
       }
     }
   }
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { slot_id: slot.slot_id, version: nextVer, material: isMaterial, affected_orders: affectedOrders } };
 }
 
@@ -235,6 +237,7 @@ function assignSlot_(ctx, params) {
     actor: params.actor || 'committee',
     reason: 'assign_slot:' + targetSlot.slot_id
   });
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { order_id: ord.order_id, slot_id: targetSlot.slot_id } };
 }
 
@@ -378,6 +381,7 @@ function publishSnapshot_(ctx) {
     json: JSON.stringify(payload)
   }]);
   CacheService.getScriptCache().remove(CATALOGUE_CACHE_KEY_);
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { version: nextVer } };
 }
 
@@ -544,5 +548,6 @@ function persistExpiredOrders_(ctx) {
       persisted++;
     }
   }
+  if (persisted > 0) invalidateCatalogueResponseCache_();
   return { ok: true, data: { persisted: persisted } };
 }

@@ -383,6 +383,7 @@ function recordPayment_(ctx, params) {
     updatedOrders.push({ order_id: ord.order_id, status: nextStatus, balances: balances });
   }
 
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { op_id: opId, txn_id: txnId, orders: updatedOrders } };
 }
 

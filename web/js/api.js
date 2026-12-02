@@ -6,6 +6,8 @@
     : (typeof require === 'function' ? require('./config.js') : { TIMEOUTS: { MUTATION_MS: 65000, READ_MS: 20000 }, BUSY_RETRY_DELAY_MS: 1500 });
 
   var RECOVERY_STORAGE_KEY = 'csv_checkout_recovery_v1';
+  var CATALOGUE_CACHE_KEY = 'csv_catalogue_cache_v1';
+  var CATALOGUE_CACHE_MAX_AGE_MS = 24 * 3600 * 1000;
   var MAX_RECEIPT_BYTES = 2500000;
 
   function base64ByteLength(b64) {
@@ -73,6 +75,36 @@
     try {
       if (w && w.localStorage) w.localStorage.removeItem(RECOVERY_STORAGE_KEY);
     } catch (_) { /* ignore */ }
+  }
+
+  function loadCachedCatalogue(win) {
+    var w = win || (typeof window !== 'undefined' ? window : null);
+    try {
+      if (!w || !w.localStorage) return null;
+      var raw = w.localStorage.getItem(CATALOGUE_CACHE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.data) return null;
+      if (typeof parsed.saved_at === 'number' && (Date.now() - parsed.saved_at) > CATALOGUE_CACHE_MAX_AGE_MS) {
+        return null;
+      }
+      var d = parsed.data;
+      if (!Array.isArray(d.skus) || !d.shop) return null;
+      return d;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveCachedCatalogue(data, win) {
+    var w = win || (typeof window !== 'undefined' ? window : null);
+    try {
+      if (!w || !w.localStorage || !data || !Array.isArray(data.skus)) return;
+      w.localStorage.setItem(CATALOGUE_CACHE_KEY, JSON.stringify({
+        saved_at: Date.now(),
+        data: data
+      }));
+    } catch (_) { /* ignore storage quota/disabled */ }
   }
 
   function sleep(ms) {
@@ -249,8 +281,8 @@
         var w = img.naturalWidth || img.width;
         var h = img.naturalHeight || img.height;
         if (!w || !h) { resolve(null); return; }
-        var dimSteps = [maxDim, 1200, 900];
-        var qualities = [0.85, 0.72, 0.58];
+        var dimSteps = [maxDim, 900];
+        var qualities = [0.72, 0.58];
         var canvas = document.createElement('canvas');
         var ctx2d = canvas.getContext('2d');
         if (!ctx2d) { resolve(null); return; }
@@ -323,7 +355,10 @@
       return { ok: true, mime_type: 'application/pdf', file_base64: rawB64 };
     }
 
-    var compressed = await compressImageDataUrl(dataUrl, 1600, maxBytes);
+    if (opts && typeof opts.onStage === 'function') {
+      opts.onStage('compressing');
+    }
+    var compressed = await compressImageDataUrl(dataUrl, 1200, maxBytes);
     if (compressed && compressed.oversized) {
       return { ok: false, code: 'FILE_REJECTED', reason: 'SIZE_EXCEEDED' };
     }
@@ -338,12 +373,15 @@
 
   var api = {
     RECOVERY_STORAGE_KEY: RECOVERY_STORAGE_KEY,
+    CATALOGUE_CACHE_KEY: CATALOGUE_CACHE_KEY,
     MAX_RECEIPT_BYTES: MAX_RECEIPT_BYTES,
     base64ByteLength: base64ByteLength,
     generateRequestId: generateRequestId,
     saveCheckoutRecovery: saveCheckoutRecovery,
     loadCheckoutRecovery: loadCheckoutRecovery,
     clearCheckoutRecovery: clearCheckoutRecovery,
+    loadCachedCatalogue: loadCachedCatalogue,
+    saveCachedCatalogue: saveCachedCatalogue,
     requestJson: requestJson,
     fetchCatalogue: fetchCatalogue,
     createOrder: createOrder,

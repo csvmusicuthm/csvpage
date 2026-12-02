@@ -41,8 +41,18 @@ function doGet(e) {
     if (op !== 'catalogue') {
       return errEnvelope_('UNKNOWN_OP', 'Unsupported GET operation', {});
     }
+    var cached = getCachedCatalogueEnvelopeJson_();
+    if (cached) {
+      return ContentService
+        .createTextOutput(cached)
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     var ctx = createExecContext_();
-    return okEnvelope_(getPublicCatalogue_(ctx));
+    var payload = JSON.stringify({ ok: true, data: getPublicCatalogue_(ctx) });
+    putCachedCatalogueEnvelopeJson_(payload);
+    return ContentService
+      .createTextOutput(payload)
+      .setMimeType(ContentService.MimeType.JSON);
   } catch (_) {
     return errEnvelope_('INTERNAL', 'Unable to process request', {});
   }

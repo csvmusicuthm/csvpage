@@ -126,8 +126,10 @@ function createPhase1Runtime(opts = {}) {
 
   const sheetsMap = {};
   const stats = {
+    openByIdCalls: 0,
     getPropertiesCalls: 0,
     getSheetByNameCalls: 0,
+    getValuesCalls: 0,
     setValuesCalls: 0,
     lockAttempts: 0,
     lockHeldNow: false,
@@ -210,6 +212,11 @@ function createPhase1Runtime(opts = {}) {
         const origGetRange = s.getRange;
         s.getRange = (r, c, nr, nc) => {
           const range = origGetRange(r, c, nr, nc);
+          const origGetValues = range.getValues;
+          range.getValues = () => {
+            stats.getValuesCalls++;
+            return origGetValues();
+          };
           const origSetValues = range.setValues;
           range.setValues = (m) => {
             stats.setValuesCalls++;
@@ -238,7 +245,10 @@ function createPhase1Runtime(opts = {}) {
     Intl,
     __P1_CRASH_HOOK__: null,
     SpreadsheetApp: {
-      openById: () => spreadsheetMock,
+      openById: () => {
+        stats.openByIdCalls++;
+        return spreadsheetMock;
+      },
       getActiveSpreadsheet: () => spreadsheetMock,
       flush: () => {
         stats.flushCalls++;
@@ -271,8 +281,19 @@ function createPhase1Runtime(opts = {}) {
     },
     CacheService: {
       getScriptCache: () => ({
-        get: (k) => (cacheStore.has(k) ? cacheStore.get(k) : null),
-        put: (k, v) => { cacheStore.set(k, String(v)); },
+        get: (k) => {
+          const entry = cacheStore.get(k);
+          if (!entry) return null;
+          if (entry.expiresAtMs !== null && fakeNowMs >= entry.expiresAtMs) {
+            cacheStore.delete(k);
+            return null;
+          }
+          return entry.value;
+        },
+        put: (k, v, ttlSec) => {
+          const expiresAtMs = (typeof ttlSec === 'number' && ttlSec > 0) ? (fakeNowMs + ttlSec * 1000) : null;
+          cacheStore.set(k, { value: String(v), expiresAtMs });
+        },
         remove: (k) => { cacheStore.delete(k); }
       })
     },

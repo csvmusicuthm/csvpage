@@ -729,21 +729,25 @@
     var dueRm = (dueSen / 100).toFixed(2);
     var qrValid = State.isSafeQrDataUrl(pay.qr_data_url);
     var helpText = (text.payment_help_banking_apps && text.payment_help_banking_apps[lang]) || I18n.t(lang, 'bank_help_default', null, text);
-    var up = state.uploadState || { status: 'idle', progress: 0, errorCode: null };
+    var up = state.uploadState || { status: 'idle', stage: null, progress: 0, errorCode: null };
     var canUpload = order.can && order.can.upload;
-    var receiptDone = up.status === 'done' || order.receipt_status === 'received';
+    var receiptDone = up.status === 'done' || order.receipt_status === 'received' || order.receipt_status === 'submitted';
     var orderHref = '/order' + State.buildOrderFragment(order.order_id, state.orderToken);
 
     var uploadBody;
     if (up.status === 'busy') {
+      var busyKey = up.stage === 'compressing' ? 'compressing_image' : 'uploading_receipt';
       uploadBody = d.el('div', { className: 'stack-sm' },
         d.el('progress', { className: 'upload-progress', max: '100', value: String(up.progress || 50) }),
-        d.el('div', { className: 'small', text: I18n.t(lang, 'uploading', null, text) })
+        d.el('div', { className: 'small', text: I18n.t(lang, busyKey, null, text) })
       );
     } else if (receiptDone) {
+      var okMsg = up.status === 'done'
+        ? I18n.t(lang, 'receipt_submitted_redirect', null, text)
+        : I18n.t(lang, 'receipt_received', null, text);
       uploadBody = d.el('div', { className: 'stack-sm' },
-        d.el('div', { className: 'notice ok', role: 'status', text: I18n.t(lang, 'receipt_received', null, text) }),
-        d.el('a', { href: orderHref, 'data-nav': '/order', className: 'btn block' }, I18n.t(lang, 'view_order', null, text)),
+        d.el('div', { className: 'notice ok', role: 'status', text: '✓ ' + okMsg }),
+        d.el('a', { href: orderHref, 'data-nav': '/order', className: 'btn block' }, I18n.t(lang, 'view_order_now', null, text)),
         canUpload ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'trigger-upload' }, I18n.t(lang, 'replace_receipt', null, text)) : null
       );
     } else if (up.status === 'fail') {
@@ -880,6 +884,15 @@
     }
 
     var flagNodes = [];
+    if (o.display_state === 'awaiting_verification' ||
+        ((o.receipt_status === 'received' || o.receipt_status === 'submitted') && o.display_state === 'awaiting_payment')) {
+      flagNodes.push(d.el('div', {
+        className: 'notice ok',
+        role: 'status',
+        'data-banner': 'receipt-received',
+        text: '✓ ' + I18n.t(lang, 'order_receipt_received_banner', null, text)
+      }));
+    }
     if (o.display_state === 'expired' && flags.indexOf('late_receipt') !== -1) {
       flagNodes.push(d.el('div', { className: 'notice warn', text: I18n.t(lang, 'late_receipt', null, text) }));
     }

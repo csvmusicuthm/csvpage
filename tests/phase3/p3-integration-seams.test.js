@@ -476,7 +476,289 @@ test('Phone-test regressions: Slots Date coercion in Sheets.js/Orders.js, I18n.f
     uploadState: { status: 'done', progress: 100 },
     cart: []
   });
-  assert.ok(payTree.textContent.includes('View order status'));
+  assert.ok(payTree.textContent.includes('View order now'));
   assert.equal(payTree.textContent.includes('Upload later'), false);
 });
+
+test('Latency Opts (Backend): ctx.rowCache write/lock safety, 25s full catalogue cache + invalidation, and 6h QR cache', () => {
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+
+  // 1) ctx.rowCache: repeated readTable_ within one ctx makes 1 getValues call; write invalidates; lock clears
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const vBefore = rt.stats.getValuesCalls;
+  rt.vm.readTable_(ctx, 'Merch');
+  const vAfterFirst = rt.stats.getValuesCalls;
+  rt.vm.readTable_(ctx, 'Merch');
+  assert.equal(rt.stats.getValuesCalls, vAfterFirst, 'Repeated readTable_ in same ctx must hit ctx.rowCache');
+  assert.ok(vAfterFirst > vBefore);
+
+  // Out-of-band edit is hidden from stale unlocked ctx.rowCache, UNTIL lock acquisition clears it
+  rt.sheets.Merch._rawRows[1][3] = 'Updated Name';
+  assert.notEqual(rt.vm.readTable_(ctx, 'Merch')[0].name_zh, 'Updated Name');
+  rt.vm.withScriptLock_({ ctx }, (lockedCtx) => {
+    assert.equal(rt.vm.readTable_(lockedCtx, 'Merch')[0].name_zh, 'Updated Name');
+  });
+
+  // appendRows_, updateRowCell_, updateRowFields_, deleteRowsByIndices_ all invalidate ctx.rowCache[tabName]
+  const ctxWrite = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  rt.vm.readTable_(ctxWrite, 'Text');
+  rt.vm.appendRows_(ctxWrite, 'Text', [{ key: 'extra', zh: 'z', en: 'e', ms: 'm' }]);
+  assert.ok(rt.vm.readTable_(ctxWrite, 'Text').find((r) => r.key === 'extra'));
+  const extraRow = rt.vm.readTable_(ctxWrite, 'Text').find((r) => r.key === 'extra');
+  rt.vm.updateRowCell_(ctxWrite, 'Text', extraRow._rowIndex, 'zh', 'z2');
+  assert.equal(rt.vm.readTable_(ctxWrite, 'Text').find((r) => r.key === 'extra').zh, 'z2');
+  rt.vm.updateRowFields_(ctxWrite, 'Text', extraRow._rowIndex, { en: 'e2' });
+  assert.equal(rt.vm.readTable_(ctxWrite, 'Text').find((r) => r.key === 'extra').en, 'e2');
+  rt.vm.deleteRowsByIndices_(ctxWrite, 'Text', [extraRow._rowIndex]);
+  assert.equal(rt.vm.readTable_(ctxWrite, 'Text').find((r) => r.key === 'extra'), undefined);
+
+  // 2) Full catalogue 25s cache: warm GET ?op=catalogue skips openById() and getValues() completely
+  const cat1 = rt.callGet('catalogue');
+  assert.equal(cat1.ok, true);
+  const openBefore = rt.stats.openByIdCalls;
+  const valuesBefore = rt.stats.getValuesCalls;
+  const cat2 = rt.callGet('catalogue');
+  assert.equal(cat2.ok, true);
+  assert.equal(rt.stats.openByIdCalls, openBefore, 'Warm catalogue must skip openById()');
+  assert.equal(rt.stats.getValuesCalls, valuesBefore, 'Warm catalogue must skip getValues()');
+
+  // order.create immediately invalidates full catalogue cache
+  const created = rt.callPost({
+    op: 'order.create',
+    request_id: 'req-cache-inv-1',
+    quoted_version: 1,
+    quoted_total_sen: 4500,
+    lines: [{ sku_id: 'SG-TEE-M', qty: 1 }],
+    name: 'Buyer',
+    whatsapp: '012-3456789',
+    email: 'cache@example.com',
+    slot_id: 'S1',
+    consent_policy_version: '2026-10-a'
+  });
+  assert.equal(created.ok, true);
+  const cat3 = rt.callGet('catalogue');
+  assert.equal(cat3.data.skus.find((s) => s.sku_id === 'SG-TEE-M').available, 9);
+  assert.equal(cat3.data.slots.find((s) => s.slot_id === 'S1').spaces_left, 9);
+
+  // order.cancel immediately invalidates full catalogue cache
+  const cancelled = rt.callPost({ op: 'order.cancel', order_id: created.data.order.order_id, token: created.data.token });
+  assert.equal(cancelled.ok, true);
+  const cat4 = rt.callGet('catalogue');
+  assert.equal(cat4.data.skus.find((s) => s.sku_id === 'SG-TEE-M').available, 10);
+
+  // 25s TTL expiry naturally refreshes catalogue
+  const openBeforeTtl = rt.stats.openByIdCalls;
+  rt.advanceMs(26000);
+  const cat5 = rt.callGet('catalogue');
+  assert.equal(cat5.ok, true);
+  assert.ok(rt.stats.openByIdCalls > openBeforeTtl);
+
+  // 3) QR 6h cache keyed by dest_id + content_hash
+  let driveQrReads = 0;
+  const origGetFileById = rt.vm.DriveApp.getFileById;
+  rt.vm.DriveApp.getFileById = (id) => {
+    if (id === 'QR-FILE-1') driveQrReads++;
+    return origGetFileById(id);
+  };
+  const qr1 = rt.vm.getDestinationQrDataUrl_(ctx, { dest_id: 'D1', qr_file_id: 'QR-FILE-1', content_hash: 'hash-v1' });
+  const qr2 = rt.vm.getDestinationQrDataUrl_(ctx, { dest_id: 'D1', qr_file_id: 'QR-FILE-1', content_hash: 'hash-v1' });
+  const qr3 = rt.vm.getDestinationQrDataUrl_(ctx, { dest_id: 'D1', qr_file_id: 'QR-FILE-1', content_hash: 'hash-v2' });
+  assert.equal(qr1, qr2);
+  assert.equal(qr3, qr1);
+  assert.equal(driveQrReads, 2);
+});
+
+test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72 compression, zero redundant order.get, and post-upload auto-redirect', async () => {
+  // 1) Preconnect links in web/index.html + 300s max-age on /css/* and /js/* in web/_headers
+  const html = fs.readFileSync(path.resolve(__dirname, '../../web/index.html'), 'utf8');
+  assert.match(html, /<link\s+rel="preconnect"\s+href="https:\/\/script\.google\.com">/);
+  assert.match(html, /<link\s+rel="preconnect"\s+href="https:\/\/script\.googleusercontent\.com">/);
+  const headers = fs.readFileSync(path.resolve(__dirname, '../../web/_headers'), 'utf8');
+  assert.match(headers, /^\/css\/\*\r?\n\s+Cache-Control:\s*public, max-age=300/m);
+  assert.match(headers, /^\/js\/\*\r?\n\s+Cache-Control:\s*public, max-age=300/m);
+
+  // 2) Stale-while-revalidate catalogue cache helper
+  const store = new Map();
+  const fakeWin = {
+    localStorage: {
+      setItem: (k, v) => store.set(k, v),
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      removeItem: (k) => store.delete(k)
+    }
+  };
+  const sampleCat = { version: 5, shop: { state: 'open' }, skus: [{ sku_id: 'SG-TEE-M' }] };
+  Api.saveCachedCatalogue(sampleCat, fakeWin);
+  assert.deepEqual(Api.loadCachedCatalogue(fakeWin), sampleCat);
+
+  // 3) Compression targets max 1200px & quality 0.72 and emits onStage('compressing')
+  const prevFR = globalThis.FileReader;
+  const prevImg = globalThis.Image;
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  let seenCanvasWidth = 0;
+  let seenCanvasHeight = 0;
+  let seenQuality = 0;
+  const stages = [];
+
+  globalThis.FileReader = class {
+    readAsDataURL() {
+      setImmediate(() => {
+        this.result = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString('base64');
+        this.onload();
+      });
+    }
+  };
+  globalThis.Image = class {
+    set src(_) {
+      this.naturalWidth = 3000;
+      this.naturalHeight = 1500;
+      setImmediate(() => this.onload());
+    }
+  };
+  globalThis.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({ fillStyle: '', fillRect: () => {}, drawImage: () => {} }),
+      toDataURL: (_m, q) => {
+        seenQuality = q;
+        return 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString('base64');
+      }
+    }),
+    getElementById: () => null,
+    documentElement: { lang: 'zh' },
+    querySelector: (sel) => (sel === 'meta[name="csv-api-url"]'
+      ? { getAttribute: () => 'https://script.google.com/macros/s/AKfycbTestExecId_123/exec' }
+      : null),
+    addEventListener: () => {}
+  };
+  // Capture canvas width/height
+  const origCreate = globalThis.document.createElement;
+  globalThis.document.createElement = (tag) => {
+    const c = origCreate(tag);
+    if (tag === 'canvas') {
+      return new Proxy(c, {
+        set(target, prop, val) {
+          target[prop] = val;
+          if (prop === 'width') seenCanvasWidth = val;
+          if (prop === 'height') seenCanvasHeight = val;
+          return true;
+        }
+      });
+    }
+    return c;
+  };
+
+  try {
+    const prep = await Api.prepareReceiptFile(
+      { name: 'big.jpg', type: 'image/jpeg', size: 100000 },
+      { onStage: (s) => stages.push(s) }
+    );
+    assert.equal(prep.ok, true);
+    assert.deepEqual(stages, ['compressing']);
+    assert.equal(seenCanvasWidth, 1200);
+    assert.equal(seenCanvasHeight, 600);
+    assert.equal(seenQuality, 0.72);
+
+    // 4) app.js controller: order.create -> /pay and uploadReceipt -> /order avoid redundant order.get
+    const opsCalled = [];
+    const createdOrder = {
+      order_id: 'ORD-OPT-1',
+      display_state: 'awaiting_payment',
+      total_sen: 4500,
+      amount_due_sen: 4500,
+      expires_at: '2026-12-04T09:00:00.000Z',
+      lines: [{ sku_id: 'SG-TEE-M', name_zh: '时光衣', name_en: 'Time Tee', variant_label: 'M', qty: 1, unit_price_sen: 4500 }],
+      slot: { slot_id: 'S1', date: '2026-12-18', start: '18:00', end: '20:00', location: 'Block A' },
+      payment: { dest_id: 'D1', recipient_name: 'Treas', qr_data_url: '', fallback_details: 'TEST', reference: 'ORD-OPT-1' },
+      receipt_status: 'none',
+      pickup_code: '123456',
+      flags: [],
+      can: { upload: true, cancel: true, request_cancel: false, reschedule: true }
+    };
+    const uploadedOrder = Object.assign({}, createdOrder, {
+      display_state: 'awaiting_verification',
+      receipt_status: 'received',
+      can: { upload: true, cancel: false, request_cancel: true, reschedule: true }
+    });
+
+    globalThis.fetch = async (_url, fetchOpts) => {
+      const body = fetchOpts && fetchOpts.body ? JSON.parse(fetchOpts.body) : { op: 'catalogue' };
+      opsCalled.push(body.op);
+      if (body.op === 'order.create') {
+        return { text: async () => JSON.stringify({ ok: true, data: { order: createdOrder, token: 'TOK-OPT-1' } }) };
+      }
+      if (body.op === 'order.uploadReceipt') {
+        return { text: async () => JSON.stringify({ ok: true, data: { order: uploadedOrder } }) };
+      }
+      return { text: async () => JSON.stringify({ ok: true, data: { order: uploadedOrder } }) };
+    };
+
+    const domShim = createDomShim();
+    const appContainer = domShim.createElement('div');
+    const overlayContainer = domShim.createElement('div');
+    globalThis.document.getElementById = (id) => (id === 'app' ? appContainer : (id === 'overlay' ? overlayContainer : null));
+    globalThis.document.createTextNode = domShim.createTextNode;
+    globalThis.document.createElementNS = domShim.createElementNS;
+    const origCe = globalThis.document.createElement;
+    globalThis.document.createElement = (tag) => (tag === 'canvas' ? origCe(tag) : domShim.createElement(tag));
+
+    globalThis.window = {
+      location: { pathname: '/checkout', hash: '' },
+      history: {
+        pushState: (_s, _t, u) => {
+          const [p, h] = u.split('#');
+          globalThis.window.location.pathname = p || '/';
+          globalThis.window.location.hash = h ? '#' + h : '';
+        },
+        replaceState: (_s, _t, u) => {
+          const [p, h] = u.split('#');
+          globalThis.window.location.pathname = p || '/';
+          globalThis.window.location.hash = h ? '#' + h : '';
+        }
+      },
+      localStorage: fakeWin.localStorage,
+      addEventListener: () => {},
+      scrollTo: () => {},
+      CSVStore: { Config, I18n, State, Api, Render }
+    };
+
+    delete require.cache[require.resolve('../../web/js/app.js')];
+    const App = require('../../web/js/app.js');
+    App.state.catalogue = { version: 1, policy_version: '2026-10-a', shop: { state: 'open' }, skus: [{ sku_id: 'SG-TEE-M', price_sen: 4500 }], slots: [], text: {} };
+    App.state.cart = [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }];
+    App.state.form = { name: 'Buyer', whatsapp: '0123456789', email: 'buyer@example.com', slot_id: 'S1', consent: true };
+
+    await App.submitCheckout(false);
+    assert.equal(App.state.route.page, 'pay');
+    assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create']); // Zero redundant order.get!
+
+    await App.handleReceiptFileChange({ name: 'receipt.jpg', type: 'image/jpeg', size: 10000 });
+    assert.equal(App.state.uploadState.status, 'done');
+    assert.ok(appContainer.textContent.includes('付款凭证已提交'));
+
+    // Wait 1250ms for auto-redirect to /order#o=...&t=...
+    await new Promise((r) => setTimeout(r, 1250));
+    assert.equal(App.state.route.page, 'order');
+    assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create', 'order.uploadReceipt']); // Still zero redundant order.get!
+    assert.ok(appContainer.textContent.includes('已收到付款凭证 — 等待财政核实'));
+    assert.equal(appContainer.findAll((n) => n.tagName === 'img').length, 0);
+
+    // Direct load with empty in-memory order DOES fire order.get
+    App.state.order = null;
+    App.state.orderToken = null;
+    await App.loadOrderFromFragment();
+    assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create', 'order.uploadReceipt', 'order.get']);
+  } finally {
+    globalThis.FileReader = prevFR;
+    globalThis.Image = prevImg;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
+
 

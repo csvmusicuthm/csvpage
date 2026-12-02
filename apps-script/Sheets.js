@@ -179,8 +179,18 @@ function createExecContext_(opts) {
     book: book,
     sheets: {},
     headers: {},
-    headerMaps: {}
+    headerMaps: {},
+    rowCache: {}
   };
+}
+
+/**
+ * Invalidate per-execution row cache for a tab (or all tabs if omitted).
+ */
+function invalidateRowCache_(ctx, tabName) {
+  if (!ctx || !ctx.rowCache) return;
+  if (tabName) delete ctx.rowCache[tabName];
+  else ctx.rowCache = {};
 }
 
 /**
@@ -209,10 +219,12 @@ function withScriptLock_(opts, fn) {
     ? options.ctx
     : createExecContext_(Object.assign({}, options, { lockHeld: true }));
   ctx.lockHeld = true;
+  ctx.rowCache = {};
   try {
     return callback(ctx);
   } finally {
     ctx.lockHeld = false;
+    ctx.rowCache = {};
     try {
       SpreadsheetApp.flush();
     } finally {
@@ -366,9 +378,15 @@ function formatSheetTime_(val) {
  * Blanks are preserved as '' (blank != 0).
  */
 function readTable_(ctx, tabName) {
+  if (ctx && ctx.rowCache && Object.prototype.hasOwnProperty.call(ctx.rowCache, tabName)) {
+    return ctx.rowCache[tabName].map(function (r) { return Object.assign({}, r); });
+  }
   var handle = getTabHandle_(ctx, tabName);
   var lastRow = handle.sheet.getLastRow();
-  if (lastRow <= 1) return [];
+  if (lastRow <= 1) {
+    if (ctx && ctx.rowCache) ctx.rowCache[tabName] = [];
+    return [];
+  }
   var values = handle.sheet.getRange(2, 1, lastRow - 1, handle.headers.length).getValues();
   var rows = [];
   for (var r = 0; r < values.length; r++) {
@@ -386,6 +404,9 @@ function readTable_(ctx, tabName) {
       }
     }
     rows.push(obj);
+  }
+  if (ctx && ctx.rowCache) {
+    ctx.rowCache[tabName] = rows.map(function (r) { return Object.assign({}, r); });
   }
   return rows;
 }
@@ -412,6 +433,7 @@ function appendRows_(ctx, tabName, rowObjects) {
     matrix.push(line);
   }
   handle.sheet.getRange(startRow, 1, matrix.length, handle.headers.length).setValues(matrix);
+  invalidateRowCache_(ctx, tabName);
   return startRow;
 }
 
@@ -425,6 +447,7 @@ function updateRowCell_(ctx, tabName, rowIndex, colName, value) {
     throw new Error('Unknown column ' + colName + ' on ' + tabName);
   }
   handle.sheet.getRange(rowIndex, colIdx + 1).setValue(escapeFormula_(value === undefined || value === null ? '' : value));
+  invalidateRowCache_(ctx, tabName);
 }
 
 /**
@@ -441,6 +464,7 @@ function updateRowFields_(ctx, tabName, rowIndex, patch) {
     }
   }
   handle.sheet.getRange(rowIndex, 1, 1, handle.headers.length).setValues([current]);
+  invalidateRowCache_(ctx, tabName);
 }
 
 /**
@@ -454,6 +478,7 @@ function deleteRowsByIndices_(ctx, tabName, rowIndices) {
   for (var i = 0; i < sorted.length; i++) {
     handle.sheet.deleteRow(sorted[i]);
   }
+  invalidateRowCache_(ctx, tabName);
 }
 
 /**

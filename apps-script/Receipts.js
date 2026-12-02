@@ -358,6 +358,7 @@ function handleOrderUploadReceipt_(ctx, body) {
     }
 
     var balances = computeEffectiveOrderBalances_(lctx, ord, effectiveStatus_(ord, lctx.nowMs));
+    invalidateCatalogueResponseCache_();
     return {
       ok: true,
       duplicate: false,

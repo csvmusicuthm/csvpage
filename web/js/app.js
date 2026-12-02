@@ -1,11 +1,11 @@
 (function (root) {
   'use strict';
 
-  var Config = root.CSVStore.Config;
-  var I18n = root.CSVStore.I18n;
-  var State = root.CSVStore.State;
-  var Api = root.CSVStore.Api;
-  var Render = root.CSVStore.Render;
+  var Config = (root.CSVStore && root.CSVStore.Config) || require('./config.js');
+  var I18n = (root.CSVStore && root.CSVStore.I18n) || require('./i18n.js');
+  var State = (root.CSVStore && root.CSVStore.State) || require('./state.js');
+  var Api = (root.CSVStore && root.CSVStore.Api) || require('./api.js');
+  var Render = (root.CSVStore && root.CSVStore.Render) || require('./render.js');
 
   var CART_KEY = 'csv_cart_v1';
   var LANG_KEY = 'csv_lang_v1';
@@ -34,13 +34,21 @@
     orderActionError: null,
     orderModal: null,
     rescheduleSlotId: null,
-    uploadState: { status: 'idle', progress: 0, errorCode: null, errorMessage: null },
+    uploadState: { status: 'idle', stage: null, progress: 0, errorCode: null, errorMessage: null },
     findContact: '',
     findSent: false,
     findError: null
   };
 
   var lastFocusedEl = null;
+  var uploadRedirectTimer = null;
+
+  function cancelUploadRedirect() {
+    if (uploadRedirectTimer) {
+      clearTimeout(uploadRedirectTimer);
+      uploadRedirectTimer = null;
+    }
+  }
 
   function loadInitialPrefs() {
     try {
@@ -50,6 +58,11 @@
       if (savedCart) {
         var parsed = JSON.parse(savedCart);
         if (Array.isArray(parsed)) state.cart = parsed;
+      }
+      var cachedCat = Api.loadCachedCatalogue(root);
+      if (cachedCat) {
+        state.catalogue = cachedCat;
+        state.catalogueLoading = false;
       }
     } catch (_) { /* ignore storage errors */ }
   }
@@ -104,10 +117,15 @@
     }
   }
 
-  function navigate(path, fragment) {
+  function navigate(path, fragment, opts) {
+    cancelUploadRedirect();
+    if (opts && opts.order) state.order = opts.order;
+    if (opts && opts.token) state.orderToken = opts.token;
     var url = path + (fragment || '');
     try {
-      root.history.pushState(null, '', url);
+      if (root.history && typeof root.history.pushState === 'function') {
+        root.history.pushState(null, '', url);
+      }
     } catch (_) {
       root.location.href = url;
       return;
@@ -139,14 +157,17 @@
       state.catalogueLoading = false;
       return;
     }
-    state.catalogueLoading = true;
-    render();
+    if (!state.catalogue) {
+      state.catalogueLoading = true;
+      render();
+    }
     var res = await Api.fetchCatalogue(apiUrl);
     state.catalogueLoading = false;
     if (res.ok) {
       state.catalogue = res.data;
       state.catalogueError = null;
-    } else {
+      Api.saveCachedCatalogue(res.data, root);
+    } else if (!state.catalogue) {
       state.catalogueError = (res.error && res.error.code) || 'INTERNAL';
     }
     render();
@@ -160,11 +181,13 @@
       render();
       return;
     }
-    state.orderToken = creds.token;
-    if (state.order && state.order.order_id === creds.orderId) {
+    if (state.order && state.order.order_id === creds.orderId && state.orderToken === creds.token) {
+      state.orderError = null;
+      state.orderLoading = false;
       render();
       return;
     }
+    state.orderToken = creds.token;
     var apiUrl = Config.getApiUrl(document);
     if (!apiUrl) return;
     state.orderLoading = true;
@@ -253,13 +276,17 @@
     if (res.ok) {
       state.checkoutStatus = 'idle';
       state.priceChangedQuote = null;
+      state.uploadState = { status: 'idle', stage: null, progress: 0, errorCode: null, errorMessage: null };
       state.order = res.data.order;
       state.orderToken = res.data.token;
       state.cart = [];
       saveCart();
       Api.clearCheckoutRecovery(root);
       state.requestId = null;
-      navigate('/pay', State.buildOrderFragment(res.data.order.order_id, res.data.token));
+      navigate('/pay', State.buildOrderFragment(res.data.order.order_id, res.data.token), {
+        order: res.data.order,
+        token: res.data.token
+      });
       return;
     }
 
@@ -281,16 +308,27 @@
 
   async function handleReceiptFileChange(file) {
     if (!file || !state.order || !state.orderToken) return;
-    var prep = await Api.prepareReceiptFile(file);
+    cancelUploadRedirect();
+    var nameLower = String(file.name || '').toLowerCase();
+    var isPdf = String(file.type || '').toLowerCase() === 'application/pdf' || /\.pdf$/.test(nameLower);
+    state.uploadState = { status: 'busy', stage: isPdf ? 'uploading' : 'compressing', progress: 25, errorCode: null, errorMessage: null };
+    render();
+
+    var prep = await Api.prepareReceiptFile(file, {
+      onStage: function (st) {
+        state.uploadState = { status: 'busy', stage: st, progress: 35, errorCode: null, errorMessage: null };
+        render();
+      }
+    });
     if (!prep.ok) {
       var errMsg = prep.reason === 'SIZE_EXCEEDED'
         ? I18n.t(state.lang, 'e_FILE_TOO_LARGE', null, state.catalogue && state.catalogue.text)
         : null;
-      state.uploadState = { status: 'fail', progress: 0, errorCode: 'FILE_REJECTED', errorMessage: errMsg };
+      state.uploadState = { status: 'fail', stage: null, progress: 0, errorCode: 'FILE_REJECTED', errorMessage: errMsg };
       render();
       return;
     }
-    state.uploadState = { status: 'busy', progress: 60, errorCode: null, errorMessage: null };
+    state.uploadState = { status: 'busy', stage: 'uploading', progress: 65, errorCode: null, errorMessage: null };
     render();
     var res = await Api.uploadReceipt(Config.getApiUrl(document), {
       order_id: state.order.order_id,
@@ -300,10 +338,22 @@
     });
     if (res.ok) {
       state.order = res.data.order;
-      state.uploadState = { status: 'done', progress: 100, errorCode: null, errorMessage: null };
+      state.uploadState = { status: 'done', stage: 'done', progress: 100, errorCode: null, errorMessage: null };
+      render();
+      uploadRedirectTimer = setTimeout(function () {
+        uploadRedirectTimer = null;
+        if (state.route.page === 'pay' && state.order && state.orderToken) {
+          navigate('/order', State.buildOrderFragment(state.order.order_id, state.orderToken), {
+            order: state.order,
+            token: state.orderToken
+          });
+        }
+      }, 1200);
+      return;
     } else {
       state.uploadState = {
         status: 'fail',
+        stage: null,
         progress: 0,
         errorCode: (res.error && res.error.code) || 'INTERNAL',
         errorMessage: null
@@ -529,17 +579,35 @@
   });
 
   root.addEventListener('popstate', function () {
+    cancelUploadRedirect();
     state.route = State.parseRoute(root.location ? root.location.pathname : '/');
     syncRouteState();
     render();
   });
 
-  root.addEventListener('hashchange', function () {
-    syncRouteState();
-  });
+  if (typeof root.addEventListener === 'function') {
+    root.addEventListener('hashchange', function () {
+      syncRouteState();
+    });
+  }
 
-  loadInitialPrefs();
-  syncRouteState();
-  render();
-  loadCatalogue();
+  if (typeof document !== 'undefined' && typeof document.getElementById === 'function' && document.getElementById('app')) {
+    loadInitialPrefs();
+    syncRouteState();
+    render();
+    loadCatalogue();
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      state: state,
+      loadInitialPrefs: loadInitialPrefs,
+      loadCatalogue: loadCatalogue,
+      loadOrderFromFragment: loadOrderFromFragment,
+      navigate: navigate,
+      submitCheckout: submitCheckout,
+      handleReceiptFileChange: handleReceiptFileChange,
+      cancelUploadRedirect: cancelUploadRedirect
+    };
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

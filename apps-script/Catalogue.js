@@ -5,6 +5,28 @@
  */
 
 var CATALOGUE_CACHE_KEY_ = 'p1_catalogue_static_v1';
+var CATALOGUE_FULL_CACHE_KEY_ = 'p1_catalogue_full_v1';
+var CATALOGUE_FULL_CACHE_TTL_SEC_ = 25;
+
+function getCachedCatalogueEnvelopeJson_() {
+  try {
+    return CacheService.getScriptCache().get(CATALOGUE_FULL_CACHE_KEY_);
+  } catch (_) {
+    return null;
+  }
+}
+
+function putCachedCatalogueEnvelopeJson_(jsonStr) {
+  try {
+    CacheService.getScriptCache().put(CATALOGUE_FULL_CACHE_KEY_, String(jsonStr), CATALOGUE_FULL_CACHE_TTL_SEC_);
+  } catch (_) { /* ignore oversized or cache errors */ }
+}
+
+function invalidateCatalogueResponseCache_() {
+  try {
+    CacheService.getScriptCache().remove(CATALOGUE_FULL_CACHE_KEY_);
+  } catch (_) { /* ignore */ }
+}
 
 /**
  * Strict boolean parser for Sheet cells (blank != true).

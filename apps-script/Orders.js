@@ -25,7 +25,7 @@ function effectiveStatus_(order, nowMs) {
  */
 function getDestinationQrDataUrl_(ctx, dest) {
   if (!dest || !dest.qr_file_id) return '';
-  var cacheKey = QR_CACHE_PREFIX_ + dest.dest_id + '_' + (dest.instructions_version || 1);
+  var cacheKey = QR_CACHE_PREFIX_ + dest.dest_id + '_' + String(dest.content_hash || dest.instructions_version || '1');
   var cache = CacheService.getScriptCache();
   var cached = cache.get(cacheKey);
   if (cached) return cached;
@@ -35,7 +35,7 @@ function getDestinationQrDataUrl_(ctx, dest) {
     var mime = blob.getContentType() || 'image/png';
     var b64 = Utilities.base64Encode(blob.getBytes());
     var dataUrl = 'data:' + mime + ';base64,' + b64;
-    cache.put(cacheKey, dataUrl, 300);
+    try { cache.put(cacheKey, dataUrl, 21600); } catch (_) { /* ignore cache size limit */ }
     return dataUrl;
   } catch (_) {
     return '';
@@ -518,6 +518,7 @@ function handleOrderCreate_(ctx, body) {
       reason: 'create_order'
     });
     maybeCrash_('after_order_header', { order_id: orderId, op_id: opId });
+    invalidateCatalogueResponseCache_();
 
     return {
       ok: true,
@@ -645,6 +646,7 @@ function handleOrderCancel_(ctx, body) {
       actor: 'buyer',
       reason: 'buyer_cancel'
     });
+    invalidateCatalogueResponseCache_();
 
     return { ok: true, order: ord, balances: balances, slot: slot, cfg: cfg };
   });
@@ -771,6 +773,7 @@ function handleOrderReschedule_(ctx, body) {
       actor: 'buyer',
       reason: 'reschedule:' + targetSlot.slot_id
     });
+    invalidateCatalogueResponseCache_();
 
     return { ok: true, order: ord, balances: balances, slot: targetSlot, cfg: cfg };
   });
@@ -1057,6 +1060,7 @@ function reinstateOrder_(ctx, params) {
     actor: params.actor || 'committee',
     reason: 'reinstate:' + reason
   });
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { order_id: ord.order_id, status: target } };
 }
 
@@ -1097,6 +1101,7 @@ function committeeCancel_(ctx, params) {
     actor: params.actor || 'committee',
     reason: 'committee_cancel:' + reason
   });
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { order_id: ord.order_id, status: 'cancelled', balances: balances } };
 }
 
@@ -1159,6 +1164,7 @@ function markCollected_(ctx, params) {
     actor: params.actor || 'committee',
     reason: 'mark_collected'
   });
+  invalidateCatalogueResponseCache_();
 
   return { ok: true, data: { order_id: ord.order_id, status: 'collected', op_id: opRes.op_id } };
 }
@@ -1177,6 +1183,7 @@ function adjustStock_(ctx, params) {
     ref: params.ref || generateId_('ADJ'),
     entries: params.entries
   });
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: opRes };
 }
 
@@ -1240,10 +1247,12 @@ function setPause_(ctx, params) {
   for (var i = 0; i < rows.length; i++) {
     if (rows[i].key === kind) {
       updateRowCell_(ctx, 'Config', rows[i]._rowIndex, 'value', valStr);
+      invalidateCatalogueResponseCache_();
       return { ok: true, data: { key: kind, value: valStr } };
     }
   }
   appendRows_(ctx, 'Config', [{ key: kind, value: valStr }]);
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { key: kind, value: valStr } };
 }
 

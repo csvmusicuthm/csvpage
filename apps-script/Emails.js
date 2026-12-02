@@ -152,6 +152,7 @@ function buildEmailContent_(ctx, row, ord) {
  * respecting MailApp daily quota (Section 5.10 / T42).
  */
 function processEmailQueue_(ctx) {
+  invalidateRowCache_(ctx);
   var cfg = readConfig_(ctx);
   var queue = readTable_(ctx, 'EmailLog').filter(function (r) { return r.status === 'queued'; });
   queue.sort(function (a, b) {
