@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 12px; color: #1f2937; background: #f9fafb; font-size: 13px; }
+    h2 { margin: 0 0 8px 0; font-size: 16px; }
+    .banner { padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-weight: 600; border: 1px solid #d1d5db; background: #fff; }
+    .banner.open { background: #ecfdf5; border-color: #34d399; color: #065f46; }
+    .banner.paused { background: #fffbeb; border-color: #f59e0b; color: #92400e; }
+    .banner.closed { background: #fef2f2; border-color: #f87171; color: #991b1b; }
+    .result-banner { padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-weight: 600; display: none; }
+    .result-banner.applied { display: block; background: #ecfdf5; border: 1px solid #10b981; color: #065f46; }
+    .result-banner.rejected { display: block; background: #fef2f2; border: 1px solid #ef4444; color: #991b1b; }
+    .row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+    .tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
+    .tab-btn { padding: 5px 8px; border: 1px solid #d1d5db; background: #fff; border-radius: 4px; cursor: pointer; font-size: 12px; }
+    .tab-btn.active { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+    input, select { width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #d1d5db; border-radius: 4px; font-size: 12px; margin-bottom: 6px; }
+    button { padding: 6px 10px; border: 1px solid #d1d5db; background: #fff; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; }
+    button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+    button.danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; margin-bottom: 8px; }
+    .order-item { cursor: pointer; }
+    .order-item:hover { border-color: #2563eb; }
+    .order-item.overdue { border-left: 4px solid #dc2626; }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 10px; font-size: 11px; background: #e5e7eb; margin-right: 4px; }
+    .badge.warn { background: #fee2e2; color: #991b1b; }
+    .section-title { font-weight: 700; margin: 10px 0 6px 0; font-size: 12px; text-transform: uppercase; color: #4b5563; }
+    .muted { color: #6b7280; font-size: 12px; }
+    .handover-note { background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; padding: 6px; border-radius: 4px; font-size: 11px; margin-bottom: 6px; }
+    a { color: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <h2>CSV Store Admin</h2>
+  <div id="shopBanner" class="banner">Loading workspace...</div>
+  <div id="resultBanner" class="result-banner"></div>
+
+  <div class="card">
+    <label for="staffName" class="muted">Staff Name (self-reported)</label>
+    <input id="staffName" type="text" placeholder="e.g. Alice (Treasurer)" />
+    <div class="row">
+      <button id="refreshBtn" type="button">Refresh</button>
+      <button id="publishBtn" type="button" class="primary">Publish Shop Changes</button>
+      <button id="pauseBtn" type="button">Pause / Resume</button>
+    </div>
+  </div>
+
+  <div class="tabs" id="queueTabs"></div>
+  <input id="searchBox" type="search" placeholder="Search Order ID, name, phone, or email..." />
+
+  <div id="orderList"></div>
+  <div id="orderDetail"></div>
+
+  <script>
+    (function () {
+      var state = {
+        queue: 'awaiting_verification',
+        search: '',
+        workspace: null,
+        selectedOrderId: null,
+        busy: false
+      };
+
+      var staffInput = document.getElementById('staffName');
+      try {
+        staffInput.value = sessionStorage.getItem('csv_admin_staff') || '';
+        staffInput.addEventListener('input', function () {
+          try { sessionStorage.setItem('csv_admin_staff', staffInput.value); } catch (_) {}
+        });
+      } catch (_) {}
+
+      function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
+
+      function clearNode(node) {
+        while (node.firstChild) node.removeChild(node.firstChild);
+      }
+
+      function formatRm(sen) {
+        return 'RM ' + ((Number(sen) || 0) / 100).toFixed(2);
+      }
+
+      function showResult(ok, msg) {
+        var banner = document.getElementById('resultBanner');
+        banner.className = 'result-banner ' + (ok ? 'applied' : 'rejected');
+        banner.textContent = msg || (ok ? 'APPLIED' : 'REJECTED');
+      }
+
+      function getActor() {
+        return (staffInput.value || '').trim() || 'staff';
+      }
+
+      function runAction(payload) {
+        if (state.busy) return;
+        state.busy = true;
+        payload.actor = getActor();
+        google.script.run
+          .withSuccessHandler(function (res) {
+            state.busy = false;
+            showResult(Boolean(res && res.ok), res && res.message ? res.message : 'Done');
+            loadWorkspace();
+          })
+          .withFailureHandler(function (err) {
+            state.busy = false;
+            showResult(false, 'REJECTED: ' + (err && err.message ? err.message : 'Unexpected error'));
+          })
+          .adminExecuteAction(payload);
+      }
+
+      function renderBanner() {
+        var banner = document.getElementById('shopBanner');
+        if (!state.workspace) {
+          banner.className = 'banner';
+          banner.textContent = 'Loading...';
+          return;
+        }
+        var shop = state.workspace.shop;
+        banner.className = 'banner ' + shop.state.toLowerCase();
+        var msg = 'Shop: ' + shop.state;
+        if (shop.pause_reasons && shop.pause_reasons.length > 0) {
+          msg += ' (' + shop.pause_reasons.join(', ') + ')';
+        }
+        msg += ' | Health alerts: ' + shop.open_health_alerts;
+        banner.textContent = msg;
+
+        var pauseBtn = document.getElementById('pauseBtn');
+        pauseBtn.textContent = shop.manual_pause ? 'Resume Shop' : 'Pause Shop';
+      }
+
+      function renderTabs() {
+        var container = document.getElementById('queueTabs');
+        clearNode(container);
+        var counts = (state.workspace && state.workspace.counts) ? state.workspace.counts : {};
+        var defs = [
+          ['awaiting_verification', 'Awaiting Verification'],
+          ['ready_for_pickup', 'Ready for Pickup'],
+          ['needs_attention', 'Needs Attention'],
+          ['all', 'All']
+        ];
+        defs.forEach(function (d) {
+          var btn = el('button', 'tab-btn' + (state.queue === d[0] ? ' active' : ''),
+            d[1] + ' (' + (counts[d[0]] || 0) + ')');
+          btn.type = 'button';
+          btn.addEventListener('click', function () {
+            state.queue = d[0];
+            state.selectedOrderId = null;
+            loadWorkspace();
+          });
+          container.appendChild(btn);
+        });
+      }
+
+      function renderOrders() {
+        var list = document.getElementById('orderList');
+        clearNode(list);
+        var orders = (state.workspace && state.workspace.orders) ? state.workspace.orders : [];
+        if (orders.length === 0) {
+          list.appendChild(el('div', 'card muted', 'No matching orders in this queue.'));
+          renderDetail(null);
+          return;
+        }
+        var selected = null;
+        orders.forEach(function (ord) {
+          if (ord.order_id === state.selectedOrderId) selected = ord;
+          var card = el('div', 'card order-item' + (ord.over_two_days ? ' overdue' : ''));
+          var title = el('div', null, ord.order_id + ' — ' + ord.name);
+          title.style.fontWeight = '700';
+          card.appendChild(title);
+
+          var meta = el('div', 'muted',
+            ord.display_state + ' | Total ' + formatRm(ord.total_sen) +
+            (ord.amount_due_sen > 0 ? ' | Due ' + formatRm(ord.amount_due_sen) : '') +
+            (ord.refund_owed_sen > 0 ? ' | Refund ' + formatRm(ord.refund_owed_sen) : ''));
+          card.appendChild(meta);
+
+          if (ord.over_two_days) {
+            card.appendChild(el('span', 'badge warn', 'Unreviewed ' + ord.review_age_days + 'd'));
+          }
+          (ord.flags || []).forEach(function (fl) {
+            card.appendChild(el('span', 'badge warn', fl));
+          });
+
+          card.addEventListener('click', function () {
+            state.selectedOrderId = ord.order_id;
+            renderDetail(ord);
+          });
+          list.appendChild(card);
+        });
+        renderDetail(selected);
+      }
+
+      function renderDetail(ord) {
+        var box = document.getElementById('orderDetail');
+        clearNode(box);
+        if (!ord) return;
+
+        var card = el('div', 'card');
+        card.appendChild(el('div', 'section-title', 'Order Detail: ' + ord.order_id));
+        card.appendChild(el('div', null, 'Buyer: ' + ord.name + ' (' + ord.whatsapp_norm + ' / ' + ord.email_norm + ')'));
+        card.appendChild(el('div', null, 'State: ' + ord.display_state + ' | Slot: ' + ord.slot_label));
+        card.appendChild(el('div', null,
+          'Total: ' + formatRm(ord.total_sen) +
+          ' | Paid: ' + formatRm(ord.gross_paid_sen) +
+          ' | Refunded: ' + formatRm(ord.refunded_sen) +
+          ' | Due: ' + formatRm(ord.amount_due_sen) +
+          ' | Refund Owed: ' + formatRm(ord.refund_owed_sen)));
+
+        card.appendChild(el('div', 'section-title', 'Items'));
+        (ord.items || []).forEach(function (it) {
+          card.appendChild(el('div', 'muted', it.qty + 'x ' + it.name_en + (it.variant_label ? ' (' + it.variant_label + ')' : '') + ' @ ' + formatRm(it.unit_price_sen)));
+        });
+
+        if (ord.receipts && ord.receipts.length > 0) {
+          card.appendChild(el('div', 'section-title', 'Private Drive Receipts'));
+          ord.receipts.forEach(function (rc, idx) {
+            if (rc.drive_url && rc.drive_url.indexOf('https://drive.google.com/') === 0) {
+              var row = el('div', null);
+              var a = el('a', null, 'Open Receipt #' + (idx + 1) + (rc.superseded_by ? ' (superseded)' : ' (latest)'));
+              a.href = rc.drive_url;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              row.appendChild(a);
+              card.appendChild(row);
+            }
+          });
+        }
+
+        // Treasurer Controls
+        card.appendChild(el('div', 'section-title', 'Treasurer Actions'));
+        var destSelect = el('select');
+        ((state.workspace && state.workspace.destinations) || []).forEach(function (d) {
+          var opt = el('option', null, d.dest_id + ' (' + d.recipient_name + ' - ' + d.status + ')');
+          opt.value = d.dest_id;
+          if (d.dest_id === ord.dest_id) opt.selected = true;
+          destSelect.appendChild(opt);
+        });
+        var refInput = el('input'); refInput.placeholder = 'Bank reference (required for payment)';
+        var amtInput = el('input'); amtInput.type = 'number'; amtInput.step = '0.01'; amtInput.placeholder = 'Amount RM';
+        amtInput.value = ord.amount_due_sen > 0 ? (ord.amount_due_sen / 100).toFixed(2) : '';
+        var treasReason = el('input'); treasReason.placeholder = 'Reason / Review note';
+
+        var treasRow = el('div', 'row');
+        var btnRecPay = el('button', 'primary', 'Record Payment');
+        btnRecPay.type = 'button';
+        btnRecPay.addEventListener('click', function () {
+          runAction({
+            action: 'record_payment', order_id: ord.order_id,
+            dest_id: destSelect.value, bank_reference: refInput.value,
+            amount_rm: amtInput.value, reason: treasReason.value
+          });
+        });
+        var btnConfirm = el('button', 'primary', 'Confirm Payment');
+        btnConfirm.type = 'button';
+        btnConfirm.addEventListener('click', function () {
+          runAction({ action: 'confirm_payment', order_id: ord.order_id, reason: treasReason.value });
+        });
+        var btnReject = el('button', 'danger', 'Reject Receipt');
+        btnReject.type = 'button';
+        btnReject.addEventListener('click', function () {
+          runAction({ action: 'reject_receipt', order_id: ord.order_id, reason: treasReason.value });
+        });
+        var btnReviewed = el('button', null, 'Mark Reviewed');
+        btnReviewed.type = 'button';
+        btnReviewed.addEventListener('click', function () {
+          runAction({ action: 'mark_reviewed', order_id: ord.order_id, reason: treasReason.value });
+        });
+        var btnRefund = el('button', null, 'Record Refund');
+        btnRefund.type = 'button';
+        btnRefund.addEventListener('click', function () {
+          runAction({
+            action: 'record_refund', order_id: ord.order_id,
+            dest_id: destSelect.value, bank_reference: refInput.value,
+            amount_rm: amtInput.value, reason: treasReason.value
+          });
+        });
+
+        treasRow.appendChild(btnRecPay);
+        treasRow.appendChild(btnConfirm);
+        treasRow.appendChild(btnReject);
+        treasRow.appendChild(btnReviewed);
+        treasRow.appendChild(btnRefund);
+        card.appendChild(destSelect);
+        card.appendChild(refInput);
+        card.appendChild(amtInput);
+        card.appendChild(treasReason);
+        card.appendChild(treasRow);
+
+        // Pickup Duty Controls
+        card.appendChild(el('div', 'section-title', 'Pickup Duty'));
+        card.appendChild(el('div', 'handover-note', 'Do NOT hand over goods until the result banner above says APPLIED.'));
+        var codeInput = el('input'); codeInput.placeholder = '6-digit pickup code'; codeInput.maxLength = 6;
+        var btnCollect = el('button', 'primary', 'Mark Collected');
+        btnCollect.type = 'button';
+        btnCollect.addEventListener('click', function () {
+          runAction({ action: 'mark_collected', order_id: ord.order_id, pickup_code: codeInput.value });
+        });
+        card.appendChild(codeInput);
+        card.appendChild(btnCollect);
+
+        // Shop Admin Controls
+        card.appendChild(el('div', 'section-title', 'Shop Admin Actions'));
+        var adminReason = el('input'); adminReason.placeholder = 'Required reason (for Reissue Link / Cancel Order)';
+        var adminRow = el('div', 'row');
+        var btnReissue = el('button', null, 'Reissue Link');
+        btnReissue.type = 'button';
+        btnReissue.addEventListener('click', function () {
+          runAction({ action: 'reissue_link', order_id: ord.order_id, reason: adminReason.value });
+        });
+        var btnCancel = el('button', 'danger', 'Cancel Order');
+        btnCancel.type = 'button';
+        btnCancel.addEventListener('click', function () {
+          runAction({ action: 'cancel_order', order_id: ord.order_id, reason: adminReason.value });
+        });
+        adminRow.appendChild(btnReissue);
+        adminRow.appendChild(btnCancel);
+        card.appendChild(adminReason);
+        card.appendChild(adminRow);
+
+        box.appendChild(card);
+      }
+
+      function loadWorkspace() {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (res && res.ok) {
+              state.workspace = res.data;
+              renderBanner();
+              renderTabs();
+              renderOrders();
+            } else {
+              showResult(false, 'REJECTED: Unable to load workspace');
+            }
+          })
+          .withFailureHandler(function (err) {
+            showResult(false, 'REJECTED: ' + (err && err.message ? err.message : 'Load error'));
+          })
+          .adminGetWorkspaceState({ queue: state.queue, search: state.search });
+      }
+
+      document.getElementById('refreshBtn').addEventListener('click', loadWorkspace);
+      document.getElementById('publishBtn').addEventListener('click', function () {
+        runAction({ action: 'publish_changes' });
+      });
+      document.getElementById('pauseBtn').addEventListener('click', function () {
+        var currentlyPaused = Boolean(state.workspace && state.workspace.shop && state.workspace.shop.manual_pause);
+        runAction({ action: 'set_pause', kind: 'manual_pause', enabled: !currentlyPaused, reason: 'sidebar_toggle' });
+      });
+      document.getElementById('searchBox').addEventListener('input', function (e) {
+        state.search = e.target.value || '';
+        loadWorkspace();
+      });
+
+      loadWorkspace();
+    })();
+  </script>
+</body>
+</html>

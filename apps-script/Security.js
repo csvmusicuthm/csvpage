@@ -42,9 +42,14 @@ function hmacSha256Bytes_(secret, message) {
 
 /**
  * Derive buyer order access token: HMAC-SHA-256(server_secret, order_id || token_version).
+ * When secret_epoch > 1, includes '||e' + secretEpoch so steward secret rotation revokes prior epochs.
  */
-function deriveOrderToken_(orderId, tokenVersion, secret) {
-  var bytes = hmacSha256Bytes_(secret, String(orderId) + '||' + String(tokenVersion));
+function deriveOrderToken_(orderId, tokenVersion, secret, secretEpoch) {
+  var msg = String(orderId) + '||' + String(tokenVersion);
+  if (secretEpoch !== undefined && secretEpoch !== null && secretEpoch !== '' && Number(secretEpoch) > 1) {
+    msg += '||e' + String(Number(secretEpoch));
+  }
+  var bytes = hmacSha256Bytes_(secret, msg);
   return bytesToBase64Url_(bytes);
 }
 
@@ -68,12 +73,12 @@ function constantTimeEqual_(a, b) {
  * Constant-time token verification (T15): always executes HMAC computation
  * even when orderId/tokenVersion is missing so timing cannot enumerate orders.
  */
-function verifyOrderToken_(orderId, tokenVersion, suppliedToken, secret) {
+function verifyOrderToken_(orderId, tokenVersion, suppliedToken, secret, secretEpoch) {
   var validOrder = typeof orderId === 'string' && orderId.length > 0 &&
     tokenVersion !== '' && tokenVersion !== null && tokenVersion !== undefined;
   var targetId = validOrder ? orderId : 'DUMMY-ORDER-ID';
   var targetVer = validOrder ? tokenVersion : 0;
-  var expected = deriveOrderToken_(targetId, targetVer, secret);
+  var expected = deriveOrderToken_(targetId, targetVer, secret, secretEpoch);
   var matches = constantTimeEqual_(expected, typeof suppliedToken === 'string' ? suppliedToken : '');
   return validOrder && matches;
 }
@@ -178,6 +183,7 @@ function computeCheckoutFingerprint_(aggregatedLines, name, whatsappNorm, emailN
  */
 function isLinkAccessible_(order, nowMs, config) {
   if (!order) return false;
+  if (order.name === '[REDACTED]' || order.email_norm === '[REDACTED]') return false;
   if (!order.closed_at) return true;
   var closedMs = Date.parse(order.closed_at);
   if (!Number.isFinite(closedMs)) return false;

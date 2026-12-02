@@ -243,7 +243,8 @@ function authenticateOrder_(ctx, orderId, token, cfg) {
     if (orders[i].order_id === oid) { ord = orders[i]; break; }
   }
   var secret = ctx.props.server_secret;
-  var verified = verifyOrderToken_(ord ? ord.order_id : '', ord ? ord.token_version : '', token, secret);
+  var secretEpoch = cfg ? cfg.secret_epoch : 1;
+  var verified = verifyOrderToken_(ord ? ord.order_id : '', ord ? ord.token_version : '', token, secret, secretEpoch);
   var accessible = ord ? isLinkAccessible_(ord, ctx.nowMs, cfg) : false;
 
   if (!verified || !accessible) {
@@ -560,7 +561,7 @@ function handleOrderCreate_(ctx, body) {
     } catch (_) { /* Email reconciler (5.10) recovers missed order_ack */ }
   }
   var qrDataUrl = getDestinationQrDataUrl_(ctx, lockedResult.dest);
-  var token = deriveOrderToken_(lockedResult.order.order_id, lockedResult.order.token_version, ctx.props.server_secret);
+  var token = deriveOrderToken_(lockedResult.order.order_id, lockedResult.order.token_version, ctx.props.server_secret, lockedResult.cfg.secret_epoch);
   var payload = formatOrderPayload_(
     ctx,
     lockedResult.order,
@@ -923,6 +924,7 @@ function confirmPayment_(ctx, params) {
     actor: params.actor || 'treasurer',
     reason: params.reason || (eff === 'expired' ? 'reinstate_and_confirm' : 'confirm_payment')
   });
+  clearHealth_(ctx, 'review_backlog:' + orderId);
 
   if (typeof enqueueEmail_ === 'function') {
     enqueueEmail_(ctx, {
@@ -972,6 +974,7 @@ function rejectReceipt_(ctx, params) {
     actor: params.actor || 'committee',
     reason: 'reject_receipt:' + reason
   });
+  clearHealth_(ctx, 'review_backlog:' + ord.order_id);
   return { ok: true, data: { order_id: ord.order_id, status: 'pending_payment', expires_at: newExp } };
 }
 
@@ -1002,6 +1005,7 @@ function markReviewed_(ctx, params) {
     actor: params.actor || 'committee',
     reason: 'mark_reviewed:' + String(params.note || '')
   });
+  clearHealth_(ctx, 'review_backlog:' + ord.order_id);
   return { ok: true, data: { order_id: ord.order_id, last_reviewed_at: ctx.nowIso } };
 }
 
@@ -1023,6 +1027,11 @@ function reinstateOrder_(ctx, params) {
   var orders = readTable_(ctx, 'Orders');
   var ord = orders.find(function (o) { return o.order_id === params.order_id; });
   if (!ord) return { ok: false, error: { code: 'INVALID_INPUT', message: 'Order not found', detail: {} } };
+  var cfg = readConfig_(ctx);
+  var anonymisedAt = ord.closed_at ? Date.parse(ord.closed_at) + (cfg.anonymise_after_days || 90) * 86400000 : NaN;
+  if (ord.name === '[REDACTED]' || ord.email_norm === '[REDACTED]' || (Number.isFinite(anonymisedAt) && ctx.nowMs >= anonymisedAt)) {
+    return { ok: false, error: { code: 'INVALID_STATE', message: 'Anonymised orders cannot be reinstated', detail: {} } };
+  }
   var eff = effectiveStatus_(ord, ctx.nowMs);
   if (eff !== 'expired' && eff !== 'cancelled') {
     return { ok: false, error: { code: 'INVALID_STATE', message: 'Only expired or cancelled orders can be reinstated', detail: {} } };
@@ -1101,6 +1110,7 @@ function committeeCancel_(ctx, params) {
     actor: params.actor || 'committee',
     reason: 'committee_cancel:' + reason
   });
+  clearHealth_(ctx, 'review_backlog:' + ord.order_id);
   invalidateCatalogueResponseCache_();
   return { ok: true, data: { order_id: ord.order_id, status: 'cancelled', balances: balances } };
 }
@@ -1208,6 +1218,9 @@ function reissueLink_(ctx, params) {
   var nextVer = (Number(ord.token_version) || 1) + 1;
   var patch = { token_version: nextVer };
 
+  if (ord.name === '[REDACTED]' || ord.email_norm === '[REDACTED]') {
+    return { ok: false, error: { code: 'INVALID_STATE', message: 'Cannot reissue link after anonymisation', detail: {} } };
+  }
   if (ord.closed_at) {
     var closedMs = Date.parse(ord.closed_at);
     if (!Number.isFinite(closedMs) || ctx.nowMs >= closedMs + (cfg.anonymise_after_days || 90) * dayMs) {
@@ -1225,7 +1238,7 @@ function reissueLink_(ctx, params) {
     actor: params.actor || 'committee',
     reason: 'reissue_link:' + reason
   });
-  var newToken = deriveOrderToken_(ord.order_id, nextVer, ctx.props.server_secret);
+  var newToken = deriveOrderToken_(ord.order_id, nextVer, ctx.props.server_secret, cfg.secret_epoch);
   return { ok: true, data: { order_id: ord.order_id, token_version: nextVer, token: newToken } };
 }
 
@@ -1242,16 +1255,15 @@ function setPause_(ctx, params) {
   if (kind !== 'manual_pause' && kind !== 'abuse_pause') {
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'Only manual_pause or abuse_pause can be toggled', detail: {} } };
   }
-  var rows = readTable_(ctx, 'Config');
   var valStr = params.enabled ? 'true' : 'false';
-  for (var i = 0; i < rows.length; i++) {
-    if (rows[i].key === kind) {
-      updateRowCell_(ctx, 'Config', rows[i]._rowIndex, 'value', valStr);
-      invalidateCatalogueResponseCache_();
-      return { ok: true, data: { key: kind, value: valStr } };
-    }
-  }
-  appendRows_(ctx, 'Config', [{ key: kind, value: valStr }]);
+  setConfigValue_(ctx, kind, valStr);
+  writeTransition_(ctx, {
+    order_id: '',
+    from_status: kind,
+    to_status: kind + ':' + valStr,
+    actor: params.actor || 'committee',
+    reason: params.reason || ('set_pause:' + kind + ':' + valStr)
+  });
   invalidateCatalogueResponseCache_();
   return { ok: true, data: { key: kind, value: valStr } };
 }

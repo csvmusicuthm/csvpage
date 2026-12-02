@@ -5,6 +5,8 @@
  */
 
 var SCHEMA_VERSION_ = 1;
+var APP_SCHEMA_VERSION_ = 1;
+var SUPPORTED_SCHEMA_RANGE_ = { min: 1, max: 1 };
 
 var TAB_SCHEMAS_ = {
   Orders: [
@@ -132,6 +134,22 @@ var DEFAULT_CONFIG_ = {
   link_post_closure_days: 30,
   link_max_extension_days: 7,
   anonymise_after_days: 90,
+  schema_version: 1,
+  backup_max_copies: 28,
+  committee_email: '',
+  github_token_expires_at: '',
+  github_token_warn_days: 30,
+  uncollected_warn_days: 30,
+  secret_epoch: 1,
+  enforce_worker_heartbeat: false,
+  last_recovery_run_at: '',
+  last_email_reconciler_run_at: '',
+  last_worker_run_at: '',
+  last_backup_at: '',
+  last_digest_at: '',
+  last_retention_run_at: '',
+  last_expiry_run_at: '',
+  last_sweep_run_at: '',
   policy_version: '2026-10-a',
   paused_message: 'Shop is temporarily paused. Existing orders remain accessible via your order link.',
   closed_message: 'Shop is currently closed. Existing orders remain accessible via your order link.'
@@ -517,6 +535,54 @@ function readConfig_(ctx) {
     }
   }
   return cfg;
+}
+
+/**
+ * Persist a Config key/value pair (update existing row or append new row).
+ */
+function setConfigValue_(ctx, key, value) {
+  var k = String(key || '').trim();
+  if (!k) return;
+  var valStr = value === undefined || value === null ? '' : String(value);
+  var rows = readTable_(ctx, 'Config');
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].key || '').trim() === k) {
+      updateRowCell_(ctx, 'Config', rows[i]._rowIndex, 'value', valStr);
+      return;
+    }
+  }
+  appendRows_(ctx, 'Config', [{ key: k, value: valStr }]);
+}
+
+/**
+ * Verify Sheet schema_version falls within SUPPORTED_SCHEMA_RANGE_ (Section 5.13).
+ */
+function checkSchemaCompatibility_(ctx) {
+  var cfg = readConfig_(ctx);
+  var ver = Number(cfg.schema_version);
+  var ok = Number.isInteger(ver) && ver >= SUPPORTED_SCHEMA_RANGE_.min && ver <= SUPPORTED_SCHEMA_RANGE_.max;
+  if (!ok) {
+    upsertHealth_(ctx, 'schema_incompatible', 'schema', 'critical', 'Config',
+      'Sheet schema_version ' + cfg.schema_version + ' outside supported range [' +
+      SUPPORTED_SCHEMA_RANGE_.min + ', ' + SUPPORTED_SCHEMA_RANGE_.max + ']');
+    return {
+      ok: false,
+      error: {
+        code: 'SCHEMA_INCOMPATIBLE',
+        message: 'Sheet schema_version is incompatible with this code version',
+        detail: { actual: cfg.schema_version, min: SUPPORTED_SCHEMA_RANGE_.min, max: SUPPORTED_SCHEMA_RANGE_.max }
+      }
+    };
+  }
+  clearHealth_(ctx, 'schema_incompatible');
+  return {
+    ok: true,
+    data: {
+      schema_version: ver,
+      app_schema_version: APP_SCHEMA_VERSION_,
+      supported_range: SUPPORTED_SCHEMA_RANGE_
+    }
+  };
 }
 
 /**

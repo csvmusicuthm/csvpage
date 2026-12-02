@@ -185,12 +185,31 @@ function evaluateLivePauseReasons_(ctx, cfg, orders, frozenSkus, targetSkuIds) {
     }
   }
 
-  // worker_stale: if last_worker_run_at is configured and older than worker_stale_hours
-  if (cfg.last_worker_run_at) {
-    var lastWorkerMs = Date.parse(cfg.last_worker_run_at);
-    if (!Number.isFinite(lastWorkerMs) || (ctx.nowMs - lastWorkerMs) >= cfg.worker_stale_hours * 3600000) {
-      reasons.push('worker_stale');
+  // worker_stale: required jobs (recovery, email reconciler) or last_worker_run_at stale >= worker_stale_hours
+  var staleMs = (cfg.worker_stale_hours || 6) * 3600000;
+  var requiredJobs = ['last_recovery_run_at', 'last_email_reconciler_run_at'];
+  var workerStale = false;
+  for (var wj = 0; wj < requiredJobs.length; wj++) {
+    var jobTs = cfg[requiredJobs[wj]];
+    if (jobTs) {
+      var jobMs = Date.parse(jobTs);
+      if (!Number.isFinite(jobMs) || (ctx.nowMs - jobMs) >= staleMs) {
+        workerStale = true;
+        break;
+      }
+    } else if (cfg.enforce_worker_heartbeat) {
+      workerStale = true;
+      break;
     }
+  }
+  if (!workerStale && cfg.last_worker_run_at) {
+    var lastWorkerMs = Date.parse(cfg.last_worker_run_at);
+    if (!Number.isFinite(lastWorkerMs) || (ctx.nowMs - lastWorkerMs) >= staleMs) {
+      workerStale = true;
+    }
+  }
+  if (workerStale) {
+    reasons.push('worker_stale');
   }
 
   // integrity: any target SKU frozen (or any frozen SKU if targetSkuIds omitted)

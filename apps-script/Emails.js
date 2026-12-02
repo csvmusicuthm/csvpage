@@ -132,9 +132,13 @@ function reconcileEmails_(ctx) {
 /**
  * Build email subject/body from latest order state (regenerates on token/instructions_version change).
  */
-function buildEmailContent_(ctx, row, ord) {
+function buildEmailContent_(ctx, row, ord, cfg) {
+  if (row && row.type === 'digest' && typeof buildDailyDigestEmail_ === 'function') {
+    return buildDailyDigestEmail_(ctx, row.event_ref);
+  }
+  var activeCfg = cfg || readConfig_(ctx);
   var siteOrigin = ctx.props.SITE_ORIGIN || 'https://csvtestpage.pages.dev';
-  var token = ord ? deriveOrderToken_(ord.order_id, ord.token_version, ctx.props.server_secret) : '';
+  var token = ord ? deriveOrderToken_(ord.order_id, ord.token_version, ctx.props.server_secret, activeCfg.secret_epoch) : '';
   var link = ord ? (siteOrigin + '/order#o=' + encodeURIComponent(ord.order_id) + '&t=' + encodeURIComponent(token)) : siteOrigin;
   var pickupCode = ord ? derivePickupCode_(ord.order_id, ctx.props.server_secret) : '';
   var dest = (ord && ord.dest_id && typeof findDestination_ === 'function') ? findDestination_(ctx, ord.dest_id) : null;
@@ -205,7 +209,7 @@ function processEmailQueue_(ctx) {
     }
 
     // Regenerate content if token_version or instructions_version changed since queueing.
-    var content = buildEmailContent_(ctx, row, ord);
+    var content = buildEmailContent_(ctx, row, ord, cfg);
     try {
       MailApp.sendEmail({ to: recipient, subject: content.subject, body: content.body });
       remaining--;

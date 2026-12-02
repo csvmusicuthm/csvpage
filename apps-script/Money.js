@@ -199,6 +199,9 @@ function recordPayment_(ctx, params) {
     if (!spec || !ordersById[spec.order_id] || typeof spec.amount_sen !== 'number' || !Number.isInteger(spec.amount_sen) || spec.amount_sen <= 0) {
       return { ok: false, error: { code: 'INVALID_INPUT', message: 'Invalid allocation target or amount', detail: {} } };
     }
+    if (ordersById[spec.order_id].closed_at) {
+      return { ok: false, error: { code: 'INVALID_STATE', message: 'Closed orders cannot accept new payments (only refunds)', detail: { order_id: spec.order_id } } };
+    }
     totalNewAlloc += spec.amount_sen;
   }
 
@@ -380,6 +383,7 @@ function recordPayment_(ctx, params) {
     }
 
     updateOrderFlag_(ctx, ord, 'refund_owed', balances.refund_owed > 0);
+    clearHealth_(ctx, 'review_backlog:' + ord.order_id);
     updatedOrders.push({ order_id: ord.order_id, status: nextStatus, balances: balances });
   }
 
