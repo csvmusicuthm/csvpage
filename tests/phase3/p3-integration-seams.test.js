@@ -1,0 +1,404 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const sharp = require('sharp');
+
+const { createPhase1Runtime, seedStandardShop } = require('../phase1/harness');
+const { build, SOURCE_PHOTOS_DIR_NAME } = require('../../scripts/build-photos.cjs');
+const Config = require('../../web/js/config.js');
+const State = require('../../web/js/state.js');
+const Api = require('../../web/js/api.js');
+const Render = require('../../web/js/render.js');
+const { createDomShim } = require('./dom-shim.js');
+
+test('Seam 1 (Photo Pipeline): Publishing.js syncPhotos_/publishSnapshot_ <-> build-photos.cjs <-> state.js/render.js agree on exact paths', async () => {
+  const fileId = '1aB2cD_eF-3gH4iJ5kL6mN';
+  const origJpeg = await sharp({
+    create: { width: 1600, height: 1200, channels: 3, background: { r: 29, g: 110, b: 140 } }
+  }).jpeg({ quality: 90 }).toBuffer();
+
+  const rt = createPhase1Runtime({
+    properties: { SITE_ORIGIN: 'https://csvtestpage.pages.dev/' } // trailing slash normalization test
+  });
+  seedStandardShop(rt);
+  // Make draft valid (NO-PRICE-SKU inactive)
+  rt.sheets.Merch._rawRows[4][12] = false;
+
+  // Replace Drive mock for our realistic file_id with real 1600x1200 JPEG bytes
+  const realBytes = Array.from(origJpeg, (b) => (b > 127 ? b - 256 : b));
+  const origGetFile = rt.vm.DriveApp.getFileById;
+  rt.vm.DriveApp.getFileById = (id) => {
+    if (id === fileId) {
+      return {
+        getId: () => fileId,
+        getBlob: () => ({ getBytes: () => realBytes.slice(), getContentType: () => 'image/jpeg' })
+      };
+    }
+    return origGetFile(id);
+  };
+
+  // Capture exact URLs requested via UrlFetchApp (GitHub PUT + Pages HEAD)
+  const fetched = [];
+  const origFetch = rt.vm.UrlFetchApp.fetch;
+  rt.vm.UrlFetchApp.fetch = (url, opts) => {
+    fetched.push({ url, method: String((opts && opts.method) || 'get').toLowerCase() });
+    return origFetch(url, opts);
+  };
+
+  rt.seedRows('Photos', [
+    {
+      file_id: fileId, target: 'sku:SG-TEE-M', sort: 1,
+      alt_zh: '时光衣正面', alt_en: 'Time Tee Front', model_permission: true, approved: true,
+      replaces: '', status: 'staged', commit_sha: '', published_url: '', last_error: ''
+    },
+    {
+      file_id: '../evil', target: 'sku:SG-TEE-M', sort: 2,
+      alt_zh: 'Bad', alt_en: 'Bad', model_permission: true, approved: true,
+      replaces: '', status: 'staged', commit_sha: '', published_url: '', last_error: ''
+    }
+  ]);
+  rt.seedRows('Announcements', [
+    {
+      id: 'ann-photo', title_zh: '新品', title_en: 'New Drop', body_zh: '详情', body_en: 'Details',
+      photo_ref: fileId, show_from: '', show_until: '', active: true
+    }
+  ]);
+
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const syncRes = rt.vm.syncPhotos_(ctx);
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.data.published, 1);
+  assert.equal(syncRes.data.rejected, 1); // '../evil' rejected as INVALID_FILE_ID
+
+  const badRow = rt.dumpTable('Photos')[1];
+  assert.equal(badRow.last_error, 'INVALID_FILE_ID');
+
+  // 1) Verify exact GitHub repo path committed by syncPhotos_
+  const committedRepoPaths = Array.from(rt.getGhRepoFiles().keys());
+  assert.deepEqual(committedRepoPaths, [`${SOURCE_PHOTOS_DIR_NAME}/${fileId}-1200.jpg`]);
+  const committedRepoPath = committedRepoPaths[0];
+  assert.equal(committedRepoPath.split('/')[0], SOURCE_PHOTOS_DIR_NAME);
+
+  // 2) Verify exact HEAD URL checked by syncPhotos_ (no double slash)
+  const headCall = fetched.find((f) => f.method === 'head');
+  assert.ok(headCall);
+  assert.equal(headCall.url, `https://csvtestpage.pages.dev/photos/${fileId}-1200.jpg`);
+
+  // 3) Verify publishSnapshot_ + GET catalogue emit the exact same /photos/... URL
+  const pubRes = rt.vm.publishSnapshot_(ctx);
+  assert.equal(pubRes.ok, true);
+  const catRes = rt.callGet('catalogue');
+  assert.equal(catRes.ok, true);
+  const sku = catRes.data.skus.find((s) => s.sku_id === 'SG-TEE-M');
+  assert.equal(sku.images.length, 1);
+  assert.equal(sku.images[0].url, `/photos/${fileId}-1200.jpg`);
+  assert.equal(catRes.data.announcements[0].photo, `/photos/${fileId}-1200.jpg`);
+
+  // 4) Run scripts/build-photos.cjs reading from the exact repo path committed by syncPhotos_
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'csv-seam-photo-'));
+  try {
+    const repoPhotoFile = path.join(tmpRoot, committedRepoPath);
+    await fsp.mkdir(path.dirname(repoPhotoFile), { recursive: true });
+    const committedB64 = rt.getGhRepoFiles().get(committedRepoPath).content;
+    await fsp.writeFile(repoPhotoFile, Buffer.from(committedB64, 'base64'));
+
+    const outDir = path.join(tmpRoot, 'dist');
+    const summary = await build({
+      webDir: path.resolve(__dirname, '../../web'),
+      photosDir: path.join(tmpRoot, SOURCE_PHOTOS_DIR_NAME),
+      outDir
+    });
+    assert.equal(summary.processedPhotos.length, 1);
+
+    // 5) Verify web/js/state.js + web/js/render.js consume that exact URL and every emitted src exists in dist/
+    const sources = State.buildPhotoSources(sku.images[0].url);
+    assert.ok(sources);
+    assert.equal(sources.fallbackSrc, `/photos/${fileId}-1200.jpg`);
+    assert.equal(sources.webpSrcset, `/photos/${fileId}-600.webp 600w, /photos/${fileId}-1200.webp 1200w`);
+
+    const renderedUrls = [
+      sources.fallbackSrc,
+      ...sources.webpSrcset.split(',').map((part) => part.trim().split(/\s+/)[0])
+    ];
+    for (const relUrl of renderedUrls) {
+      assert.equal(State.isSafePhotoPath(relUrl), true);
+      const diskPath = path.join(outDir, relUrl.replace(/^\//, ''));
+      const meta = await sharp(await fsp.readFile(diskPath)).metadata();
+      assert.ok(meta.width === 600 || meta.width === 1200);
+    }
+
+    // Confirm rendered <picture> in render.js uses exact paths
+    const doc = createDomShim();
+    const homeTree = Render.renderShopHome(doc, { lang: 'en', catalogue: catRes.data, cart: [] });
+    const imgEl = homeTree.findOne((n) => n.tagName === 'img' && n.attrs.src === `/photos/${fileId}-1200.jpg`);
+    const srcEl = homeTree.findOne((n) => n.tagName === 'source' && n.attrs.srcset === sources.webpSrcset);
+    assert.ok(imgEl);
+    assert.ok(srcEl);
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+
+  // Reject path traversal & external hosts in State.isSafePhotoPath
+  assert.equal(State.isSafePhotoPath('/photos/../secret.jpg'), false);
+  assert.equal(State.isSafePhotoPath('/photos//double.jpg'), false);
+  assert.equal(State.isSafePhotoPath('https://drive.google.com/uc?id=123'), false);
+});
+
+test('Seam 2 (Cloudflare Pages SPA & Headers): dist has no 404.html, root-relative assets, all SPA routes resolve, and optional apiUrl injection validates /exec', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'csv-seam-spa-'));
+  try {
+    const outDir = path.join(tmpRoot, 'dist');
+    const validExec = 'https://script.google.com/macros/s/AKfycbTestDeployId_123/exec';
+    await build({
+      webDir: path.resolve(__dirname, '../../web'),
+      photosDir: path.join(tmpRoot, 'photos'),
+      outDir,
+      apiUrl: validExec
+    });
+
+    // No 404.html in dist/ (Cloudflare Pages serves index.html with HTTP 200 for SPA routes)
+    assert.equal(fs.existsSync(path.join(outDir, '404.html')), false);
+    assert.equal(fs.existsSync(path.join(outDir, 'index.html')), true);
+
+    const html = await fsp.readFile(path.join(outDir, 'index.html'), 'utf8');
+    assert.match(html, new RegExp(`<meta name="csv-api-url" content="${validExec}">`));
+    assert.match(html, /href="\/css\/styles\.css"/);
+    assert.match(html, /src="\/js\/app\.js"/);
+
+    // _headers covers all SPA HTML routes with no-store and /photos/* immutable
+    const headers = await fsp.readFile(path.join(outDir, '_headers'), 'utf8');
+    for (const route of ['/', '/*.html', '/order', '/pay', '/checkout', '/find', '/policy', '/shop/*']) {
+      const escaped = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      assert.match(headers, new RegExp(`^${escaped}\\r?\\n\\s+Cache-Control:\\s*no-store`, 'm'), `Missing no-store for ${route}`);
+    }
+
+    // All 6 SPA routes parse cleanly in state.js
+    assert.deepEqual(State.parseRoute('/order'), { page: 'order', itemId: null });
+    assert.deepEqual(State.parseRoute('/checkout'), { page: 'checkout', itemId: null });
+    assert.deepEqual(State.parseRoute('/pay'), { page: 'pay', itemId: null });
+    assert.deepEqual(State.parseRoute('/find'), { page: 'find', itemId: null });
+    assert.deepEqual(State.parseRoute('/policy'), { page: 'policy', itemId: null });
+    assert.deepEqual(State.parseRoute('/shop/SG-TEE'), { page: 'shop', itemId: 'SG-TEE' });
+
+    // Invalid apiUrl fails build loudly
+    await assert.rejects(
+      () => build({ webDir: path.resolve(__dirname, '../../web'), photosDir: path.join(tmpRoot, 'photos'), outDir, apiUrl: 'https://evil.example/exec' }),
+      /CSV_API_URL/
+    );
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('Seam 2b (Config & Credential Hygiene): config.js strictly validates /exec URL; api.js never logs or leaks token/request_id in query strings or persists token in localStorage', async () => {
+  const validUrl = 'https://script.google.com/macros/s/AKfycbz_987-AbC/exec';
+  assert.equal(Config.isValidExecUrl(validUrl), true);
+  for (const bad of [
+    '',
+    'http://script.google.com/macros/s/abc/exec',
+    'https://script.google.com/macros/s/abc/dev',
+    'https://script.google.com/macros/s/abc/exec?token=leak',
+    'https://script.google.com/macros/s/abc/exec#frag',
+    'https://evil.example.com/macros/s/abc/exec',
+    'javascript:alert(1)'
+  ]) {
+    assert.equal(Config.isValidExecUrl(bad), false, `Should reject ${bad}`);
+    const fakeDoc = { querySelector: () => ({ getAttribute: () => bad }) };
+    assert.equal(Config.getApiUrl(fakeDoc), '', `getApiUrl should reject ${bad}`);
+  }
+  const goodDoc = { querySelector: () => ({ getAttribute: () => `  ${validUrl}  ` }) };
+  assert.equal(Config.getApiUrl(goodDoc), validUrl);
+
+  // Api refuses to call fetchImpl with an invalid /exec URL
+  let fetchCalled = 0;
+  const badRes = await Api.getOrder('https://evil.example/exec', 'ORD-1', 'SECRET-TOK', {
+    fetchImpl: async () => { fetchCalled++; return { text: async () => '{"ok":true,"data":{}}' }; }
+  });
+  assert.equal(fetchCalled, 0);
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.error.code, 'INVALID_INPUT');
+
+  // Across ALL Api methods, token & request_id NEVER appear in request URLs/query strings
+  const seenUrls = [];
+  const fakeFetch = async (url) => {
+    seenUrls.push(url);
+    return { text: async () => JSON.stringify({ ok: true, data: {} }) };
+  };
+  const SECRET_TOK = 'SUPER-SECRET-HMAC-TOKEN-999';
+  const SECRET_REQ = '11111111-2222-4333-8444-555555555555';
+  await Api.fetchCatalogue(validUrl, { fetchImpl: fakeFetch });
+  await Api.createOrder(validUrl, { request_id: SECRET_REQ }, { fetchImpl: fakeFetch });
+  await Api.getOrder(validUrl, 'ORD-1', SECRET_TOK, { fetchImpl: fakeFetch });
+  await Api.uploadReceipt(validUrl, { order_id: 'ORD-1', token: SECRET_TOK, mime_type: 'application/pdf', file_base64: 'JVBERi0=' }, { fetchImpl: fakeFetch });
+  await Api.cancelOrder(validUrl, 'ORD-1', SECRET_TOK, { fetchImpl: fakeFetch });
+  await Api.requestCancelOrder(validUrl, 'ORD-1', SECRET_TOK, { fetchImpl: fakeFetch });
+  await Api.rescheduleOrder(validUrl, 'ORD-1', SECRET_TOK, 'S2', { fetchImpl: fakeFetch });
+  await Api.findOrder(validUrl, 'buyer@example.com', { fetchImpl: fakeFetch });
+
+  assert.equal(seenUrls.length, 8);
+  for (const u of seenUrls) {
+    assert.equal(u.includes(SECRET_TOK), false, `token leaked in URL: ${u}`);
+    assert.equal(u.includes(SECRET_REQ), false, `request_id leaked in URL: ${u}`);
+  }
+  // Only GET catalogue uses a query string (?op=catalogue); all POST ops have zero query string
+  assert.equal(seenUrls[0], `${validUrl}?op=catalogue`);
+  for (let i = 1; i < seenUrls.length; i++) {
+    assert.equal(seenUrls[i], validUrl);
+  }
+
+  // Static audit: zero console.* calls in web/js/, and token never written to localStorage
+  const jsDir = path.resolve(__dirname, '../../web/js');
+  for (const f of fs.readdirSync(jsDir).filter((x) => x.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(jsDir, f), 'utf8');
+    assert.equal(/\bconsole\s*\./.test(src), false, `Forbidden console.* call in web/js/${f}`);
+  }
+  const appSrc = fs.readFileSync(path.join(jsDir, 'app.js'), 'utf8');
+  assert.equal(/localStorage\.setItem\([^)]*token/i.test(appSrc), false);
+  const apiSrc = fs.readFileSync(path.join(jsDir, 'api.js'), 'utf8');
+  assert.equal(/localStorage\.setItem\([^)]*token/i.test(apiSrc), false);
+
+  // clearCheckoutRecovery removes request_id from localStorage cleanly
+  const store = new Map();
+  const fakeWin = {
+    location: { pathname: '/checkout', hash: '' },
+    history: { replaceState: (_s, _t, u) => { fakeWin.location.hash = u.includes('#') ? u.slice(u.indexOf('#')) : ''; } },
+    localStorage: {
+      setItem: (k, v) => store.set(k, v),
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      removeItem: (k) => store.delete(k)
+    }
+  };
+  Api.saveCheckoutRecovery(SECRET_REQ, null, fakeWin);
+  assert.equal(Api.loadCheckoutRecovery(fakeWin).request_id, SECRET_REQ);
+  Api.clearCheckoutRecovery(fakeWin);
+  assert.equal(store.size, 0);
+});
+
+test('Seam 2c (Receipt Preparation): JPEG/PNG compress via FileReader+Canvas, PDF bypasses Canvas, HEIC and oversized files rejected cleanly', async () => {
+  const prevFileReader = globalThis.FileReader;
+  const prevImage = globalThis.Image;
+  const prevDocument = globalThis.document;
+
+  let canvasDrawCalls = 0;
+  let fillRectCalls = 0;
+  let imageCreatedCalls = 0;
+  let forceOversizedCanvas = false;
+
+  globalThis.FileReader = class MockFileReader {
+    readAsDataURL(file) {
+      setImmediate(() => {
+        if (file._failRead) {
+          if (typeof this.onerror === 'function') this.onerror(new Error('read error'));
+          return;
+        }
+        const mime = file.type || 'application/octet-stream';
+        this.result = `data:${mime};base64,${file._buffer.toString('base64')}`;
+        if (typeof this.onload === 'function') this.onload();
+      });
+    }
+  };
+
+  globalThis.Image = class MockImage {
+    set src(_val) {
+      imageCreatedCalls++;
+      this.naturalWidth = 2400;
+      this.naturalHeight = 1800;
+      setImmediate(() => {
+        if (typeof this.onload === 'function') this.onload();
+      });
+    }
+  };
+
+  globalThis.document = {
+    createElement: (tag) => {
+      assert.equal(tag, 'canvas');
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          fillStyle: '',
+          fillRect: () => { fillRectCalls++; },
+          drawImage: () => { canvasDrawCalls++; }
+        }),
+        toDataURL: (_mime, _quality) => {
+          const buf = forceOversizedCanvas
+            ? Buffer.alloc(4096, 0xab)
+            : Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+          return `data:image/jpeg;base64,${buf.toString('base64')}`;
+        }
+      };
+    }
+  };
+
+  try {
+    // 1) Real JPEG compressed through FileReader + Canvas
+    const realJpg = await sharp({
+      create: { width: 400, height: 300, channels: 3, background: { r: 20, g: 40, b: 80 } }
+    }).jpeg().toBuffer();
+    const jpgRes = await Api.prepareReceiptFile({ name: 'receipt.jpg', type: 'image/jpeg', size: realJpg.length, _buffer: realJpg });
+    assert.equal(jpgRes.ok, true);
+    assert.equal(jpgRes.mime_type, 'image/jpeg');
+    assert.equal(canvasDrawCalls, 1);
+
+    // 2) Real PNG fills white background and exports JPEG
+    const realPng = await sharp({
+      create: { width: 400, height: 300, channels: 4, background: { r: 20, g: 40, b: 80, alpha: 0.5 } }
+    }).png().toBuffer();
+    const pngRes = await Api.prepareReceiptFile({ name: 'receipt.png', type: 'image/png', size: realPng.length, _buffer: realPng });
+    assert.equal(pngRes.ok, true);
+    assert.equal(pngRes.mime_type, 'image/jpeg');
+    assert.equal(fillRectCalls, 2);
+    assert.equal(canvasDrawCalls, 2);
+
+    // 3) Real PDF passes straight through WITHOUT touching Image or <canvas>
+    const drawsBeforePdf = canvasDrawCalls;
+    const imgsBeforePdf = imageCreatedCalls;
+    const pdfBuf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF');
+    const pdfRes = await Api.prepareReceiptFile({ name: 'bank-slip.pdf', type: 'application/pdf', size: pdfBuf.length, _buffer: pdfBuf });
+    assert.equal(pdfRes.ok, true);
+    assert.equal(pdfRes.mime_type, 'application/pdf');
+    assert.equal(pdfRes.file_base64, pdfBuf.toString('base64'));
+    assert.equal(canvasDrawCalls, drawsBeforePdf);
+    assert.equal(imageCreatedCalls, imgsBeforePdf);
+
+    // 4) Oversized PDF rejected immediately with SIZE_EXCEEDED
+    const bigPdfRes = await Api.prepareReceiptFile({
+      name: 'huge.pdf', type: 'application/pdf', size: Api.MAX_RECEIPT_BYTES + 1, _buffer: pdfBuf
+    });
+    assert.equal(bigPdfRes.ok, false);
+    assert.equal(bigPdfRes.code, 'FILE_REJECTED');
+    assert.equal(bigPdfRes.reason, 'SIZE_EXCEEDED');
+
+    // 5) Image that cannot compress under maxBytes rejected with SIZE_EXCEEDED
+    forceOversizedCanvas = true;
+    const hugeImgRes = await Api.prepareReceiptFile(
+      { name: 'huge.jpg', type: 'image/jpeg', size: 10000, _buffer: realJpg },
+      { maxBytes: 1024 }
+    );
+    assert.equal(hugeImgRes.ok, false);
+    assert.equal(hugeImgRes.code, 'FILE_REJECTED');
+    assert.equal(hugeImgRes.reason, 'SIZE_EXCEEDED');
+    forceOversizedCanvas = false;
+
+    // 6) HEIC rejected clearly (even with empty MIME)
+    const heicRes = await Api.prepareReceiptFile({ name: 'IMG_9999.HEIC', type: '', size: 100, _buffer: Buffer.from('heic') });
+    assert.equal(heicRes.ok, false);
+    assert.equal(heicRes.code, 'FILE_REJECTED');
+    assert.equal(heicRes.reason, 'HEIC_UNSUPPORTED');
+
+    // 7) FileReader error handled cleanly without throwing
+    const errRes = await Api.prepareReceiptFile({ name: 'bad.jpg', type: 'image/jpeg', size: 100, _failRead: true });
+    assert.equal(errRes.ok, false);
+    assert.equal(errRes.code, 'FILE_REJECTED');
+    assert.equal(errRes.reason, 'READ_ERROR');
+  } finally {
+    globalThis.FileReader = prevFileReader;
+    globalThis.Image = prevImage;
+    globalThis.document = prevDocument;
+  }
+});

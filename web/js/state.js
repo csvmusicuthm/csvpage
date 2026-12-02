@@ -23,7 +23,9 @@
   ];
 
   function isSafePhotoPath(url) {
-    return typeof url === 'string' && /^\/photos\/[A-Za-z0-9_.\-\/]+$/.test(url);
+    return typeof url === 'string' &&
+      /^\/photos\/[A-Za-z0-9_.\-]+$/.test(url) &&
+      url.indexOf('..') === -1;
   }
 
   function isSafeQrDataUrl(url) {
@@ -32,7 +34,7 @@
 
   function buildPhotoSources(url) {
     if (!isSafePhotoPath(url)) return null;
-    var m = url.match(/^(\/photos\/.+?)(?:-(?:600|1200))?\.(jpg|jpeg|png|webp)$/i);
+    var m = url.match(/^(\/photos\/[A-Za-z0-9_-]+?)(?:-(?:600|1200))?\.(jpg|jpeg|png|webp)$/i);
     if (!m) return { webpSrcset: null, fallbackSrc: url };
     var base = m[1];
     return {

@@ -6,6 +6,14 @@
     : (typeof require === 'function' ? require('./config.js') : { TIMEOUTS: { MUTATION_MS: 65000, READ_MS: 20000 }, BUSY_RETRY_DELAY_MS: 1500 });
 
   var RECOVERY_STORAGE_KEY = 'csv_checkout_recovery_v1';
+  var MAX_RECEIPT_BYTES = 2500000;
+
+  function base64ByteLength(b64) {
+    var clean = String(b64 || '').replace(/\s+/g, '');
+    if (!clean) return 0;
+    var padding = clean.slice(-2) === '==' ? 2 : (clean.slice(-1) === '=' ? 1 : 0);
+    return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+  }
 
   function generateRequestId() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -22,7 +30,7 @@
     return 'req-' + Date.now() + '-' + Math.random().toString(16).slice(2);
   }
 
-  function saveCheckoutRecovery(requestId, formMeta, win) {
+  function saveCheckoutRecovery(requestId, _unused, win) {
     var w = win || (typeof window !== 'undefined' ? window : null);
     if (!requestId || !w) return;
     try {
@@ -34,8 +42,7 @@
     try {
       if (w.localStorage) {
         w.localStorage.setItem(RECOVERY_STORAGE_KEY, JSON.stringify({
-          request_id: requestId,
-          meta: formMeta || null,
+          request_id: String(requestId),
           saved_at: Date.now()
         }));
       }
@@ -73,6 +80,9 @@
   }
 
   async function singleFetchJson(opts) {
+    if (typeof Config.isValidExecUrl === 'function' && !Config.isValidExecUrl(opts.apiUrl)) {
+      return { ok: false, error: { code: 'INVALID_INPUT', message: 'Invalid API endpoint URL', detail: {} } };
+    }
     var fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) {
       return { ok: false, unknownOutcome: true, error: { code: 'OFFLINE', message: 'Fetch unavailable', detail: {} } };
@@ -228,7 +238,7 @@
     });
   }
 
-  function compressImageDataUrl(dataUrl, maxDim, maxBase64Len) {
+  function compressImageDataUrl(dataUrl, maxDim, maxBytes) {
     return new Promise(function (resolve) {
       if (typeof Image === 'undefined' || typeof document === 'undefined') {
         resolve(null);
@@ -239,38 +249,51 @@
         var w = img.naturalWidth || img.width;
         var h = img.naturalHeight || img.height;
         if (!w || !h) { resolve(null); return; }
-        var scale = Math.min(1, maxDim / Math.max(w, h));
-        var tw = Math.max(1, Math.round(w * scale));
-        var th = Math.max(1, Math.round(h * scale));
+        var dimSteps = [maxDim, 1200, 900];
+        var qualities = [0.85, 0.72, 0.58];
         var canvas = document.createElement('canvas');
-        canvas.width = tw;
-        canvas.height = th;
         var ctx2d = canvas.getContext('2d');
         if (!ctx2d) { resolve(null); return; }
-        ctx2d.drawImage(img, 0, 0, tw, th);
-        var qualities = [0.85, 0.72, 0.6];
-        for (var i = 0; i < qualities.length; i++) {
-          var out = canvas.toDataURL('image/jpeg', qualities[i]);
-          var b64 = out.split(',')[1] || '';
-          if (b64.length <= maxBase64Len || i === qualities.length - 1) {
-            resolve({ mime_type: 'image/jpeg', file_base64: b64 });
-            return;
+
+        for (var d = 0; d < dimSteps.length; d++) {
+          var targetMax = Math.min(maxDim, dimSteps[d]);
+          var scale = Math.min(1, targetMax / Math.max(w, h));
+          var tw = Math.max(1, Math.round(w * scale));
+          var th = Math.max(1, Math.round(h * scale));
+          canvas.width = tw;
+          canvas.height = th;
+          if (typeof ctx2d.fillRect === 'function') {
+            ctx2d.fillStyle = '#ffffff';
+            ctx2d.fillRect(0, 0, tw, th);
+          }
+          ctx2d.drawImage(img, 0, 0, tw, th);
+          for (var i = 0; i < qualities.length; i++) {
+            var out = canvas.toDataURL('image/jpeg', qualities[i]);
+            var b64 = out.split(',')[1] || '';
+            if (b64 && base64ByteLength(b64) <= maxBytes) {
+              resolve({ mime_type: 'image/jpeg', file_base64: b64 });
+              return;
+            }
           }
         }
-        resolve(null);
+        resolve({ oversized: true });
       };
       img.onerror = function () { resolve(null); };
       img.src = dataUrl;
     });
   }
 
-  async function prepareReceiptFile(file) {
+  async function prepareReceiptFile(file, opts) {
     if (!file) return { ok: false, code: 'FILE_REJECTED', reason: 'EMPTY_FILE' };
+    var maxBytes = (opts && typeof opts.maxBytes === 'number' && opts.maxBytes > 0)
+      ? opts.maxBytes
+      : MAX_RECEIPT_BYTES;
     var mime = String(file.type || '').trim().toLowerCase();
     var name = String(file.name || '').trim().toLowerCase();
     if (mime === 'image/heic' || mime === 'image/heif' || /\.(heic|heif)$/.test(name)) {
       return { ok: false, code: 'FILE_REJECTED', reason: 'HEIC_UNSUPPORTED' };
     }
+    if (mime === 'image/jpg') mime = 'image/jpeg';
     if (!mime) {
       if (/\.jpe?g$/.test(name)) mime = 'image/jpeg';
       else if (/\.png$/.test(name)) mime = 'image/png';
@@ -279,23 +302,44 @@
     if (['image/jpeg', 'image/png', 'application/pdf'].indexOf(mime) === -1) {
       return { ok: false, code: 'FILE_REJECTED', reason: 'UNSUPPORTED_MIME' };
     }
+    if (mime === 'application/pdf' && typeof file.size === 'number' && file.size > maxBytes) {
+      return { ok: false, code: 'FILE_REJECTED', reason: 'SIZE_EXCEEDED' };
+    }
 
-    var dataUrl = await readFileAsDataUrl(file);
+    var dataUrl;
+    try {
+      dataUrl = await readFileAsDataUrl(file);
+    } catch (_) {
+      return { ok: false, code: 'FILE_REJECTED', reason: 'READ_ERROR' };
+    }
     var commaIdx = dataUrl.indexOf(',');
     var rawB64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
     if (!rawB64) return { ok: false, code: 'FILE_REJECTED', reason: 'EMPTY_FILE' };
 
-    if (mime === 'image/jpeg' || mime === 'image/png') {
-      var compressed = await compressImageDataUrl(dataUrl, 1600, 2000000);
-      if (compressed && compressed.file_base64) {
-        return { ok: true, mime_type: compressed.mime_type, file_base64: compressed.file_base64 };
+    if (mime === 'application/pdf') {
+      if (base64ByteLength(rawB64) > maxBytes) {
+        return { ok: false, code: 'FILE_REJECTED', reason: 'SIZE_EXCEEDED' };
       }
+      return { ok: true, mime_type: 'application/pdf', file_base64: rawB64 };
+    }
+
+    var compressed = await compressImageDataUrl(dataUrl, 1600, maxBytes);
+    if (compressed && compressed.oversized) {
+      return { ok: false, code: 'FILE_REJECTED', reason: 'SIZE_EXCEEDED' };
+    }
+    if (compressed && compressed.file_base64) {
+      return { ok: true, mime_type: compressed.mime_type, file_base64: compressed.file_base64 };
+    }
+    if (base64ByteLength(rawB64) > maxBytes) {
+      return { ok: false, code: 'FILE_REJECTED', reason: 'SIZE_EXCEEDED' };
     }
     return { ok: true, mime_type: mime, file_base64: rawB64 };
   }
 
   var api = {
     RECOVERY_STORAGE_KEY: RECOVERY_STORAGE_KEY,
+    MAX_RECEIPT_BYTES: MAX_RECEIPT_BYTES,
+    base64ByteLength: base64ByteLength,
     generateRequestId: generateRequestId,
     saveCheckoutRecovery: saveCheckoutRecovery,
     loadCheckoutRecovery: loadCheckoutRecovery,

@@ -5,6 +5,23 @@
  * Authority: handoff-v4.md Sections 5.2, 5.7, 5.8, 5.9, 10 (T31, T32, T62, T63, T66).
  */
 
+var PHOTO_FILE_ID_RE_ = /^[A-Za-z0-9_-]{3,200}$/;
+var PHOTO_MAX_INPUT_BYTES_ = 5000000;
+
+/**
+ * Canonical GitHub repository path for an approved photo (matches scripts/build-photos.cjs `photos/`).
+ */
+function photoRepoPath_(fileId) {
+  return 'photos/' + String(fileId || '').trim() + '-1200.jpg';
+}
+
+/**
+ * Canonical public URL path served by Cloudflare Pages (matches dist/photos/ and web/js/state.js).
+ */
+function photoPublicUrl_(fileId) {
+  return '/' + photoRepoPath_(fileId);
+}
+
 /**
  * Compute immutable content_hash for a PaymentDestinations row (Section 5.7).
  */
@@ -319,7 +336,7 @@ function publishSnapshot_(ctx) {
       var targetSku = String(ph.target).slice(4);
       if (!photosBySku[targetSku]) photosBySku[targetSku] = [];
       photosBySku[targetSku].push({
-        url: ph.published_url || ('/photos/' + ph.file_id + '-1200.jpg'),
+        url: ph.published_url || photoPublicUrl_(ph.file_id),
         alt_zh: ph.alt_zh || '',
         alt_en: ph.alt_en || '',
         sort: Number(ph.sort) || 0
@@ -372,7 +389,7 @@ function syncPhotos_(ctx) {
   var repo = ctx.props.GITHUB_REPO || '';
   var token = ctx.props.GITHUB_TOKEN || '';
   var stagingFolderId = ctx.props.PHOTO_STAGING_FOLDER_ID || '';
-  var siteOrigin = ctx.props.SITE_ORIGIN || 'https://csvtestpage.pages.dev';
+  var siteOrigin = String(ctx.props.SITE_ORIGIN || 'https://csvtestpage.pages.dev').replace(/\/+$/, '');
   if (!repo || !token || !stagingFolderId) {
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'GitHub/staging config missing', detail: {} } };
   }
@@ -404,10 +421,21 @@ function syncPhotos_(ctx) {
         rejected++;
         continue;
       }
+      var safeFileId = String(row.file_id || '').trim();
+      if (!PHOTO_FILE_ID_RE_.test(safeFileId)) {
+        updateRowFields_(ctx, 'Photos', row._rowIndex, { status: 'failed', last_error: 'INVALID_FILE_ID' });
+        rejected++;
+        continue;
+      }
 
-      var file = DriveApp.getFileById(row.file_id);
+      var file = DriveApp.getFileById(safeFileId);
       var bytes = file.getBlob().getBytes();
-      var ghPath = 'photos/' + row.file_id + '-1200.jpg';
+      if (!bytes || bytes.length === 0 || bytes.length > PHOTO_MAX_INPUT_BYTES_) {
+        updateRowFields_(ctx, 'Photos', row._rowIndex, { status: 'failed', last_error: 'FILE_TOO_LARGE' });
+        rejected++;
+        continue;
+      }
+      var ghPath = photoRepoPath_(safeFileId);
       var existingSha = '';
       var preGetRes = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + ghPath, {
         method: 'get',
@@ -421,7 +449,7 @@ function syncPhotos_(ctx) {
           existingSha = '';
         }
       }
-      var putPayload = { message: 'Publish approved photo ' + row.file_id, content: Utilities.base64Encode(bytes) };
+      var putPayload = { message: 'Publish approved photo ' + safeFileId, content: Utilities.base64Encode(bytes) };
       if (existingSha) putPayload.sha = existingSha;
       var putRes = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + ghPath, {
         method: 'put',
@@ -437,7 +465,7 @@ function syncPhotos_(ctx) {
       }
       var putBody = JSON.parse(putRes.getContentText());
       var commitSha = putBody.commit && putBody.commit.sha ? putBody.commit.sha : '';
-      var pubUrl = '/' + ghPath;
+      var pubUrl = photoPublicUrl_(safeFileId);
       var headRes = UrlFetchApp.fetch(siteOrigin + pubUrl, { method: 'head', muteHttpExceptions: true });
       if (headRes.getResponseCode() !== 200) {
         updateRowFields_(ctx, 'Photos', row._rowIndex, { status: 'failed', last_error: 'LIVE_HTTP_' + headRes.getResponseCode() });
@@ -454,7 +482,7 @@ function syncPhotos_(ctx) {
       published++;
     } else if (!isApproved && row.status === 'published') {
       // Un-approved: remove committed file from repo (T66).
-      var delPath = 'photos/' + row.file_id + '-1200.jpg';
+      var delPath = photoRepoPath_(row.file_id);
       var getRes = UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/contents/' + delPath, {
         method: 'get',
         muteHttpExceptions: true,

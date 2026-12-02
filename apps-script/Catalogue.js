@@ -354,7 +354,7 @@ function getPublicCatalogue_(ctx) {
       title_en: ann.title_en || '',
       body_zh: ann.body_zh || '',
       body_en: ann.body_en || '',
-      photo: ann.photo_ref ? '/photos/' + ann.photo_ref + '-1200.jpg' : null
+      photo: ann.photo_ref ? photoPublicUrl_(ann.photo_ref) : null
     });
   }
 

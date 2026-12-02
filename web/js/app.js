@@ -283,7 +283,10 @@
     if (!file || !state.order || !state.orderToken) return;
     var prep = await Api.prepareReceiptFile(file);
     if (!prep.ok) {
-      state.uploadState = { status: 'fail', progress: 0, errorCode: 'FILE_REJECTED', errorMessage: null };
+      var errMsg = prep.reason === 'SIZE_EXCEEDED'
+        ? I18n.t(state.lang, 'e_FILE_TOO_LARGE', null, state.catalogue && state.catalogue.text)
+        : null;
+      state.uploadState = { status: 'fail', progress: 0, errorCode: 'FILE_REJECTED', errorMessage: errMsg };
       render();
       return;
     }
@@ -349,6 +352,13 @@
       try { root.history.pushState(null, '', '/shop/' + encodeURIComponent(itemId)); } catch (_) { /* ignore */ }
       state.route = { page: 'shop', itemId: itemId };
       render();
+    } else if (act === 'gallery-dot' && state.productSheet) {
+      state.productSheet.galleryIndex = Number(btn.getAttribute('data-index')) || 0;
+      render();
+      var galTrack = document.getElementById('product-gallery');
+      if (galTrack && galTrack.children[state.productSheet.galleryIndex] && typeof galTrack.children[state.productSheet.galleryIndex].scrollIntoView === 'function') {
+        galTrack.children[state.productSheet.galleryIndex].scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+      }
     } else if (act === 'select-sku' && state.productSheet) {
       state.productSheet.skuId = btn.getAttribute('data-sku-id');
       state.productSheet.msg = null;
@@ -491,7 +501,9 @@
 
   document.addEventListener('change', function (e) {
     if (e.target.id === 'receipt-file-input' && e.target.files && e.target.files[0]) {
-      handleReceiptFileChange(e.target.files[0]);
+      var selectedFile = e.target.files[0];
+      e.target.value = '';
+      handleReceiptFileChange(selectedFile);
       return;
     }
     var field = e.target.getAttribute('data-field');

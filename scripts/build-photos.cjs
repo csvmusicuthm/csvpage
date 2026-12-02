@@ -5,8 +5,10 @@ const path = require('node:path');
 const sharp = require('sharp');
 
 const ROOT = path.resolve(__dirname, '..');
+const SOURCE_PHOTOS_DIR_NAME = 'photos';
 const MAX_INPUT_BYTES = 5000000;
 const PHOTO_NAME_RE = /^([A-Za-z0-9_-]{3,200}?)(?:-1200)?\.(jpg|jpeg|png|webp)$/i;
+const EXEC_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
 
 /**
  * Emit 600w WebP, 1200w WebP, and 1200w JPEG in parallel from a single source buffer
@@ -69,8 +71,13 @@ async function processPhoto(inputBuffer, id, destPhotosDir) {
  */
 async function build(opts = {}) {
   const webDir = opts.webDir || path.join(ROOT, 'web');
-  const photosDir = opts.photosDir || path.join(ROOT, 'photos');
+  const photosDir = opts.photosDir || path.join(ROOT, SOURCE_PHOTOS_DIR_NAME);
   const outDir = opts.outDir || path.join(ROOT, 'dist');
+  const apiUrl = opts.apiUrl !== undefined ? String(opts.apiUrl).trim() : String(process.env.CSV_API_URL || '').trim();
+
+  if (apiUrl && !EXEC_URL_RE.test(apiUrl)) {
+    throw new Error('CSV_API_URL must match https://script.google.com/macros/s/.../exec');
+  }
 
   if (path.basename(outDir) !== 'dist' && !opts.outDir) {
     throw new Error('Invalid output directory');
@@ -78,6 +85,16 @@ async function build(opts = {}) {
 
   await fs.rm(outDir, { recursive: true, force: true });
   await fs.cp(webDir, outDir, { recursive: true });
+
+  if (apiUrl) {
+    const distIndex = path.join(outDir, 'index.html');
+    const html = await fs.readFile(distIndex, 'utf8');
+    const updated = html.replace(
+      /<meta\s+name="csv-api-url"\s+content="[^"]*">/i,
+      `<meta name="csv-api-url" content="${apiUrl}">`
+    );
+    await fs.writeFile(distIndex, updated, 'utf8');
+  }
 
   const destPhotosDir = path.join(outDir, 'photos');
   let entries = [];
@@ -111,7 +128,14 @@ async function build(opts = {}) {
   return { copiedWeb: true, processedPhotos };
 }
 
-module.exports = { build, processPhoto };
+module.exports = {
+  build,
+  processPhoto,
+  SOURCE_PHOTOS_DIR_NAME,
+  MAX_INPUT_BYTES,
+  PHOTO_NAME_RE,
+  EXEC_URL_RE
+};
 
 if (require.main === module) {
   build()
