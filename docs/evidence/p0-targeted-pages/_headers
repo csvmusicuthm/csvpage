@@ -1,0 +1,5 @@
+/*
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  Cache-Control: no-store
+  Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data: https://drive.google.com https://*.googleusercontent.com https://drive.usercontent.google.com; style-src 'self' 'unsafe-inline';

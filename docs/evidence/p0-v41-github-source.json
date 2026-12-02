@@ -1,0 +1,69 @@
+{
+  "repository": "https://github.com/FubDuck88/csvtestpage",
+  "visibility": "public (created by user)",
+  "branch": "main",
+  "commit": "1590bf29f22467548b2b1b9d9d6704c5991b8bce",
+  "local_candidate": "8f557381604ac1031d3b3e63ee3b44c2d01a3265",
+  "verified_at_utc": "2026-10-28 14:06:17 UTC",
+  "files": [
+    {
+      "path": "apps-script/Code.js",
+      "sha": "89833cf4937225b8b90e24f2f7118ec4ee06800f"
+    },
+    {
+      "path": "apps-script/TestHooks.js",
+      "sha": "6cfd59179362adebdd04fa664d6c687a15874bb6"
+    },
+    {
+      "path": "apps-script/PhotoPublisher.js",
+      "sha": "5dba881503097926cb7023f3204f9bc2bd2dec34"
+    },
+    {
+      "path": "apps-script/appsscript.json",
+      "sha": "d598211d04100988ea441f29fe4c3d5112a826ab"
+    },
+    {
+      "path": "poc-web/index.html",
+      "sha": "3356283214936f57ce7f2b505ab3dae4d5867701"
+    },
+    {
+      "path": "poc-web/test-runner.js",
+      "sha": "8fb29cef70e45619f340a50d1d73be2b0a8385bb"
+    },
+    {
+      "path": "poc-web/_headers",
+      "sha": "7d164fb12e71b45de7f3cebf27322bca6728d61e"
+    },
+    {
+      "path": "poc-web/test-image.png",
+      "sha": "59b15d46a4595fb2e83dcd16cb871517ecd62a35"
+    },
+    {
+      "path": "docs/evidence/p0-3-onward-local-check.cjs",
+      "sha": "3d09b10274dbca4fa27a65232285f80c714dd41a"
+    },
+    {
+      "path": "docs/evidence/p0-v41-runner-check.cjs",
+      "sha": "9127dc42fd705fdb9e0d54d72b32f46bea0a1661"
+    },
+    {
+      "path": "docs/evidence/p0-v41-publisher-check.cjs",
+      "sha": "9a29d8d6117180d3d97ddaf55ec851c13283bb1c"
+    },
+    {
+      "path": "docs/evidence/p0-deployment-check.cjs",
+      "sha": "413c5e85e3a1e7de2c39a1161bf11cc1f8331d0d"
+    }
+  ],
+  "pages_deployment": {
+    "status": "BYTES_AND_HEADERS_VERIFIED",
+    "origin": "https://csvtestpage.pages.dev/",
+    "id": "cf101b84-79df-4f58-860d-d6e0f1715d67",
+    "source_commit": "1590bf29f22467548b2b1b9d9d6704c5991b8bce",
+    "verified_at": "2026-10-29T03:16:25+08:00"
+  },
+  "apps_script_deployment": {"version": 2, "id": "AKfycbzaKq7jvXkKwk60a0nH9G9amTQTnHPaoXlMrbMVGC4w9-3KPqfXEEc9XsgAcRhJumQMHQ", "verified_at": "2026-10-29T10:52:52+08:00", "source_commit": "1590bf29f22467548b2b1b9d9d6704c5991b8bce", "manifest_note": "Google saved Asia/Singapore after Asia/Kuala_Lumpur entry; discrepancy retained in main evidence."},
+  "publisher": "P0-PUB-01 and P0-PUB-02 FAIL retained. P0-PUB-03 FAIL at 2026-10-29T11:17:03+08:00: configuration / GITHUB_NOT_CONFIGURED. One new invocation after owner correction, no retry, no Drive or GitHub operation; both image routes remain untested.",
+  "token": "P0-SEC-02: first token disclosed in chat, never used by agent; user confirmed revoked and replaced at 2026-10-29T11:04:00+08:00. Replacement value not inspected. Final replacement revocation still required after testing.",
+  "current_stop": "P0-SEC-01 retained as FAIL; owner confirmed secret rotation and hook disablement, recorded 2026-10-29T10:45:04+08:00. No secret readback performed. Preparation may resume; live version, publisher configuration and phone gates remain pending."
+}

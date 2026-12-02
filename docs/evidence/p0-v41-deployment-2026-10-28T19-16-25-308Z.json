@@ -1,0 +1,48 @@
+{
+  "time": "2026-10-28T19:16:25.297Z",
+  "origin": "https://csvtestpage.pages.dev",
+  "results": [
+    {
+      "name": "index.html",
+      "url": "https://csvtestpage.pages.dev/",
+      "status": 200,
+      "sha256": "b7ea8b1f690cd12366a92e0e28a8a548e1f530540b2d4da324148fdfe5fde5c1",
+      "matchesLocal": true,
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:; style-src 'self' 'unsafe-inline';",
+        "referrer-policy": "no-referrer",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      }
+    },
+    {
+      "name": "test-runner.js",
+      "url": "https://csvtestpage.pages.dev/test-runner.js",
+      "status": 200,
+      "sha256": "f73b2068f4e81f8c4bee07179c23bcf61e47995e91661fc54405577a688760fd",
+      "matchesLocal": true,
+      "headers": {
+        "content-type": "application/javascript",
+        "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:; style-src 'self' 'unsafe-inline';",
+        "referrer-policy": "no-referrer",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      }
+    },
+    {
+      "name": "test-image.png",
+      "url": "https://csvtestpage.pages.dev/test-image.png",
+      "status": 200,
+      "sha256": "e971724a9e076c2938bacd1f43f8c77e8113e8022ad968a9fafcad612db1715d",
+      "matchesLocal": true,
+      "headers": {
+        "content-type": "image/png",
+        "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:; style-src 'self' 'unsafe-inline';",
+        "referrer-policy": "no-referrer",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      }
+    }
+  ]
+}

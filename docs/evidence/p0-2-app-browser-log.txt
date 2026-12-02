@@ -1,0 +1,17 @@
+No checks run.
+2026-10-27T16:53:58.124Z BEGIN: plain img, no crossorigin; page-level no-referrer remains active.
+2026-10-27T16:53:58.124Z START a / attribute omitted https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+2026-10-27T16:53:58.126Z a / attribute omitted: LOAD; natural dimensions 1000 x 524; crossorigin absent=true
+2026-10-27T16:53:58.126Z START a / no-referrer https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+2026-10-27T16:53:58.127Z a / no-referrer: LOAD; natural dimensions 1000 x 524; crossorigin absent=true
+2026-10-27T16:53:58.127Z START b / attribute omitted https://drive.google.com/thumbnail?id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34&sz=w1000
+2026-10-27T16:53:58.442Z CSP {"test":"b / attribute omitted","directive":"img-src","blockedURI":"https://drive.google.com/thumbnail?id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34&sz=w1000","disposition":"enforce","originalPolicy":"default-src 'self'; script-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data: https://drive.google.com https://*.googleusercontent.com https://drive.usercontent.google.com; style-src 'self' 'unsafe-inline';","statusCode":200}
+2026-10-27T16:53:58.444Z b / attribute omitted: ERROR event; consult DevTools for exact cause; natural dimensions 0 x 0; crossorigin absent=true
+2026-10-27T16:53:58.444Z START b / no-referrer https://drive.google.com/thumbnail?id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34&sz=w1000
+2026-10-27T16:53:58.684Z CSP {"test":"b / no-referrer","directive":"img-src","blockedURI":"https://drive.google.com/thumbnail?id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34&sz=w1000","disposition":"enforce","originalPolicy":"default-src 'self'; script-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data: https://drive.google.com https://*.googleusercontent.com https://drive.usercontent.google.com; style-src 'self' 'unsafe-inline';","statusCode":200}
+2026-10-27T16:53:58.685Z b / no-referrer: ERROR event; consult DevTools for exact cause; natural dimensions 0 x 0; crossorigin absent=true
+2026-10-27T16:53:58.685Z START c / attribute omitted https://drive.google.com/uc?export=view&id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34
+2026-10-27T16:53:58.935Z c / attribute omitted: ERROR event; consult DevTools for exact cause; natural dimensions 0 x 0; crossorigin absent=true
+2026-10-27T16:53:58.935Z START c / no-referrer https://drive.google.com/uc?export=view&id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34
+2026-10-27T16:53:59.194Z c / no-referrer: ERROR event; consult DevTools for exact cause; natural dimensions 0 x 0; crossorigin absent=true
+2026-10-27T16:53:59.194Z END: 2/6 loaded; observed CSP events=2. Confirm DevTools console separately.

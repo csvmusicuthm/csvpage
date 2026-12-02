@@ -1,0 +1,43 @@
+TEST a — curl -IL, unauthenticated HEAD, no Cookie or Referer supplied
+UTC 2026-10-27T16:51:03.6261634Z
+INPUT https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+HTTP/1.1 200 OK
+Content-Type: image/jpeg
+Access-Control-Allow-Origin: *
+Content-Disposition: inline;filename="990fadaacfbb6c6f0203668d47f25929_334681182846589079.jpeg"
+FINAL_URL https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+FINAL_STATUS 200
+FINAL_CONTENT_TYPE image/jpeg
+CURL_EXIT 0
+
+TEST b — curl -IL, unauthenticated HEAD, no Cookie or Referer supplied
+UTC 2026-10-27T16:51:04.3132514Z
+INPUT https://drive.google.com/thumbnail?id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34&sz=w1000
+HTTP/1.1 302 Found
+Content-Type: application/binary
+Location: https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+HTTP/1.1 200 OK
+Content-Type: image/jpeg
+Access-Control-Allow-Origin: *
+Content-Disposition: inline;filename="990fadaacfbb6c6f0203668d47f25929_334681182846589079.jpeg"
+FINAL_URL https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+FINAL_STATUS 200
+FINAL_CONTENT_TYPE image/jpeg
+CURL_EXIT 0
+
+TEST c — curl -IL, unauthenticated HEAD, no Cookie or Referer supplied
+UTC 2026-10-27T16:51:04.9592817Z
+INPUT https://drive.google.com/uc?export=view&id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34
+HTTP/1.1 303 See Other
+Content-Type: application/binary
+Location: https://drive.usercontent.google.com/download?id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34&export=view
+HTTP/1.1 200 OK
+Content-Type: image/jpeg
+Cross-Origin-Resource-Policy: same-site
+Content-Disposition: inline
+Access-Control-Allow-Origin: *
+FINAL_URL https://drive.usercontent.google.com/download?id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34&export=view
+FINAL_STATUS 200
+FINAL_CONTENT_TYPE image/jpeg
+CURL_EXIT 0
+

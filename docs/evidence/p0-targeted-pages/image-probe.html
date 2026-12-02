@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>P0-2 plain image investigation</title>
+  <script src="./image-probe.js" defer></script>
+</head>
+<body>
+  <h1>P0-2 plain image investigation</h1>
+  <p>Disposable public dummy image only. No API calls, checkout credentials, cookies inspection or storage.</p>
+  <p>Run once in signed-out desktop incognito and once on a signed-out real phone. Verify signed-out state separately; private mode alone does not prove it.</p>
+  <p><label for="file-id">Public dummy Drive file ID</label><br><input id="file-id" autocomplete="off" spellcheck="false" size="38"></p>
+  <p><button id="run-images" type="button">Run all six plain image checks</button></p>
+  <p id="probe-status" role="status">Ready. Keep DevTools Network and Console open with Preserve log and Disable cache enabled.</p>
+  <p>The two modes omit the image referrerpolicy attribute or set it to no-referrer. The page-level no-referrer policy stays active in both.</p>
+  <p>For each request record the final redirect URL, HTTP status, Content-Type and exact Console/Network error. An image error event cannot reveal ERR_BLOCKED_BY_ORB, CSP, 403 or 429 by itself. currentSrc is not proof of the final redirect URL.</p>
+  <div id="image-results"></div>
+  <h2>Image and CSP events</h2>
+  <pre id="image-log" role="log">No checks run.</pre>
+  <p>Stop image investigation if none loads on the signed-out phone. Report to planning; do not implement a fallback here.</p>
+  <p><a href="./index.html">Continue independent P0-3 through P0-6 tests</a></p>
+</body>
+</html>

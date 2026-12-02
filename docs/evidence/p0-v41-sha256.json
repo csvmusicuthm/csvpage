@@ -1,0 +1,53 @@
+{
+  "generated_at": "2026-10-28T07:49:31.601Z",
+  "files": [
+    {
+      "path": "handoff-v4.md",
+      "sha256": "ebe4c47c2292b9968bffd8d24481068e39d5e07f358039c148cf9ccaab23d778"
+    },
+    {
+      "path": "frontend-handoff.md",
+      "sha256": "b904dec90ba0df62b4470407e710ea3514bb953322885a876e3accaa3dfd97ca"
+    },
+    {
+      "path": "apps-script/Code.js",
+      "sha256": "ba862886188e24909d8e24385d24ef1a5e496d271906038c2f5e85aada9e3e6a"
+    },
+    {
+      "path": "apps-script/TestHooks.js",
+      "sha256": "9bc9402954b9c3df22e8c969747529388abadfd45ce479c94778ff136d2e18b1"
+    },
+    {
+      "path": "apps-script/PhotoPublisher.js",
+      "sha256": "c7ea194ceedd042449a8bd7cbbfe0ac6b2b70d51036d2dc15ee6aab8b8012699"
+    },
+    {
+      "path": "apps-script/appsscript.json",
+      "sha256": "49bd22596e46737a5015911384a28de23b87f1e7a313dc074519ea7f363553c2"
+    },
+    {
+      "path": "poc-web/index.html",
+      "sha256": "b7ea8b1f690cd12366a92e0e28a8a548e1f530540b2d4da324148fdfe5fde5c1"
+    },
+    {
+      "path": "poc-web/test-runner.js",
+      "sha256": "f73b2068f4e81f8c4bee07179c23bcf61e47995e91661fc54405577a688760fd"
+    },
+    {
+      "path": "poc-web/_headers",
+      "sha256": "0b98ae43e227fc41156e5e20bf7d1773eb158fdeef4af7de98356f8b1f1a5002"
+    },
+    {
+      "path": "poc-web/test-image.png",
+      "sha256": "e971724a9e076c2938bacd1f43f8c77e8113e8022ad968a9fafcad612db1715d"
+    },
+    {
+      "path": "docs/evidence/p0-v41-pages.zip",
+      "sha256": "5e7a214b86544096483fdfd66b4cfa426101c96ab695e38c9c5e293e86a167ff"
+    },
+    {
+      "path": "docs/evidence/p0-dummy-source.jpg",
+      "sha256": "ab16fea5cab1a866e925b949720e5666b9508d747bc9fc317a199b915f1fa67c"
+    }
+  ]
+}

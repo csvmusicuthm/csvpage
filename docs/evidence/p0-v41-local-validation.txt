@@ -1,0 +1,36 @@
+Local candidate validation — 2026-10-28T07:50:45.938Z
+No live API calls or credentials.
+
+p0-v41-runner-check.cjs
+PASS upload deadline covers observed 23s commit; ordinary failure permits later work; unreadable envelope stops.
+
+p0-v41-publisher-check.cjs
+PASS private approved JPEG publishes only resized bytes at the file-ID path
+PASS public staging, unapproved file, disabled hooks and oversized original make no network calls
+PASS untrusted thumbnail redirect cannot receive OAuth or trigger GitHub publication
+PASS HTML, wrong dimensions and thumbnail HTTP failure report route-1 failure without a commit
+PASS GitHub rejection and lost acknowledgement stop without retries or secret output
+PASS static PNG and API inline PNG match; deployed source no longer includes the Drive probe
+RESULT 6 local publisher/image checks passed; no live publication or phone result claimed.
+
+p0-3-onward-local-check.cjs
+PASS P0-3 local: deliberate non-JSON occurs after header/lines, flush, unlock
+PASS P0-3 local: identical retry recovers same order/token with zero writes
+PASS P0-3 local: conflicting replay rejects with zero writes
+PASS P0-4 local: invalid/missing upload credentials create no rows or files
+PASS P0-4 local: prepared log, unlocked Drive write, completed association and exact bytes
+PASS P0-5 local: business/BUSY hooks return error envelopes and zero writes
+PASS P0-5 local: deliberate platform hook bypasses ordinary envelope
+PASS P0-5 local: hooks cannot enable themselves when server flag is disabled
+PASS P0-6 local: authenticated read; missing/tampered token disclose no order
+PASS P0-5/P0-6 local client: HTTP-200 success and body-only credentials
+PASS P0-5 local client: business/BUSY envelopes remain distinguishable
+PASS P0-5 local client: non-JSON retains recovery state
+PASS P0-5 local client: platform HTML retains recovery state
+PASS P0-5 local client: HTTP 503 retains recovery state
+PASS P0-5 local client: network rejection retains recovery state
+PASS P0-5 local client: timeout rejection retains recovery state
+PASS P0-5 local client: authentication redirect retains recovery state
+PASS P0-5 local client: malformed envelope retains recovery state
+PASS P0-6 local client: fragment reconstructs identical fixture with storage disabled
+RESULT 19 local checks passed. No live, browser, phone, Google sharing, or phase gate pass claimed.

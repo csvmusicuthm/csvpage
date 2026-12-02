@@ -1,0 +1,31 @@
+{
+  "status": "PUBLISHED_SOURCE_VERIFIED_PAGES_UNVERIFIED",
+  "base_commit": "00ed73ab4cfa13388bbb8c593c46d2ef97ec512a",
+  "destination": "FubDuck88/csvtestpage",
+  "branch": "main",
+  "scope": "Three files only; test Pages deployment via existing Git integration",
+  "resulting_commit": "beac10bdf3da47b0a8a0ef39aa9e4d7b3a07f92e",
+  "files": [
+    {
+      "path": "poc-web/test-runner.js",
+      "raw_sha256": "81be3352af338927583f6b574596081fe461e0b029b8640371e991b53e839066",
+      "proposed_utf8_lf_sha256": "e9f3dae65865116f54b5b663a25cbb688b00d6353ca97b5eb5033df0b0225190",
+      "proposed_git_blob_sha1": "d0d669ae40fb0f387cab875fccac5b6bd586ec46"
+    },
+    {
+      "path": "docs/evidence/p0-5e-runner-check.cjs",
+      "raw_sha256": "582b12c5209f34ad6446e9d80456426285b08aca49e5034a06dc6b0ccb6ec298",
+      "proposed_utf8_lf_sha256": "72910803142c562b3e1628f7250aef53a7be4ea875feb8df476d7271189ec287",
+      "proposed_git_blob_sha1": "5921c12c2fb50e0e88f3d01d91fde2da39fdc442"
+    },
+    {
+      "path": "docs/evidence/p0-6-runner-check.cjs",
+      "raw_sha256": "9c39dac2fb99633499948a5d9642622e7c39a7beb689bfb600c45834fa97d7ed",
+      "proposed_utf8_lf_sha256": "c84506c9f0204959ec0f156d7dad0003478f767fee7457d162a869fa9835e8d3",
+      "proposed_git_blob_sha1": "98cb0566bc14f9a1a24edda96bccf4f0a221ff60"
+    }
+  ],
+  "owner_approval": "yes approved \u2014 8 November 2026, following explicit three-file/main/test-Pages publication request",
+  "remote_readback": "All three contents and Git blob hashes matched; main resolves to resulting_commit",
+  "pages_verification": "CLI connection failed; in-app browser open failed; GitHub combined statuses empty. Live byte/header and deployment verification pending."
+}

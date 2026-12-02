@@ -1,0 +1,28 @@
+GET https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+HTTP/1.1 200 OK
+Content-Type: image/jpeg
+Access-Control-Allow-Origin: *
+Content-Disposition: inline;filename="990fadaacfbb6c6f0203668d47f25929_334681182846589079.jpeg"
+FINAL_URL https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+FINAL_STATUS 200
+FINAL_CONTENT_TYPE image/jpeg
+CURL_EXIT 0
+GET https://drive.google.com/thumbnail?id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34&sz=w1000
+HTTP/1.1 302 Found
+Content-Type: application/binary
+Location: https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+HTTP/1.1 200 OK
+Content-Type: image/jpeg
+Access-Control-Allow-Origin: *
+Content-Disposition: inline;filename="990fadaacfbb6c6f0203668d47f25929_334681182846589079.jpeg"
+FINAL_URL https://lh3.googleusercontent.com/d/1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34=w1000
+FINAL_STATUS 200
+FINAL_CONTENT_TYPE image/jpeg
+CURL_EXIT 0
+GET https://drive.google.com/uc?export=view&id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34
+HTTP/1.1 403 Forbidden
+Content-Type: text/html; charset=utf-8
+FINAL_URL https://drive.google.com/uc?export=view&id=1259GeH12g6sQB9zj4O4ZZuPlCMPg7o34
+FINAL_STATUS 403
+FINAL_CONTENT_TYPE text/html; charset=utf-8
+CURL_EXIT 0

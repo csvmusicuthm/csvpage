@@ -1,8 +1,20 @@
 # Phase 0 v4.1 candidate — deployment and remaining evidence
 
+**Latest stop — P0-PUB-03, 29 October 2026 11:17:03 +08:00:** staging configuration passed, then GITHUB_NOT_CONFIGURED stopped before any Drive/GitHub calls. In this Apps Script project's Script Properties, owner must save GITHUB_REPO=`FubDuck88/csvtestpage` and a nonempty private replacement GITHUB_TOKEN. Do not capture either secret or settings. No publication retry before correction confirmation. Both image routes remain untested.
+
+**Latest stop — P0-PUB-02, 29 October 2026 11:13:09 +08:00:** corrected dummy approval passed, then configuration/STAGING_NOT_SEPARATE stopped before Drive/GitHub. Owner must correct TEST_PHOTO_STAGING_FOLDER_ID to `1PVWxjmLa9nrRgX__GuCj0jFZjSvrLWTl`, distinct from receipt folder, and confirm remaining GitHub configuration privately. No retry until correction confirmed. Both image routes remain untested. Hooks are enabled for ongoing test setup; disable if pausing and at final cleanup.
+
+**Current stop — P0-PUB-01, 29 October 2026 11:09:13 +08:00:** publisher returned configuration/DUMMY_NOT_APPROVED before any Drive or GitHub work. Verify the dummy ID and lowercase approval property privately; disable hooks while paused. Do not repeat publication until corrected. Route 1 has not been exercised, so Route 2 is not activated. Preserve the failed invocation and use a new label for the next attempt.
+
+**Containment confirmed — 29 October 2026, recorded 10:45:04 +08:00:** the owner confirmed replacing the test server secret and setting `ENABLE_TEST_HOOKS=false`. Do not inspect or capture Script Properties to verify the replacement. P0-SEC-01 remains recorded as FAIL; this confirmation permits preparation to resume but does not pass any gate. Hooks remain disabled until a controlled run resumes. No secret value belongs in chat or evidence.
+
+Current setup: Git-connected Pages is live at https://csvtestpage.pages.dev/, deployment `cf101b84-79df-4f58-860d-d6e0f1715d67`, source `1590bf29f22467548b2b1b9d9d6704c5991b8bce`; public bytes and actual headers passed verification at 2026-10-29 03:16:25 +08:00. Three Apps Script JavaScript files are saved and verified, but /exec is NOT updated. Google saved the manifest timezone as Asia/Singapore after Asia/Kuala_Lumpur entry; retain this discrepancy for review. Private staging folder `1PVWxjmLa9nrRgX__GuCj0jFZjSvrLWTl` and approved synthetic JPEG `1If8ZrRzDNB-V2BZEKhwEhXfDB0gd_mtf` are created and private. Publisher properties/PAT are not configured and publication is NOT RUN. Historical setup instructions below describe the candidate workflow; these current observations supersede their earlier missing-access statements.
+
 Authority: `handoff-v4.md`, Sections 0, 4, 5.7, 5.9, 9 and 11, plus the user's planning decision dated 28 October 2026. Production frontend and data model are unchanged. This is a local candidate, not a deployed or passed gate.
 
 ## Files and configuration
+
+**Current next action:** owner authorization is complete. Manage deployments confirms Version 2 (29 October 2026, 10:50), verified 10:52:52 +08:00, with the existing deployment ID and /exec URL. Configure publisher properties privately before the controlled test run. Do not read or capture Script Properties. Test hooks remain owner-confirmed disabled; no publisher or new phone test has run.
 
 Apps Script editor files: `apps-script/Code.js`, `TestHooks.js`, **`PhotoPublisher.js`**, and `appsscript.json`. The manifest retains Sheets/Drive scopes and adds `https://www.googleapis.com/auth/script.external_request`. Reauthorize as the disposable test deployer, then deploy a new version of the existing anonymous web app. Record Script ID, version, deployment ID and source commit separately; a saved editor change does not update `/exec`.
 
@@ -13,17 +25,17 @@ Additional publisher Script Properties:
 | Property | Value to configure privately |
 |---|---|
 | ENABLE_TEST_HOOKS | `true` only during disposable Phase 0 execution; set `false` after the run |
-| TEST_PHOTO_STAGING_FOLDER_ID | Separate private staging folder, different from the receipt folder |
-| TEST_DUMMY_JPEG_FILE_ID | The staged synthetic JPEG's file ID |
+| TEST_PHOTO_STAGING_FOLDER_ID | `1PVWxjmLa9nrRgX__GuCj0jFZjSvrLWTl` — separate private staging folder |
+| TEST_DUMMY_JPEG_FILE_ID | `1If8ZrRzDNB-V2BZEKhwEhXfDB0gd_mtf` — staged synthetic JPEG |
 | TEST_DUMMY_JPEG_APPROVED | `true` only after the operator verifies it is the approved synthetic fixture |
-| GITHUB_REPO | Disposable `owner/repository` wired to test Pages |
+| GITHUB_REPO | `FubDuck88/csvtestpage` |
 | GITHUB_TOKEN | Fine-grained PAT: **one repository, Contents read/write only, expiry at most 30 days**; enter directly in Script Properties, never chat/source/evidence |
 
 The 1600 × 900 dummy source is `p0-dummy-source.jpg` beside this guide (44,728 bytes). Upload it only to the separate **Restricted** staging folder; set the file ID above after upload. Do not reuse the receipt or the historical public Drive image. The publisher checks folder/file sharing, parent folder, approval property, JPEG dimensions, and the 2,500,000-byte source cap. These are disposable fixture safeguards, not the production Photos approval model.
 
 ## GitHub → Pages setup
 
-The existing `csv-test-page-1.pages.dev` deployment was manually uploaded. Git wiring has **not** been established. Use a disposable Git-connected Pages project and repository; do not assume the manual-upload project redeploys after GitHub commits.
+The existing `csv-test-page-1.pages.dev` deployment was manually uploaded. GitHub source is now at https://github.com/FubDuck88/csvtestpage, main commit `1590bf29f22467548b2b1b9d9d6704c5991b8bce`. Pages Git wiring has **not** been established. Use a disposable Git-connected Pages project and repository; do not assume the manual-upload project redeploys after GitHub commits.
 
 Publish the candidate source commit to that test repository. Pages settings for Route 1: framework **None**, repository root, build command **`exit 0`**, output **`poc-web`**, deploy the repository's default branch. The Contents API creates the photo on the default branch. Record the Pages deployment ID and exact commit SHA. Publish only `poc-web`, never Apps Script files or evidence. `p0-v41-pages.zip` can test the static harness separately, but uploading that ZIP does not prove P0-2b.
 

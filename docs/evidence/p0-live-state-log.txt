@@ -1,0 +1,9 @@
+Phase 0 diagnostics: credentials and raw payloads are excluded.
+2026-10-28T01:19:15.204Z Unknown outcome; awaiting commit verification
+2026-10-28T01:20:36.472Z PASS: retry returned the independently observed original order and fixed lines. Duplicate evidence pending.
+2026-10-28T01:21:16.948Z PASS: REQUEST_CONFLICT envelope. Zero-write evidence pending.
+2026-10-28T01:22:13.959Z PASS: operator verified no duplicate header/lines and zero writes on conflict.
+2026-10-28T01:23:10.259Z PASS: invalid upload token rejected. No-file evidence pending.
+2026-10-28T01:23:12.225Z PASS: missing upload token rejected. No-file evidence pending.
+2026-10-28T01:26:27.410Z FAIL: upload outcome is unknown. Inspect UploadLog and Drive; do not blindly repeat the upload.
+2026-10-28T01:26:27.410Z STOP AND REPORT: Phase 0 gate failed. Preserve sanitized evidence; investigate before reloading.

@@ -1,0 +1,79 @@
+# Phase 0 Closure C6 Sanitized Phone Log — 2 December 2026
+# Run label: P0-CLOSURE-2026-12-02
+# Device: Google Pixel 9 / Android 17 / Firefox 160
+# Pages build: https://csvtestpage.pages.dev/ (commit beac10bdf3da47b0a8a0ef39aa9e4d7b3a07f92e)
+# Backend build: Apps Script Version 4 (commit 00ed73ab4cfa13388bbb8c593c46d2ef97ec512a, Deployment AKfycbzaKq7jvXkKwk60a0nH9G9amTQTnHPaoXlMrbMVGC4w9-3KPqfXEEc9XsgAcRhJumQMHQ)
+# Window: 2026-12-02T06:14:39.392Z to 2026-12-02T06:45:02.624Z UTC (14:14:39 to 14:45:02 +08)
+
+Phase 0 diagnostics: credentials and raw payloads are excluded.
+2026-12-02T06:14:39.392Z RUN 1: P0-1 (retain earlier log entries).
+2026-12-02T06:14:39.392Z P0-1: PENDING EVIDENCE
+2026-12-02T06:14:41.176Z P0-1: PASS
+2026-12-02T06:14:41.176Z RUN 2: P0-2 (retain earlier log entries).
+2026-12-02T06:14:41.176Z P0-2: PENDING EVIDENCE
+2026-12-02T06:14:41.230Z P0-2 same-origin PNG: LOAD
+2026-12-02T06:14:41.231Z P0-2 inline PNG: LOAD
+2026-12-02T06:14:45.650Z P0-2: PASS
+2026-12-02T06:14:48.400Z RUN 3: P0-2b (retain earlier log entries).
+2026-12-02T06:14:48.400Z P0-2b: PENDING EVIDENCE
+2026-12-02T06:15:16.211Z Enter the exact publisher path and commit SHA.
+2026-12-02T06:16:01.816Z Enter the exact publisher path and commit SHA.
+2026-12-02T06:18:18.146Z P0-2b HEAD 200; commit acknowledgement to observed live: 2876981883 ms; commit 770700276779c53cad9d02540302f602dbc59a2c.
+2026-12-02T06:18:18.191Z P0-2b published dimensions: 1200 x 675.
+2026-12-02T06:18:33.407Z P0-2b: PASS
+2026-12-02T06:18:41.849Z RUN 4: P0-3 (retain earlier log entries).
+2026-12-02T06:18:41.849Z P0-3: PENDING EVIDENCE
+2026-12-02T06:18:47.663Z Unknown outcome; awaiting commit verification
+2026-12-02T06:22:14.746Z PASS: retry returned the independently observed original order and fixed lines. Duplicate evidence pending.
+2026-12-02T06:23:07.464Z PASS: REQUEST_CONFLICT envelope. Zero-write evidence pending.
+2026-12-02T06:23:44.060Z P0-3: PASS
+2026-12-02T06:23:44.060Z PASS: operator verified no duplicate header/lines and zero writes on conflict.
+2026-12-02T06:23:57.208Z RUN 5: P0-4 (retain earlier log entries).
+2026-12-02T06:23:57.208Z P0-4: PENDING EVIDENCE
+2026-12-02T06:24:23.690Z PASS: invalid upload token rejected. No-file evidence pending.
+2026-12-02T06:24:27.252Z PASS: missing upload token rejected. No-file evidence pending.
+2026-12-02T06:24:57.635Z PASS: authorized dummy receipt acknowledgement. Private file association evidence pending.
+2026-12-02T06:25:36.403Z PASS: operator verified unauthorized zero writes and authorized private file association.
+2026-12-02T06:25:36.407Z P0-4: PASS
+2026-12-02T06:25:51.658Z RUN 6: P0-5 (retain earlier log entries).
+2026-12-02T06:25:51.663Z P0-5: PENDING EVIDENCE
+2026-12-02T06:26:24.284Z Case A: PASS HTTP-200 expected error envelope. No-write inspection pending.
+2026-12-02T06:26:48.717Z Case A: PASS operator-observed zero order writes.
+2026-12-02T06:26:48.717Z P0-5 Case A: PASS with required observations.
+2026-12-02T06:27:04.164Z Case B: PASS HTTP-200 expected error envelope. No-write inspection pending.
+2026-12-02T06:27:30.260Z Case B: PASS operator-observed zero order writes.
+2026-12-02T06:27:30.261Z P0-5 Case B: PASS with required observations.
+2026-12-02T06:27:46.002Z Unknown outcome; awaiting commit verification
+2026-12-02T06:29:00.397Z PASS: retry returned the independently observed original order and fixed lines. Duplicate evidence pending.
+2026-12-02T06:29:27.276Z PASS: REQUEST_CONFLICT envelope. Zero-write evidence pending.
+2026-12-02T06:29:47.317Z P0-5 Case C: PASS with required observations.
+2026-12-02T06:29:47.317Z PASS: operator verified no duplicate header/lines and zero writes on conflict.
+2026-12-02T06:29:55.359Z Case D: PASS platform failure handled without an unhandled client exception. No HTTP status is assumed.
+2026-12-02T06:31:36.973Z P0-5 Case D: PASS with required observations.
+2026-12-02T06:32:26.590Z P0-5E-DIAG-01 runner-v2 INITIAL_OUTBOUND_CAPTURED
+2026-12-02T06:34:22.749Z P0-5E-DIAG-01 runner-v2 OFFLINE_OUTBOUND equal_raw=true equal_normalized=true
+2026-12-02T06:34:22.827Z Case E: unknown offline outcome handled; the same checkout credential is preserved.
+2026-12-02T06:35:20.129Z P0-5E-DIAG-01 runner-v2 RECONNECT_OUTBOUND equal_raw=true equal_normalized=true
+2026-12-02T06:35:24.528Z P0-5E-DIAG-01 server-v2 reference_row_loaded=true
+2026-12-02T06:35:24.528Z P0-5E-DIAG-01 server-v2 lookup_found_original=true
+2026-12-02T06:35:24.528Z P0-5E-DIAG-01 server-v2 equal_raw=true
+2026-12-02T06:35:24.529Z P0-5E-DIAG-01 server-v2 equal_normalized=true
+2026-12-02T06:35:24.529Z P0-5E-DIAG-01 server-v2 ORIGINAL_ROW_REUSED
+2026-12-02T06:35:59.189Z Case E: PASS real-offline handling and operator-verified idempotent recovery.
+2026-12-02T06:35:59.189Z P0-5 Case E: PASS with required observations.
+2026-12-02T06:35:59.190Z P0-5: PASS
+Phase 0 diagnostics: credentials and raw payloads are excluded.
+2026-12-02T06:40:39.690Z RUN 1: P0-6 (retain earlier log entries).
+2026-12-02T06:40:39.690Z P0-6: PENDING EVIDENCE
+2026-12-02T06:40:39.690Z Checkout recovered locally. Inspect the Sheet before any retry.
+2026-12-02T06:41:50.126Z PASS: retry returned the independently observed original order and fixed lines. Duplicate evidence pending.
+2026-12-02T06:42:19.754Z PASS: REQUEST_CONFLICT envelope. Zero-write evidence pending.
+2026-12-02T06:42:46.436Z PASS: operator verified no duplicate header/lines and zero writes on conflict.
+2026-12-02T06:42:46.436Z PASS: fragment-only fixture reconstruction with localStorage access disabled.
+2026-12-02T06:44:10.596Z RUN 2: P0-6 (retain earlier log entries).
+2026-12-02T06:44:10.596Z P0-6: PENDING EVIDENCE
+2026-12-02T06:44:13.721Z PASS: fragment credential sent in POST body and authenticated successfully.
+2026-12-02T06:44:19.831Z PASS: tampered and missing read credentials rejected.
+2026-12-02T06:44:19.929Z PASS: deployed document returned Referrer-Policy: no-referrer.
+2026-12-02T06:44:43.710Z PASS: operator verified credential-free URLs and outgoing Referer headers. Record sanitized evidence separately.
+2026-12-02T06:45:02.624Z P0-6: PASS
