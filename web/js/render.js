@@ -352,6 +352,7 @@
       var roomCls = 'room';
       if (col.collection_id === 'shiguang') roomCls += ' sg';
       else if (col.collection_id === 'gongming') roomCls += ' gm';
+      else if (col.collection_id === 'erasound') roomCls += ' era';
       rooms.push(d.el('section', { className: roomCls, id: 'col-' + col.collection_id },
         d.el('div', { className: 'wrap' },
           d.el('div', { className: 'banner', text: localizedName(col, lang) }),
