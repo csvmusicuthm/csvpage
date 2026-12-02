@@ -11,6 +11,7 @@ const sharp = require('sharp');
 const { createPhase1Runtime, seedStandardShop } = require('../phase1/harness');
 const { build, SOURCE_PHOTOS_DIR_NAME } = require('../../scripts/build-photos.cjs');
 const Config = require('../../web/js/config.js');
+const I18n = require('../../web/js/i18n.js');
 const State = require('../../web/js/state.js');
 const Api = require('../../web/js/api.js');
 const Render = require('../../web/js/render.js');
@@ -402,3 +403,80 @@ test('Seam 2c (Receipt Preparation): JPEG/PNG compress via FileReader+Canvas, PD
     globalThis.document = prevDocument;
   }
 });
+
+test('Phone-test regressions: Slots Date coercion in Sheets.js/Orders.js, I18n.formatSlotLabel, and post-upload /pay CTA', () => {
+  // 1) Backend: Google Sheets Date objects in Slots normalize to YYYY-MM-DD / HH:mm and allow ready_for_pickup
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+  rt.sheets.Slots._rawRows[1][1] = new Date('2026-12-17T16:00:00.000Z'); // 2026-12-18 00:00 +08:00
+  rt.sheets.Slots._rawRows[1][2] = new Date('1899-12-30T11:04:35.000Z'); // 18:00 MYT (1899 LMT)
+  rt.sheets.Slots._rawRows[1][3] = new Date('1899-12-30T13:04:35.000Z'); // 20:00 MYT (1899 LMT)
+
+  const catRes = rt.callGet('catalogue');
+  assert.equal(catRes.ok, true);
+  assert.equal(catRes.data.slots[0].date, '2026-12-18');
+  assert.equal(catRes.data.slots[0].start, '18:00');
+  assert.equal(catRes.data.slots[0].end, '20:00');
+
+  const createRes = rt.callPost({
+    op: 'order.create',
+    request_id: 'req-slot-date-coercion',
+    quoted_version: 1,
+    quoted_total_sen: 4500,
+    lines: [{ sku_id: 'SG-TEE-M', qty: 1 }],
+    name: 'Buyer',
+    whatsapp: '012-3456789',
+    email: 'buyer@example.com',
+    slot_id: 'S1',
+    consent_policy_version: '2026-10-a'
+  });
+  assert.equal(createRes.ok, true);
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  rt.vm.recordPayment_(ctx, {
+    dest_id: 'D1',
+    bank_reference: 'REF-DATE-1',
+    amount_sen: 4500,
+    allocations: [{ order_id: createRes.data.order.order_id, amount_sen: 4500 }]
+  });
+  rt.vm.confirmPayment_(ctx, { order_id: createRes.data.order.order_id });
+  const gotPaid = rt.callPost({ op: 'order.get', order_id: createRes.data.order.order_id, token: createRes.data.token });
+  assert.equal(gotPaid.data.order.display_state, 'ready_for_pickup');
+
+  // 2) Frontend: I18n.formatSlotLabel handles both plain strings and raw Google Sheets ISO timestamps
+  assert.equal(
+    I18n.formatSlotLabel({ date: '2026-12-18', start: '18:00', end: '20:00', location: 'UTHM Block A (Test)' }),
+    '2026-12-18 18:00–20:00 · UTHM Block A (Test)'
+  );
+  assert.equal(
+    I18n.formatSlotLabel({
+      date: '2026-12-17T16:00:00.000Z',
+      start: '1899-12-30T11:04:35.000Z',
+      end: '1899-12-30T13:04:35.000Z',
+      location: 'UTHM Block A (Test)'
+    }),
+    '2026-12-18 18:00–20:00 · UTHM Block A (Test)'
+  );
+
+  // 3) Frontend: /pay after receipt upload shows View order status CTA and hides Upload later
+  const doc = createDomShim();
+  const payTree = Render.renderPayment(doc, {
+    lang: 'en',
+    catalogue: { text: {} },
+    orderToken: 'TOK-1',
+    order: {
+      order_id: 'ORD-1',
+      display_state: 'awaiting_verification',
+      total_sen: 4500,
+      amount_due_sen: 0,
+      expires_at: '2026-12-04T09:00:00.000Z',
+      receipt_status: 'received',
+      payment: { dest_id: 'D1', recipient_name: 'Treas', qr_data_url: '', fallback_details: 'TEST', reference: 'ORD-1' },
+      can: { upload: true }
+    },
+    uploadState: { status: 'done', progress: 100 },
+    cart: []
+  });
+  assert.ok(payTree.textContent.includes('View order status'));
+  assert.equal(payTree.textContent.includes('Upload later'), false);
+});
+

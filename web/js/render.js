@@ -593,7 +593,7 @@
     return d.el('div', { className: 'stack-sm' },
       slots.map(function (s) {
         var left = Number(s.spaces_left) || 0;
-        var label = s.date + ' ' + s.start + '–' + s.end + ' · ' + s.location;
+        var label = I18n.formatSlotLabel(s);
         var meta = (left > 0 ? I18n.t(lang, 'spaces_left', { n: left }, sheetText) : I18n.t(lang, 'e_SLOT_FULL', null, sheetText)) +
           ' · ' + I18n.t(lang, 'slot_cutoff', { t: I18n.formatKLTime(s.booking_cutoff) }, sheetText);
         return d.el('button', {
@@ -731,6 +731,8 @@
     var helpText = (text.payment_help_banking_apps && text.payment_help_banking_apps[lang]) || I18n.t(lang, 'bank_help_default', null, text);
     var up = state.uploadState || { status: 'idle', progress: 0, errorCode: null };
     var canUpload = order.can && order.can.upload;
+    var receiptDone = up.status === 'done' || order.receipt_status === 'received';
+    var orderHref = '/order' + State.buildOrderFragment(order.order_id, state.orderToken);
 
     var uploadBody;
     if (up.status === 'busy') {
@@ -738,10 +740,11 @@
         d.el('progress', { className: 'upload-progress', max: '100', value: String(up.progress || 50) }),
         d.el('div', { className: 'small', text: I18n.t(lang, 'uploading', null, text) })
       );
-    } else if (up.status === 'done' || order.receipt_status === 'received') {
+    } else if (receiptDone) {
       uploadBody = d.el('div', { className: 'stack-sm' },
         d.el('div', { className: 'notice ok', role: 'status', text: I18n.t(lang, 'receipt_received', null, text) }),
-        canUpload ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'trigger-upload' }, I18n.t(lang, 'upload_receipt', null, text)) : null
+        d.el('a', { href: orderHref, 'data-nav': '/order', className: 'btn block' }, I18n.t(lang, 'view_order', null, text)),
+        canUpload ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'trigger-upload' }, I18n.t(lang, 'replace_receipt', null, text)) : null
       );
     } else if (up.status === 'fail') {
       uploadBody = d.el('div', { className: 'stack-sm' },
@@ -811,7 +814,7 @@
           d.el('b', { text: I18n.t(lang, 'upload_receipt', null, text) }),
           d.el('input', { id: 'receipt-file-input', type: 'file', accept: 'image/jpeg,image/png,application/pdf', className: 'file-input-hidden' }),
           uploadBody,
-          d.el('a', { href: '/order' + State.buildOrderFragment(order.order_id, state.orderToken), 'data-nav': '/order', className: 'small' }, I18n.t(lang, 'upload_later', null, text))
+          !receiptDone ? d.el('a', { href: orderHref, 'data-nav': '/order', className: 'small' }, I18n.t(lang, 'upload_later', null, text)) : null
         ),
         // 11: Save-link note
         d.el('div', { className: 'notice info', text: I18n.t(lang, 'save_link', null, text) })
@@ -887,7 +890,7 @@
     var slotSummary = o.slot
       ? d.el('div', { className: 'card stack-sm' },
           d.el('b', { text: I18n.t(lang, 'slot', null, text) }),
-          d.el('div', { text: o.slot.date + ' ' + o.slot.start + '–' + o.slot.end + ' · ' + o.slot.location })
+          d.el('div', { text: I18n.formatSlotLabel(o.slot) })
         )
       : null;
 

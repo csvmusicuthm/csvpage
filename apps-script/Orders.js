@@ -57,8 +57,8 @@ function orderNeedsNewSlot_(order, slot, flags) {
  */
 function parseSlotEndMs_(slot) {
   if (!slot) return null;
-  var dateStr = String(slot.date || '').trim();
-  var endStr = String(slot.end || '').trim();
+  var dateStr = formatSheetDate_(slot.date);
+  var endStr = formatSheetTime_(slot.end);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
   if (!/^\d{2}:\d{2}(:\d{2})?$/.test(endStr)) return null;
   var timePart = endStr.length === 5 ? endStr + ':00' : endStr;

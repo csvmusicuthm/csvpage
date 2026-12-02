@@ -650,7 +650,7 @@ input.bad { border-color: var(--err); }
 .amount { font: 600 44px/1.1 var(--font-head); }
 .amount-sm { font: 600 28px/1.1 var(--font-head); }
 .order-heading { font-size: 28px; }
-.ref-code { font-size: 22px; }
+.ref-code { font-size: 16px; word-break: break-all; }
 .qr-box {
   width: 220px;
   height: 220px;

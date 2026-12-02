@@ -78,6 +78,8 @@
       pay_deadline: '请在 {t} 前付款，逾期订单将被释放。',
       upload_receipt: '上传付款截图',
       upload_later: '稍后上传（前往订单页）',
+      view_order: '查看订单状态',
+      replace_receipt: '重新上传凭证',
       uploading: '正在处理并上传…',
       upload_retry: '上传失败，重试',
       receipt_received: '已收到付款凭证，财务将核对。',
@@ -206,6 +208,8 @@
       pay_deadline: 'Pay before {t} or the order is released.',
       upload_receipt: 'Upload payment receipt',
       upload_later: 'Upload later (go to order page)',
+      view_order: 'View order status',
+      replace_receipt: 'Replace receipt',
       uploading: 'Processing & uploading…',
       upload_retry: 'Upload failed. Retry',
       receipt_received: 'Receipt received. The treasurer will check it.',
@@ -325,6 +329,58 @@
     }
   }
 
+  function formatSlotDatePart(raw) {
+    var s = String(raw || '').trim();
+    if (!s || /^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      var ms = Date.parse(s);
+      if (Number.isFinite(ms)) {
+        try {
+          return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kuala_Lumpur',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+          }).format(new Date(ms));
+        } catch (_) {
+          return new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
+        }
+      }
+    }
+    return s;
+  }
+
+  function formatSlotTimePart(raw) {
+    var s = String(raw || '').trim();
+    if (!s || /^\d{2}:\d{2}(:\d{2})?$/.test(s)) return s.slice(0, 5);
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      var ms = Date.parse(s);
+      if (Number.isFinite(ms)) {
+        try {
+          return new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Kuala_Lumpur',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false
+          }).format(new Date(ms));
+        } catch (_) {
+          return new Date(ms + 8 * 3600000).toISOString().slice(11, 16);
+        }
+      }
+    }
+    return s;
+  }
+
+  function formatSlotLabel(slot) {
+    if (!slot) return '';
+    var d = formatSlotDatePart(slot.date);
+    var st = formatSlotTimePart(slot.start);
+    var en = formatSlotTimePart(slot.end);
+    var timeRange = (st && en) ? (st + '–' + en) : (st || en);
+    var head = [d, timeRange].filter(Boolean).join(' ');
+    return slot.location ? (head ? head + ' · ' + slot.location : String(slot.location)) : head;
+  }
+
   function isValidMalaysiaWhatsApp(raw) {
     if (typeof raw !== 'string') return false;
     var compact = raw.trim().replace(/[\s\-()]/g, '');
@@ -337,6 +393,7 @@
     t: t,
     formatRM: formatRM,
     formatKLTime: formatKLTime,
+    formatSlotLabel: formatSlotLabel,
     isValidMalaysiaWhatsApp: isValidMalaysiaWhatsApp
   };
 

@@ -235,6 +235,7 @@ function createPhase1Runtime(opts = {}) {
     Object,
     RegExp,
     Error,
+    Intl,
     __P1_CRASH_HOOK__: null,
     SpreadsheetApp: {
       openById: () => spreadsheetMock,

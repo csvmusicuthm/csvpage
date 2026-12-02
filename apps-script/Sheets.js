@@ -294,6 +294,74 @@ function getTabHandle_(ctx, tabName) {
 }
 
 /**
+ * Format a Google Sheets cell value (Date object, ISO string, or YYYY-MM-DD) as YYYY-MM-DD in Asia/Kuala_Lumpur.
+ */
+function formatSheetDate_(val) {
+  if (val === '' || val === null || val === undefined) return '';
+  if (typeof val === 'string') {
+    var s = val.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      var parsed = new Date(s);
+      if (Number.isFinite(parsed.getTime())) val = parsed;
+      else return s;
+    } else {
+      return s;
+    }
+  }
+  if (Object.prototype.toString.call(val) === '[object Date]' && Number.isFinite(val.getTime())) {
+    if (typeof Utilities !== 'undefined' && typeof Utilities.formatDate === 'function') {
+      return Utilities.formatDate(val, 'Asia/Kuala_Lumpur', 'yyyy-MM-dd');
+    }
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kuala_Lumpur',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(val);
+    } catch (_) {
+      return new Date(val.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+    }
+  }
+  return String(val);
+}
+
+/**
+ * Format a Google Sheets cell value (Date object, ISO string, or HH:mm) as HH:mm in Asia/Kuala_Lumpur.
+ */
+function formatSheetTime_(val) {
+  if (val === '' || val === null || val === undefined) return '';
+  if (typeof val === 'string') {
+    var s = val.trim();
+    if (/^\d{2}:\d{2}(:\d{2})?$/.test(s)) return s;
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      var parsed = new Date(s);
+      if (Number.isFinite(parsed.getTime())) val = parsed;
+      else return s;
+    } else {
+      return s;
+    }
+  }
+  if (Object.prototype.toString.call(val) === '[object Date]' && Number.isFinite(val.getTime())) {
+    if (typeof Utilities !== 'undefined' && typeof Utilities.formatDate === 'function') {
+      return Utilities.formatDate(val, 'Asia/Kuala_Lumpur', 'HH:mm');
+    }
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kuala_Lumpur',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).format(val);
+    } catch (_) {
+      return new Date(val.getTime() + 8 * 3600000).toISOString().slice(11, 16);
+    }
+  }
+  return String(val);
+}
+
+/**
  * Read all data rows from a tab as objects with `_rowIndex` (1-based).
  * Blanks are preserved as '' (blank != 0).
  */
@@ -308,6 +376,14 @@ function readTable_(ctx, tabName) {
     var obj = { _rowIndex: r + 2 };
     for (var c = 0; c < handle.headers.length; c++) {
       obj[handle.headers[c]] = raw[c] === undefined || raw[c] === null ? '' : raw[c];
+    }
+    if (tabName === 'Slots') {
+      obj.date = formatSheetDate_(obj.date);
+      obj.start = formatSheetTime_(obj.start);
+      obj.end = formatSheetTime_(obj.end);
+      if (Object.prototype.toString.call(obj.booking_cutoff) === '[object Date]' && Number.isFinite(obj.booking_cutoff.getTime())) {
+        obj.booking_cutoff = obj.booking_cutoff.toISOString();
+      }
     }
     rows.push(obj);
   }
