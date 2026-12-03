@@ -1,6 +1,9 @@
 (function (root) {
   'use strict';
 
+  var Config = (typeof root !== 'undefined' && root.CSVStore && root.CSVStore.Config)
+    ? root.CSVStore.Config
+    : require('./config.js');
   var I18n = (typeof root !== 'undefined' && root.CSVStore && root.CSVStore.I18n)
     ? root.CSVStore.I18n
     : require('./i18n.js');
@@ -107,6 +110,27 @@
   function localizedName(obj, lang) {
     if (!obj) return '';
     return lang === 'zh' ? (obj.name_zh || obj.title_zh || obj.name_en || obj.title_en || '') : (obj.name_en || obj.title_en || obj.name_zh || obj.title_zh || '');
+  }
+
+  function getCollectionBanner(col) {
+    if (!Config || !Config.COLLECTION_BANNERS || !col || !col.collection_id) return null;
+    var id = String(col.collection_id);
+    return Object.prototype.hasOwnProperty.call(Config.COLLECTION_BANNERS, id)
+      ? Config.COLLECTION_BANNERS[id]
+      : null;
+  }
+
+  function resolveShopStatusMessage(shopState, rawMsg, lang, sheetText) {
+    var key = shopState === 'closed' ? 'shop_closed_notice' : 'shop_paused_notice';
+    if (sheetText && sheetText[key] && typeof sheetText[key][lang] === 'string' && sheetText[key][lang].trim()) {
+      return sheetText[key][lang].trim();
+    }
+    var msg = typeof rawMsg === 'string' ? rawMsg.trim() : '';
+    var defaultEn = (I18n.I18N && I18n.I18N.en && I18n.I18N.en[key]) || '';
+    if (!msg || msg === defaultEn) {
+      return I18n.t(lang, key, null, sheetText);
+    }
+    return msg;
   }
 
   function formatVariantSuffix(label) {
@@ -288,9 +312,9 @@
     var shopState = (cat.shop && cat.shop.state) || 'open';
     var shopBanner = null;
     if (shopState === 'closed' || shopState === 'paused') {
-      var shopMsg = (cat.shop && cat.shop.message) || I18n.t(lang, shopState === 'closed' ? 'e_SHOP_CLOSED' : 'e_SHOP_PAUSED', null, text);
-      shopBanner = d.el('div', { className: 'wrap' },
-        d.el('div', { className: 'notice warn', role: 'status', text: shopMsg })
+      var shopMsg = resolveShopStatusMessage(shopState, cat.shop && cat.shop.message, lang, text);
+      shopBanner = d.el('div', { className: 'notice warn shop-status-banner', role: 'status' },
+        d.el('div', { className: 'wrap', text: shopMsg })
       );
     }
 
@@ -349,16 +373,63 @@
       var col = cols[c];
       var colItems = allItems.filter(function (it) { return it.collection_id === col.collection_id; });
       if (colItems.length === 0) continue;
+      var bannerCfg = getCollectionBanner(col);
       var roomCls = 'room';
-      if (col.collection_id === 'shiguang') roomCls += ' sg';
+      if (bannerCfg) roomCls += ' has-banner';
+      else if (col.collection_id === 'shiguang') roomCls += ' sg';
       else if (col.collection_id === 'gongming') roomCls += ' gm';
-      else if (col.collection_id === 'erasound') roomCls += ' era';
-      rooms.push(d.el('section', { className: roomCls, id: 'col-' + col.collection_id },
-        d.el('div', { className: 'wrap' },
-          d.el('div', { className: 'banner', text: localizedName(col, lang) }),
-          d.el('div', { className: 'grid' }, colItems.map(function (it) { return renderProductTile(doc, it, state); }))
-        )
-      ));
+
+      if (bannerCfg) {
+        var colTitle = localizedName(col, lang);
+        var logoNode = bannerCfg.logo
+          ? d.el('div', { className: 'room-logo-col' },
+              d.el('img', {
+                className: 'room-logo-img',
+                src: bannerCfg.logo,
+                alt: '',
+                width: bannerCfg.logoWidth ? String(bannerCfg.logoWidth) : null,
+                height: bannerCfg.logoHeight ? String(bannerCfg.logoHeight) : null,
+                decoding: 'async'
+              })
+            )
+          : null;
+        rooms.push(d.el('section', { className: roomCls, id: 'col-' + col.collection_id, 'data-banner-collection': col.collection_id },
+          d.el('picture', { className: 'room-bg-pic', 'aria-hidden': 'true' },
+            d.el('source', {
+              media: '(min-width: 900px)',
+              srcset: bannerCfg.wide,
+              width: bannerCfg.wideWidth ? String(bannerCfg.wideWidth) : null,
+              height: bannerCfg.wideHeight ? String(bannerCfg.wideHeight) : null
+            }),
+            d.el('img', {
+              className: 'room-bg-img',
+              src: bannerCfg.mobile,
+              alt: '',
+              width: bannerCfg.mobileWidth ? String(bannerCfg.mobileWidth) : null,
+              height: bannerCfg.mobileHeight ? String(bannerCfg.mobileHeight) : null,
+              decoding: 'async'
+            })
+          ),
+          d.el('div', { className: 'room-body' },
+            d.el('div', { className: 'wrap' },
+              d.el('div', { className: 'room-layout' },
+                logoNode,
+                d.el('div', { className: 'room-main' },
+                  d.el('div', { className: 'banner', text: colTitle }),
+                  d.el('div', { className: 'grid' }, colItems.map(function (it) { return renderProductTile(doc, it, state); }))
+                )
+              )
+            )
+          )
+        ));
+      } else {
+        rooms.push(d.el('section', { className: roomCls, id: 'col-' + col.collection_id },
+          d.el('div', { className: 'wrap' },
+            d.el('div', { className: 'banner', text: localizedName(col, lang) }),
+            d.el('div', { className: 'grid' }, colItems.map(function (it) { return renderProductTile(doc, it, state); }))
+          )
+        ));
+      }
     }
 
     var photoAnnNodes = photoAnns.map(function (ann) {
@@ -1084,6 +1155,8 @@
 
   var api = {
     createDomHelper: createDomHelper,
+    getCollectionBanner: getCollectionBanner,
+    resolveShopStatusMessage: resolveShopStatusMessage,
     renderErrorBanner: renderErrorBanner,
     renderHeader: renderHeader,
     renderFooter: renderFooter,

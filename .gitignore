@@ -26,3 +26,6 @@ Thumbs.db
 # Private unredacted screen recordings (NEVER commit)
 *.mp4
 docs/evidence/2.12.2026 recorded evidence/
+
+# Local agent tooling
+.agent/

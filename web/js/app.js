@@ -591,6 +591,19 @@
     });
   }
 
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('error', function (e) {
+      if (e.target && e.target.classList && e.target.classList.contains('room-bg-img')) {
+        e.target.classList.add('is-broken');
+      }
+    }, true);
+    document.addEventListener('load', function (e) {
+      if (e.target && e.target.classList && e.target.classList.contains('room-bg-img')) {
+        e.target.classList.remove('is-broken');
+      }
+    }, true);
+  }
+
   if (typeof document !== 'undefined' && typeof document.getElementById === 'function' && document.getElementById('app')) {
     loadInitialPrefs();
     syncRouteState();

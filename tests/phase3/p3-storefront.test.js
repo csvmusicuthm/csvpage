@@ -276,6 +276,7 @@ test('Validation, Error Registry, Payment Step 2 Order, Find Copy, and Static Se
     return out;
   };
   for (const file of walkFiles(webRoot)) {
+    if (/\.(jpg|jpeg|png|webp|woff2)$/i.test(file)) continue;
     const src = fs.readFileSync(file, 'utf8');
     assert.equal(/innerHTML/i.test(src), false, `Forbidden innerHTML in ${file}`);
     assert.equal(/fonts\.googleapis\.com|drive\.google\.com/i.test(src), false, `Forbidden external host in ${file}`);
@@ -283,4 +284,126 @@ test('Validation, Error Registry, Payment Step 2 Order, Find Copy, and Static Se
       assert.equal(/\sstyle\s*=/i.test(src), false, `Forbidden inline style= in ${file}`);
     }
   }
+});
+
+test('Compact layered Erasound room, logo + decorative bg, plain #16402c fallback, bilingual closed notice, and footer muted CSS', () => {
+  const doc = createDomShim();
+  const cat = makeSampleCatalogue({
+    shop: {
+      state: 'closed',
+      message: 'Shop is currently closed. Existing orders remain accessible via your order link.'
+    },
+    collections: [
+      { collection_id: 'erasound', title_zh: '时光', title_en: 'Era Sound', sort: 1 },
+      { collection_id: 'gongming', title_zh: '共鸣', title_en: 'Resonance', sort: 2 }
+    ],
+    skus: [
+      {
+        sku_id: 'ERA-TEE', item_id: 'ERA-TEE', collection_id: 'erasound',
+        name_zh: '时光衣', name_en: 'Era Tee', variant_label: 'M',
+        price_sen: 4500, available: 8, sellable: true, images: []
+      },
+      {
+        sku_id: 'GM-BAG', item_id: 'GM-BAG', collection_id: 'gongming',
+        name_zh: '共鸣帆布袋', name_en: 'Resonance Tote', variant_label: 'Std',
+        price_sen: 3000, available: 5, sellable: true, images: []
+      }
+    ]
+  });
+
+  // 1. Canvas sampling helpers removed from State
+  assert.equal(State.computeMedianRgbFromRow, undefined);
+  assert.equal(State.computeBannerContrast, undefined);
+
+  // 2. Erasound renders .room.has-banner with decorative <picture class="room-bg-pic">, separate logo <img>, and .room-main
+  const zhTree = Render.renderShopHome(doc, { lang: 'zh', catalogue: cat, cart: [] });
+  const eraRoom = zhTree.findOne((n) => n.tagName === 'section' && n.attrs.id === 'col-erasound');
+  assert.ok(eraRoom);
+  assert.ok(eraRoom.className.includes('has-banner'));
+  const bgPic = eraRoom.findOne((n) => n.tagName === 'picture' && n.className === 'room-bg-pic');
+  assert.ok(bgPic);
+  assert.equal(bgPic.attrs['aria-hidden'], 'true');
+  const src = bgPic.findOne((n) => n.tagName === 'source');
+  assert.equal(src.attrs.media, '(min-width: 900px)');
+  assert.equal(src.attrs.srcset, '/img/banners/erasound-wide.png');
+  const bgImg = bgPic.findOne((n) => n.tagName === 'img' && n.className === 'room-bg-img');
+  assert.equal(bgImg.attrs.src, '/img/banners/erasound-mobile.png');
+  assert.equal(bgImg.attrs.alt, '');
+
+  const logoImg = eraRoom.findOne((n) => n.tagName === 'img' && n.className === 'room-logo-img');
+  assert.ok(logoImg);
+  assert.equal(logoImg.attrs.src, '/img/banners/erasound-logo.png');
+  assert.equal(logoImg.attrs.alt, '');
+
+  const roomMain = eraRoom.findOne((n) => n.className === 'room-main');
+  assert.ok(roomMain);
+  assert.ok(roomMain.findOne((n) => n.className === 'banner' && n.textContent === '时光'));
+  assert.ok(roomMain.findOne((n) => n.className === 'grid'));
+
+  // Prototype-property guard on getCollectionBanner
+  assert.equal(Render.getCollectionBanner({ collection_id: 'toString' }), null);
+  assert.equal(Render.getCollectionBanner({ collection_id: 'constructor' }), null);
+
+  // Non-banner room stays unchanged
+  const gmRoom = zhTree.findOne((n) => n.tagName === 'section' && n.attrs.id === 'col-gongming');
+  assert.ok(gmRoom);
+  assert.equal(gmRoom.className.includes('has-banner'), false);
+  assert.equal(gmRoom.findOne((n) => n.className === 'room-bg-pic'), null);
+  assert.equal(gmRoom.findOne((n) => n.className === 'room-logo-img'), null);
+
+  // Bilingual closed & paused notices, custom Config messages, and Sheet text overrides
+  const zhNotice = zhTree.findOne((n) => n.className.includes('shop-status-banner'));
+  assert.ok(zhNotice);
+  assert.equal(zhNotice.textContent, '商店目前已关闭。现有订单仍可通过您的订单链接查看。');
+
+  const enTree = Render.renderShopHome(doc, { lang: 'en', catalogue: cat, cart: [] });
+  const enNotice = enTree.findOne((n) => n.className.includes('shop-status-banner'));
+  assert.ok(enNotice);
+  assert.equal(enNotice.textContent, 'Shop is currently closed. Existing orders remain accessible via your order link.');
+
+  const pausedCat = Object.assign({}, cat, {
+    shop: { state: 'paused', message: 'Shop is temporarily paused. Existing orders remain accessible via your order link.' }
+  });
+  const pausedZh = Render.renderShopHome(doc, { lang: 'zh', catalogue: pausedCat, cart: [] });
+  assert.equal(pausedZh.findOne((n) => n.className.includes('shop-status-banner')).textContent, '商店暂时暂停接单。现有订单仍可通过您的订单链接查看。');
+  const pausedEn = Render.renderShopHome(doc, { lang: 'en', catalogue: pausedCat, cart: [] });
+  assert.equal(pausedEn.findOne((n) => n.className.includes('shop-status-banner')).textContent, 'Shop is temporarily paused. Existing orders remain accessible via your order link.');
+
+  // Custom English or Chinese rawMsg is preserved in both languages
+  assert.equal(Render.resolveShopStatusMessage('closed', 'Closed for semester break until 15 Dec', 'zh', {}), 'Closed for semester break until 15 Dec');
+  assert.equal(Render.resolveShopStatusMessage('closed', 'Closed for semester break until 15 Dec', 'en', {}), 'Closed for semester break until 15 Dec');
+  assert.equal(Render.resolveShopStatusMessage('paused', '系统维护中', 'en', {}), '系统维护中');
+
+  // Sheet Text overrides take precedence in both languages
+  const customSheetText = {
+    shop_closed_notice: { zh: '表格自定义关闭通知', en: 'Sheet custom closed notice' },
+    shop_paused_notice: { zh: '表格自定义暂停通知', en: 'Sheet custom paused notice' }
+  };
+  assert.equal(Render.resolveShopStatusMessage('closed', 'Closed for semester break', 'zh', customSheetText), '表格自定义关闭通知');
+  assert.equal(Render.resolveShopStatusMessage('closed', 'Closed for semester break', 'en', customSheetText), 'Sheet custom closed notice');
+  assert.equal(Render.resolveShopStatusMessage('paused', '', 'zh', customSheetText), '表格自定义暂停通知');
+  assert.equal(Render.resolveShopStatusMessage('paused', '', 'en', customSheetText), 'Sheet custom paused notice');
+
+  // 3. Config logo dimensions and exact case-sensitive asset files in web/
+  const webRoot = path.resolve(__dirname, '../../web');
+  const Config = require('../../web/js/config.js');
+  assert.equal(Config.COLLECTION_BANNERS.erasound.logoWidth, 560);
+  assert.equal(Config.COLLECTION_BANNERS.erasound.logoHeight, 572);
+  for (const rel of [Config.COLLECTION_BANNERS.erasound.mobile, Config.COLLECTION_BANNERS.erasound.wide, Config.COLLECTION_BANNERS.erasound.logo]) {
+    const clean = rel.replace(/^\/+/, '');
+    const dir = path.dirname(path.join(webRoot, clean));
+    const base = path.basename(clean);
+    assert.ok(fs.readdirSync(dir).includes(base), `Missing exact-case asset ${rel}`);
+  }
+
+  // 4. CSS check: plain #16402c fallback, no --room-bg, no erasound-bg.jpg, broken-img fallback, min-height@900, 3-col@900 / 4-col@1100, footer muted uses --ink-muted
+  const css = fs.readFileSync(path.resolve(__dirname, '../../web/css/styles.css'), 'utf8');
+  assert.equal(/erasound-bg\.jpg/i.test(css), false);
+  assert.equal(/--room-bg/i.test(css), false);
+  assert.match(css, /background-color:\s*#16402c/);
+  assert.match(css, /\.room-bg-img\.is-broken\s*\{\s*display:\s*none;/);
+  assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s*\{[\s\S]*min-height:\s*480px/);
+  assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s+\.grid\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@media\s*\(min-width:\s*1100px\)[\s\S]*\.room\.has-banner\s+\.grid\s*\{\s*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /footer\.ft\s+\.muted\s*\{\s*color:\s*var\(--ink-muted\)/);
 });

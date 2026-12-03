@@ -8,6 +8,20 @@
   var BUSY_RETRY_DELAY_MS = 1500;
   var EXEC_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
 
+  var COLLECTION_BANNERS = {
+    erasound: {
+      mobile: '/img/banners/erasound-mobile.png',
+      wide: '/img/banners/erasound-wide.png',
+      logo: '/img/banners/erasound-logo.png',
+      mobileWidth: 1080,
+      mobileHeight: 1080,
+      wideWidth: 2400,
+      wideHeight: 800,
+      logoWidth: 560,
+      logoHeight: 572
+    }
+  };
+
   function isValidExecUrl(url) {
     return typeof url === 'string' && EXEC_URL_RE.test(url.trim());
   }
@@ -32,6 +46,7 @@
     TIMEOUTS: TIMEOUTS,
     BUSY_RETRY_DELAY_MS: BUSY_RETRY_DELAY_MS,
     EXEC_URL_RE: EXEC_URL_RE,
+    COLLECTION_BANNERS: COLLECTION_BANNERS,
     isValidExecUrl: isValidExecUrl,
     getApiUrl: getApiUrl
   };
