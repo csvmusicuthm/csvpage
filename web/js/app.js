@@ -45,6 +45,7 @@
   var uploadRedirectTimer = null;
   var carouselTimer = null;
   var carouselScrollDebounce = null;
+  var carouselResizeDebounce = null;
   var carouselInteracting = false;
 
   function prefersReducedMotion() {
@@ -59,7 +60,7 @@
   }
 
   function getHeroSlideCount() {
-    return State.buildHeroSlides(state.catalogue).length;
+    return State.buildHeroSlides(state.catalogue, state.heroSlides).length;
   }
 
   function updateCarouselDots(activeIdx) {
@@ -112,6 +113,7 @@
 
   function bindHeroCarousel() {
     stopCarouselAutoplay();
+    carouselInteracting = false;
     if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
     var track = document.getElementById('hero-carousel');
     if (!track) return;
@@ -643,7 +645,12 @@
       }
     } else if (act === 'carousel-pause') {
       state.carouselPaused = !state.carouselPaused;
-      render();
+      carouselInteracting = false;
+      btn.setAttribute('aria-pressed', state.carouselPaused ? 'true' : 'false');
+      btn.setAttribute('aria-label', I18n.t(state.lang, state.carouselPaused ? 'carousel_play' : 'carousel_pause', null, state.catalogue && state.catalogue.text));
+      clearNode(btn);
+      btn.appendChild(Render.createDomHelper(document).svgIcon(state.carouselPaused ? 'play' : 'pause'));
+      syncCarouselAutoplay();
     } else if (act === 'carousel-prev' || act === 'carousel-next' || act === 'carousel-dot') {
       var slideCount = getHeroSlideCount();
       if (slideCount > 0) {
@@ -703,6 +710,15 @@
     root.addEventListener('hashchange', function () {
       syncRouteState();
     });
+    root.addEventListener('resize', function () {
+      if (carouselResizeDebounce) clearTimeout(carouselResizeDebounce);
+      carouselResizeDebounce = setTimeout(function () {
+        carouselResizeDebounce = null;
+        if (state.route.page === 'shop' && typeof document !== 'undefined' && typeof document.getElementById === 'function' && document.getElementById('hero-carousel')) {
+          goToCarouselSlide(state.carouselIndex, false);
+        }
+      }, 100);
+    });
   }
 
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -744,7 +760,9 @@
       handleReceiptFileChange: handleReceiptFileChange,
       cancelUploadRedirect: cancelUploadRedirect,
       goToCarouselSlide: goToCarouselSlide,
-      stopCarouselAutoplay: stopCarouselAutoplay
+      stopCarouselAutoplay: stopCarouselAutoplay,
+      shouldAutoplayCarousel: shouldAutoplayCarousel,
+      bindHeroCarousel: bindHeroCarousel
     };
   }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -89,7 +89,7 @@ test('T39: New collection, announcement (text & photo), SKU photo, trilingual te
     }
   });
 
-  const tree = Render.renderShopHome(doc, { lang: 'zh', catalogue: cat, cart: [], carouselIndex: 0, carouselPaused: false });
+  const tree = Render.renderShopHome(doc, { lang: 'zh', catalogue: cat, cart: [], carouselIndex: 0, carouselPaused: false, heroSlides: [] });
   assert.ok(tree.findOne((n) => n.tagName === 'section' && n.attrs.id === 'col-winter26'));
   assert.ok(tree.findOne((n) => n.className === 'sale-banner' && n.textContent.includes('新品上架')));
   // Photo announcement renders inside the hero carousel (and is NOT duplicated as .ann-photo-card)
@@ -107,10 +107,10 @@ test('T39: New collection, announcement (text & photo), SKU photo, trilingual te
 
   // Fallback to product carousel when there are no photo announcements: >= 2 sellable items shown, < 2 hidden
   const productOnlyCat = makeSampleCatalogue({ skus: cat.skus, announcements: [] });
-  const prodTree = Render.renderShopHome(doc, { lang: 'en', catalogue: productOnlyCat, cart: [] });
+  const prodTree = Render.renderShopHome(doc, { lang: 'en', catalogue: productOnlyCat, cart: [], heroSlides: [] });
   assert.ok(prodTree.findOne((n) => n.attrs.id === 'hero-carousel'));
   const singleCat = makeSampleCatalogue({ skus: [cat.skus[0]], announcements: [] });
-  const singleTree = Render.renderShopHome(doc, { lang: 'en', catalogue: singleCat, cart: [] });
+  const singleTree = Render.renderShopHome(doc, { lang: 'en', catalogue: singleCat, cart: [], heroSlides: [] });
   assert.equal(singleTree.findOne((n) => n.attrs.id === 'hero-carousel'), null);
 
   // Policies page renders zh, en, ms and FAQ
@@ -415,31 +415,132 @@ test('Compact layered Erasound room, logo + decorative bg, plain #16402c fallbac
   assert.match(css, /footer\.ft\s+\.muted\s*\{\s*color:\s*var\(--ink-muted\)/);
 });
 
-test('Uniqlo-style full-bleed hero slider: photo announcements, optional caption scrim, fallback, wrap-around, and autoplay timer', () => {
+test('Uniqlo-style full-bleed hero slider: HERO_SLIDES override, <picture> mobile source, Sheet fallback, circular SVG pause button, wrap-around, and autoplay timer', () => {
   const doc = createDomShim();
+  const Config = require('../../web/js/config.js');
+  const webRoot = path.resolve(__dirname, '../../web');
 
-  // 1. Single photo-only announcement (no title/body): renders hero without controls and without .slide-scrim
-  const singlePhotoCat = makeSampleCatalogue({
-    skus: [makeSampleCatalogue().skus[0]],
-    announcements: [
-      { id: 'hero-1', title_zh: '', title_en: '', body_zh: '', body_en: '', photo: '/photos/HERO-1-1200.jpg' }
-    ]
-  });
-  const singleTree = Render.renderShopHome(doc, { lang: 'en', catalogue: singlePhotoCat, cart: [] });
-  assert.ok(singleTree.findOne((n) => n.attrs.id === 'hero-carousel'));
-  assert.equal(singleTree.findOne((n) => n.className === 'slide-scrim'), null);
-  assert.equal(singleTree.findOne((n) => n.className === 'carousel-controls'), null);
-  assert.equal(singleTree.findOne((n) => n.className === 'ann-photo-card'), null);
+  // 1. Default Config.HERO_SLIDES assets exist case-sensitively in web/ and take priority over Sheet photo announcements
+  assert.ok(Array.isArray(Config.HERO_SLIDES) && Config.HERO_SLIDES.length >= 3);
+  for (const slide of Config.HERO_SLIDES) {
+    assert.ok(State.isSafeLocalImgPath(slide.img), `Unsafe img path ${slide.img}`);
+    const cleanImg = slide.img.replace(/^\/+/, '');
+    assert.ok(fs.readdirSync(path.dirname(path.join(webRoot, cleanImg))).includes(path.basename(cleanImg)), `Missing exact-case asset ${slide.img}`);
+    if (slide.img_mobile) {
+      assert.ok(State.isSafeLocalImgPath(slide.img_mobile), `Unsafe img_mobile path ${slide.img_mobile}`);
+      const cleanMob = slide.img_mobile.replace(/^\/+/, '');
+      assert.ok(fs.readdirSync(path.dirname(path.join(webRoot, cleanMob))).includes(path.basename(cleanMob)), `Missing exact-case asset ${slide.img_mobile}`);
+    }
+  }
 
-  // 2. Multiple photo announcements + text announcement: hero shows controls, text-only stays in .sale-banner
-  const multiPhotoCat = makeSampleCatalogue({
+  const catWithPhotoAnns = makeSampleCatalogue({
     announcements: [
       { id: 'txt-1', title_zh: '全场包邮', title_en: 'Campus pickup open', body_zh: '', body_en: '', photo: null },
       { id: 'hero-1', title_zh: '时光音乐节', title_en: 'Era Sound', body_zh: '周边预售', body_en: 'Merch drop', photo: '/photos/HERO-1-1200.jpg' },
       { id: 'hero-2', title_zh: '共鸣系列', title_en: 'Resonance', body_zh: '', body_en: '', photo: '/photos/HERO-2-1200.jpg' }
     ]
   });
-  const multiTree = Render.renderShopHome(doc, { lang: 'en', catalogue: multiPhotoCat, cart: [], carouselIndex: 1, carouselPaused: false });
+
+  const localTree = Render.renderShopHome(doc, { lang: 'en', catalogue: catWithPhotoAnns, cart: [], carouselIndex: 0, carouselPaused: false });
+  const localSlides = localTree.findAll((n) => n.className.includes('slide-local'));
+  assert.equal(localSlides.length, Config.HERO_SLIDES.length);
+  assert.equal(localTree.findAll((n) => n.className.includes('slide-announcement')).length, 0);
+  const firstPic = localSlides[0].findOne((n) => n.tagName === 'picture');
+  assert.ok(firstPic);
+  const firstSrc = firstPic.findOne((n) => n.tagName === 'source');
+  assert.equal(firstSrc.attrs.media, '(max-width: 640px)');
+  assert.equal(firstSrc.attrs.srcset, Config.HERO_SLIDES[0].img_mobile);
+  const firstImg = firstPic.findOne((n) => n.tagName === 'img' && n.className === 'slide-img');
+  assert.equal(firstImg.attrs.src, Config.HERO_SLIDES[0].img);
+  assert.equal(firstImg.attrs.fetchpriority, 'high');
+  assert.equal(localSlides[1].findOne((n) => n.tagName === 'img' && n.className === 'slide-img').attrs.fetchpriority, undefined);
+  assert.equal(localSlides[0].findOne((n) => n.className === 'slide-scrim'), null);
+
+  // Path safety rejects dot-prefixed segments
+  assert.equal(State.isSafeLocalImgPath('/img/.'), false);
+  assert.equal(State.isSafeLocalImgPath('/img/./foo.png'), false);
+  assert.equal(State.isSafeLocalImgPath('/img/../secret.png'), false);
+
+  // Custom HERO_SLIDES: slide without img_mobile renders <img> directly; optional caption + item_id renders <button data-action="open-product">
+  const customHeroSlides = [
+    { img: '/img/herobanner/SGHeroBanner_1.png', alt_zh: '桌面图', alt_en: 'Desktop only', title_zh: '限时特辑', title_en: 'Limited Capsule', subtitle_zh: '立即选购', subtitle_en: 'Shop now', item_id: 'SG-TEE' },
+    { img: '/img/herobanner/SGHeroBanner_2.png', img_mobile: '/img/herobanner/SGHeroBannerM_3.png', alt_zh: '楼梯', alt_en: 'Stairs' }
+  ];
+  const customTree = Render.renderShopHome(doc, { lang: 'en', catalogue: catWithPhotoAnns, cart: [], heroSlides: customHeroSlides });
+  const customSlides = customTree.findAll((n) => n.className.includes('slide-local'));
+  assert.equal(customSlides.length, 2);
+  assert.equal(customSlides[0].tagName, 'button');
+  assert.equal(customSlides[0].attrs['data-action'], 'open-product');
+  assert.equal(customSlides[0].attrs['data-item-id'], 'SG-TEE');
+  assert.equal(customSlides[0].findOne((n) => n.tagName === 'picture'), null);
+  assert.equal(customSlides[0].findOne((n) => n.tagName === 'img' && n.className === 'slide-img').attrs.src, '/img/herobanner/SGHeroBanner_1.png');
+  assert.ok(customSlides[0].findOne((n) => n.className === 'slide-title' && n.textContent === 'Limited Capsule'));
+  assert.ok(customSlides[0].findOne((n) => n.className === 'slide-subtitle' && n.textContent === 'Shop now'));
+  assert.equal(customSlides[0].findAll((n) => n.tagName === 'div').length, 0);
+  assert.equal(customSlides[1].tagName, 'div');
+  assert.ok(customSlides[1].findOne((n) => n.tagName === 'picture'));
+
+  // Product carousel <button> slides also avoid nested <div>
+  const prodOnlyTree = Render.renderShopHome(doc, {
+    lang: 'zh',
+    catalogue: makeSampleCatalogue({
+      skus: [
+        catWithPhotoAnns.skus[0],
+        Object.assign({}, catWithPhotoAnns.skus[2], { available: 5, sellable: true })
+      ],
+      announcements: []
+    }),
+    cart: [],
+    heroSlides: []
+  });
+  const prodSlideBtn = prodOnlyTree.findOne((n) => n.className.includes('slide-product'));
+  assert.ok(prodSlideBtn && prodSlideBtn.tagName === 'button');
+  assert.equal(prodSlideBtn.findAll((n) => n.tagName === 'div').length, 0);
+
+  // 2. Circular SVG pause/play button (no visible text, bilingual aria-label, aria-pressed, SVG icon toggle)
+  assert.ok(localTree.findOne((n) => n.className.includes('carousel-prev') && n.attrs['data-action'] === 'carousel-prev'));
+  assert.ok(localTree.findOne((n) => n.className.includes('carousel-next') && n.attrs['data-action'] === 'carousel-next'));
+  const pauseBtnEn = localTree.findOne((n) => n.className === 'carousel-pause' && n.attrs['data-action'] === 'carousel-pause');
+  assert.ok(pauseBtnEn);
+  assert.equal(pauseBtnEn.textContent, '');
+  assert.equal(pauseBtnEn.attrs['aria-pressed'], 'false');
+  assert.equal(pauseBtnEn.attrs['aria-label'], 'Pause carousel');
+  const pauseSvg = pauseBtnEn.findOne((n) => n.tagName === 'svg' && n.attrs['data-icon'] === 'pause');
+  assert.ok(pauseSvg);
+  assert.equal(pauseSvg.findAll((n) => n.tagName === 'rect').length, 2);
+
+  const pausedTreeZh = Render.renderShopHome(doc, { lang: 'zh', catalogue: catWithPhotoAnns, cart: [], carouselPaused: true });
+  const playBtnZh = pausedTreeZh.findOne((n) => n.className === 'carousel-pause' && n.attrs['data-action'] === 'carousel-pause');
+  assert.equal(playBtnZh.textContent, '');
+  assert.equal(playBtnZh.attrs['aria-pressed'], 'true');
+  assert.equal(playBtnZh.attrs['aria-label'], '继续轮播');
+  const playSvgZh = playBtnZh.findOne((n) => n.tagName === 'svg' && n.attrs['data-icon'] === 'play');
+  assert.ok(playSvgZh);
+  assert.equal(playSvgZh.findAll((n) => n.tagName === 'polygon').length, 1);
+
+  const pausedTreeEn = Render.renderShopHome(doc, { lang: 'en', catalogue: catWithPhotoAnns, cart: [], carouselPaused: true });
+  const playBtnEn = pausedTreeEn.findOne((n) => n.className === 'carousel-pause' && n.attrs['data-action'] === 'carousel-pause');
+  assert.equal(playBtnEn.attrs['aria-label'], 'Resume carousel');
+
+  const playingTreeZh = Render.renderShopHome(doc, { lang: 'zh', catalogue: catWithPhotoAnns, cart: [], carouselPaused: false });
+  assert.equal(playingTreeZh.findOne((n) => n.className === 'carousel-pause').attrs['aria-label'], '暂停轮播');
+  assert.equal(localTree.findOne((n) => n.className === 'dot-btn').attrs['aria-label'], 'Slide 1');
+  assert.equal(playingTreeZh.findOne((n) => n.className === 'dot-btn').attrs['aria-label'], '第 1 张');
+
+  // 3. Fallback when HERO_SLIDES is empty ([]): single photo-only announcement renders without controls/scrim; multi renders controls
+  const singlePhotoCat = makeSampleCatalogue({
+    skus: [makeSampleCatalogue().skus[0]],
+    announcements: [
+      { id: 'hero-1', title_zh: '', title_en: '', body_zh: '', body_en: '', photo: '/photos/HERO-1-1200.jpg' }
+    ]
+  });
+  const singleTree = Render.renderShopHome(doc, { lang: 'en', catalogue: singlePhotoCat, cart: [], heroSlides: [] });
+  assert.ok(singleTree.findOne((n) => n.attrs.id === 'hero-carousel'));
+  assert.equal(singleTree.findOne((n) => n.className === 'slide-scrim'), null);
+  assert.equal(singleTree.findOne((n) => n.className === 'carousel-controls'), null);
+  assert.equal(singleTree.findOne((n) => n.className === 'ann-photo-card'), null);
+
+  const multiTree = Render.renderShopHome(doc, { lang: 'en', catalogue: catWithPhotoAnns, cart: [], carouselIndex: 1, carouselPaused: false, heroSlides: [] });
   assert.ok(multiTree.findOne((n) => n.className === 'sale-banner' && n.textContent === 'Campus pickup open'));
   assert.ok(multiTree.findOne((n) => n.className === 'carousel-controls'));
   const slides = multiTree.findAll((n) => n.className.includes('slide-announcement'));
@@ -450,16 +551,28 @@ test('Uniqlo-style full-bleed hero slider: photo announcements, optional caption
   assert.equal(dots.length, 2);
   assert.equal(dots[1].attrs['aria-current'], 'true');
 
-  // 3. Wrap-around loop and CAROUSEL_AUTOPLAY_MS constant in app.js
+  // 4. Wrap-around loop, CAROUSEL_AUTOPLAY_MS, and in-place pause/play toggle resetting carouselInteracting
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   try {
-    globalThis.document = {
+    const docListeners = {};
+    const wrapListeners = {};
+    const mockTrack = {
+      clientWidth: 1000,
+      scrollLeft: 0,
+      children: [],
       addEventListener: () => {},
-      getElementById: () => null,
+      closest: () => ({
+        addEventListener: (ev, fn) => { wrapListeners[ev] = fn; }
+      })
+    };
+    globalThis.document = Object.assign(createDomShim(), {
+      hidden: false,
+      addEventListener: (ev, fn) => { docListeners[ev] = fn; },
+      getElementById: (id) => (id === 'hero-carousel' ? mockTrack : null),
       querySelectorAll: () => [],
       documentElement: { lang: 'zh' }
-    };
+    });
     globalThis.window = {
       location: { pathname: '/', hash: '' },
       addEventListener: () => {}
@@ -467,12 +580,46 @@ test('Uniqlo-style full-bleed hero slider: photo announcements, optional caption
     delete require.cache[require.resolve('../../web/js/app.js')];
     const App = require('../../web/js/app.js');
     assert.equal(App.CAROUSEL_AUTOPLAY_MS, 5000);
-    App.state.catalogue = multiPhotoCat;
+    App.state.catalogue = catWithPhotoAnns;
+    App.state.heroSlides = [];
     App.state.carouselIndex = 0;
     App.goToCarouselSlide(-1, false);
     assert.equal(App.state.carouselIndex, 1);
     App.goToCarouselSlide(App.state.carouselIndex + 1, false);
     assert.equal(App.state.carouselIndex, 0);
+
+    // Also verify wrap-around with default Config.HERO_SLIDES (3 slides)
+    App.state.heroSlides = undefined;
+    App.state.carouselIndex = 0;
+    App.goToCarouselSlide(-1, false);
+    assert.equal(App.state.carouselIndex, Config.HERO_SLIDES.length - 1);
+    App.goToCarouselSlide(App.state.carouselIndex + 1, false);
+    assert.equal(App.state.carouselIndex, 0);
+
+    // Simulate focusin setting carouselInteracting = true, then clicking pause -> resume in place
+    App.state.route = { page: 'shop', itemId: null };
+    App.state.carouselPaused = false;
+    App.bindHeroCarousel();
+    assert.equal(App.shouldAutoplayCarousel(), true);
+    wrapListeners.focusin();
+    assert.equal(App.shouldAutoplayCarousel(), false);
+
+    const pauseBtnNode = globalThis.document.createElement('button');
+    pauseBtnNode.setAttribute('data-action', 'carousel-pause');
+    pauseBtnNode.closest = (sel) => (sel === '[data-action]' ? pauseBtnNode : null);
+    docListeners.click({ target: pauseBtnNode });
+    assert.equal(App.state.carouselPaused, true);
+    assert.equal(pauseBtnNode.getAttribute('aria-pressed'), 'true');
+    assert.equal(pauseBtnNode.getAttribute('aria-label'), '继续轮播');
+    assert.ok(pauseBtnNode.findOne((n) => n.tagName === 'svg' && n.attrs['data-icon'] === 'play'));
+    assert.equal(App.shouldAutoplayCarousel(), false);
+
+    docListeners.click({ target: pauseBtnNode });
+    assert.equal(App.state.carouselPaused, false);
+    assert.equal(pauseBtnNode.getAttribute('aria-pressed'), 'false');
+    assert.equal(pauseBtnNode.getAttribute('aria-label'), '暂停轮播');
+    assert.ok(pauseBtnNode.findOne((n) => n.tagName === 'svg' && n.attrs['data-icon'] === 'pause'));
+    assert.equal(App.shouldAutoplayCarousel(), true);
     App.stopCarouselAutoplay();
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
@@ -482,9 +629,15 @@ test('Uniqlo-style full-bleed hero slider: photo announcements, optional caption
     delete require.cache[require.resolve('../../web/js/app.js')];
   }
 
-  // 4. Full-bleed Uniqlo hero CSS rules
+  // 5. Full-bleed Uniqlo hero CSS rules (exactly 1 mobile block, object-position center 10%, circular controls) & /img/* header
   const css = fs.readFileSync(path.resolve(__dirname, '../../web/css/styles.css'), 'utf8');
+  assert.equal((css.match(/@media\s*\(max-width:\s*640px\)/g) || []).length, 1);
   assert.match(css, /\.slide\s*\{[\s\S]*flex:\s*0 0 100%;[\s\S]*height:\s*clamp\(320px,\s*52vw,\s*440px\);[\s\S]*border-radius:\s*0;/);
+  assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{\s*\.slide\s*\{[\s\S]*aspect-ratio:\s*1\s*\/\s*1;/);
   assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.slide\s*\{[\s\S]*height:\s*clamp\(420px,\s*42vw,\s*560px\);/);
-  assert.match(css, /\.slide-img\s*\{[\s\S]*object-position:\s*center 20%;[\s\S]*opacity:\s*1;/);
+  assert.match(css, /\.slide-img\s*\{[\s\S]*object-position:\s*center 10%;[\s\S]*opacity:\s*1;/);
+  assert.match(css, /\.carousel-arrow,\s*\.carousel-pause\s*\{[\s\S]*width:\s*44px;[\s\S]*height:\s*44px;[\s\S]*border-radius:\s*50%;/);
+
+  const headers = fs.readFileSync(path.resolve(__dirname, '../../web/_headers'), 'utf8');
+  assert.match(headers, /\/img\/\*\r?\n\s+Cache-Control:\s*public, max-age=86400/);
 });

@@ -22,6 +22,43 @@
     }
   };
 
+  // Non-empty HERO_SLIDES overrides Sheet Announcements photo slides; set to [] to restore Sheet-managed hero banners.
+  var HERO_SLIDES = [
+    {
+      img: '/img/herobanner/SGHeroBanner_1.png',
+      img_mobile: '/img/herobanner/SGHeroBannerM_1.png',
+      alt_zh: '时光音乐节周边 T 恤正反面穿搭展示',
+      alt_en: 'Era Sound merch tee front and back lookbook',
+      title_zh: '',
+      title_en: '',
+      subtitle_zh: '',
+      subtitle_en: '',
+      item_id: ''
+    },
+    {
+      img: '/img/herobanner/SGHeroBanner_2.png',
+      img_mobile: '/img/herobanner/SGHeroBannerM_3.png',
+      alt_zh: '时光音乐节周边 T 恤楼梯街拍展示',
+      alt_en: 'Era Sound merch tee editorial look on stairs',
+      title_zh: '',
+      title_en: '',
+      subtitle_zh: '',
+      subtitle_en: '',
+      item_id: ''
+    },
+    {
+      img: '/img/herobanner/SGHeroBanner_3.png',
+      img_mobile: '/img/herobanner/SGHeroBannerM_4.png',
+      alt_zh: '时光音乐节周边 T 恤黑白路牌街拍展示',
+      alt_en: 'Era Sound merch tee monochrome signpost lookbook',
+      title_zh: '',
+      title_en: '',
+      subtitle_zh: '',
+      subtitle_en: '',
+      item_id: ''
+    }
+  ];
+
   function isValidExecUrl(url) {
     return typeof url === 'string' && EXEC_URL_RE.test(url.trim());
   }
@@ -47,6 +84,7 @@
     BUSY_RETRY_DELAY_MS: BUSY_RETRY_DELAY_MS,
     EXEC_URL_RE: EXEC_URL_RE,
     COLLECTION_BANNERS: COLLECTION_BANNERS,
+    HERO_SLIDES: HERO_SLIDES,
     isValidExecUrl: isValidExecUrl,
     getApiUrl: getApiUrl
   };

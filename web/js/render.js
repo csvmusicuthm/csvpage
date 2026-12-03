@@ -78,6 +78,28 @@
         var b2 = doc.createElementNS(SVG_NS, 'path');
         b2.setAttribute('d', 'M9 8a3 3 0 016 0');
         svg.appendChild(b1); svg.appendChild(b2);
+      } else if (name === 'pause') {
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        svg.setAttribute('fill', 'currentColor');
+        svg.setAttribute('stroke', 'none');
+        svg.setAttribute('focusable', 'false');
+        svg.setAttribute('data-icon', 'pause');
+        var r1 = doc.createElementNS(SVG_NS, 'rect');
+        r1.setAttribute('x', '6'); r1.setAttribute('y', '5'); r1.setAttribute('width', '4'); r1.setAttribute('height', '14'); r1.setAttribute('rx', '1');
+        var r2 = doc.createElementNS(SVG_NS, 'rect');
+        r2.setAttribute('x', '14'); r2.setAttribute('y', '5'); r2.setAttribute('width', '4'); r2.setAttribute('height', '14'); r2.setAttribute('rx', '1');
+        svg.appendChild(r1); svg.appendChild(r2);
+      } else if (name === 'play') {
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        svg.setAttribute('fill', 'currentColor');
+        svg.setAttribute('stroke', 'none');
+        svg.setAttribute('focusable', 'false');
+        svg.setAttribute('data-icon', 'play');
+        var tri = doc.createElementNS(SVG_NS, 'polygon');
+        tri.setAttribute('points', '8,5 19,12 8,19');
+        svg.appendChild(tri);
       } else {
         svg.setAttribute('width', '22');
         svg.setAttribute('height', '22');
@@ -317,11 +339,50 @@
       );
     }
 
-    var heroSlides = State.buildHeroSlides(cat);
+    var heroSlides = State.buildHeroSlides(cat, state.heroSlides);
     var carouselSection = null;
     if (heroSlides.length > 0) {
       var activeSlide = Math.max(0, Math.min(state.carouselIndex || 0, heroSlides.length - 1));
       var slides = heroSlides.map(function (s, idx) {
+        if (s.kind === 'local') {
+          var localAlt = String((lang === 'zh' ? (s.alt_zh || s.alt_en) : (s.alt_en || s.alt_zh)) || '').trim();
+          var localTitle = String((lang === 'zh' ? (s.title_zh || s.title_en) : (s.title_en || s.title_zh)) || '').trim();
+          var localSub = String((lang === 'zh' ? (s.subtitle_zh || s.subtitle_en) : (s.subtitle_en || s.subtitle_zh)) || '').trim();
+          var localImgNode = d.el('img', {
+            className: 'slide-img',
+            src: s.img,
+            alt: localAlt,
+            loading: idx === 0 ? 'eager' : 'lazy',
+            fetchpriority: idx === 0 ? 'high' : null,
+            decoding: 'async'
+          });
+          var localMedia = s.img_mobile
+            ? d.el('picture', null,
+                d.el('source', { media: '(max-width: 640px)', srcset: s.img_mobile }),
+                localImgNode
+              )
+            : localImgNode;
+          var capTag = s.item_id ? 'span' : 'div';
+          var localCaption = (localTitle || localSub)
+            ? d.el(capTag, { className: 'slide-scrim' },
+                d.el(capTag, { className: 'slide-inner' },
+                  d.el(capTag, { className: 'slide-content' },
+                    localTitle ? d.el('span', { className: 'slide-title', text: localTitle }) : null,
+                    localSub ? d.el('span', { className: 'slide-subtitle', text: localSub }) : null
+                  )
+                )
+              )
+            : null;
+          if (s.item_id) {
+            return d.el('button', {
+              type: 'button',
+              className: 'slide slide-local slide-' + (idx % 4),
+              'data-action': 'open-product',
+              'data-item-id': s.item_id
+            }, localMedia, localCaption);
+          }
+          return d.el('div', { className: 'slide slide-local slide-' + (idx % 4) }, localMedia, localCaption);
+        }
         if (s.kind === 'announcement') {
           var annTitle = String((lang === 'zh' ? (s.title_zh || s.title_en) : (s.title_en || s.title_zh)) || '').trim();
           var annBody = String((lang === 'zh' ? (s.body_zh || s.body_en) : (s.body_en || s.body_zh)) || '').trim();
@@ -349,9 +410,9 @@
           'data-item-id': it.item_id
         },
           pPic,
-          d.el('div', { className: 'slide-scrim' },
-            d.el('div', { className: 'slide-inner' },
-              d.el('div', { className: 'slide-content' },
+          d.el('span', { className: 'slide-scrim' },
+            d.el('span', { className: 'slide-inner' },
+              d.el('span', { className: 'slide-content' },
                 d.el('span', { className: 'slide-title', text: pTitle }),
                 d.el('span', { className: 'slide-subtitle', text: I18n.formatRM(it.minPriceSen) })
               )
@@ -369,20 +430,21 @@
                     className: 'dot-btn',
                     'data-action': 'carousel-dot',
                     'data-index': String(idx),
-                    'aria-label': 'Slide ' + (idx + 1),
+                    'aria-label': I18n.t(lang, 'carousel_slide', { n: idx + 1 }, text),
                     'aria-current': idx === activeSlide ? 'true' : 'false'
                   }, d.el('span', { className: 'dot-pip' }));
                 })
               ),
               d.el('div', { className: 'carousel-nav' },
-                d.el('button', { type: 'button', className: 'carousel-pause carousel-arrow', 'data-action': 'carousel-prev', 'aria-label': I18n.t(lang, 'carousel_prev', null, text) }, '‹'),
-                d.el('button', { type: 'button', className: 'carousel-pause carousel-arrow', 'data-action': 'carousel-next', 'aria-label': I18n.t(lang, 'carousel_next', null, text) }, '›'),
+                d.el('button', { type: 'button', className: 'carousel-arrow carousel-prev', 'data-action': 'carousel-prev', 'aria-label': I18n.t(lang, 'carousel_prev', null, text) }, '‹'),
+                d.el('button', { type: 'button', className: 'carousel-arrow carousel-next', 'data-action': 'carousel-next', 'aria-label': I18n.t(lang, 'carousel_next', null, text) }, '›'),
                 d.el('button', {
                   type: 'button',
                   className: 'carousel-pause',
                   'data-action': 'carousel-pause',
+                  'aria-label': I18n.t(lang, state.carouselPaused ? 'carousel_play' : 'carousel_pause', null, text),
                   'aria-pressed': state.carouselPaused ? 'true' : 'false'
-                }, I18n.t(lang, state.carouselPaused ? 'carousel_play' : 'carousel_pause', null, text))
+                }, d.svgIcon(state.carouselPaused ? 'play' : 'pause'))
               )
             )
           )

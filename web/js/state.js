@@ -1,6 +1,10 @@
 (function (root) {
   'use strict';
 
+  var Config = (typeof root !== 'undefined' && root.CSVStore && root.CSVStore.Config)
+    ? root.CSVStore.Config
+    : (typeof require === 'function' ? require('./config.js') : null);
+
   var ALL_DISPLAY_STATES = [
     'awaiting_payment',
     'awaiting_verification',
@@ -25,6 +29,12 @@
   function isSafePhotoPath(url) {
     return typeof url === 'string' &&
       /^\/photos\/[A-Za-z0-9_.\-]+$/.test(url) &&
+      url.indexOf('..') === -1;
+  }
+
+  function isSafeLocalImgPath(url) {
+    return typeof url === 'string' &&
+      /^\/img\/(?:[A-Za-z0-9_-][A-Za-z0-9_.\-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.\-]*$/.test(url) &&
       url.indexOf('..') === -1;
   }
 
@@ -117,7 +127,31 @@
     return items.slice(0, 4);
   }
 
-  function buildHeroSlides(catalogue) {
+  function buildHeroSlides(catalogue, heroSlidesOverride) {
+    var localList = heroSlidesOverride !== undefined
+      ? heroSlidesOverride
+      : (Config && Array.isArray(Config.HERO_SLIDES) ? Config.HERO_SLIDES : []);
+    if (Array.isArray(localList) && localList.length > 0) {
+      var validLocal = localList.filter(function (s) {
+        return Boolean(s && isSafeLocalImgPath(s.img));
+      });
+      if (validLocal.length > 0) {
+        return validLocal.map(function (s) {
+          return {
+            kind: 'local',
+            img: s.img,
+            img_mobile: isSafeLocalImgPath(s.img_mobile) ? s.img_mobile : '',
+            alt_zh: s.alt_zh || '',
+            alt_en: s.alt_en || '',
+            title_zh: s.title_zh || '',
+            title_en: s.title_en || '',
+            subtitle_zh: s.subtitle_zh || '',
+            subtitle_en: s.subtitle_en || '',
+            item_id: s.item_id ? String(s.item_id).trim() : ''
+          };
+        });
+      }
+    }
     var anns = (catalogue && Array.isArray(catalogue.announcements)) ? catalogue.announcements : [];
     var photoAnns = anns.filter(function (a) {
       return Boolean(a && a.photo && isSafePhotoPath(a.photo));
@@ -207,6 +241,7 @@
     ALL_DISPLAY_STATES: ALL_DISPLAY_STATES,
     ACTIVE_PICKUP_STATES: ACTIVE_PICKUP_STATES,
     isSafePhotoPath: isSafePhotoPath,
+    isSafeLocalImgPath: isSafeLocalImgPath,
     isSafeQrDataUrl: isSafeQrDataUrl,
     buildPhotoSources: buildPhotoSources,
     groupCatalogueItems: groupCatalogueItems,
