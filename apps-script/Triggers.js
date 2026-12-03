@@ -259,3 +259,10 @@ function installTriggers_(ctx) {
     }
   };
 }
+
+/**
+ * Public entrypoint for the Apps Script editor Run dropdown to install all triggers.
+ */
+function setupAllTriggers() {
+  return installTriggers_();
+}

@@ -38,7 +38,8 @@
     uploadState: { status: 'idle', stage: null, progress: 0, errorCode: null, errorMessage: null },
     findContact: '',
     findSent: false,
-    findError: null
+    findError: null,
+    recentOrders: []
   };
 
   var lastFocusedEl = null;
@@ -167,6 +168,13 @@
     }
   }
 
+  function persistRecentOrder(order, token) {
+    if (!order || !order.order_id || !token) return;
+    var entry = State.buildRecentOrderEntry(order, token);
+    if (!entry) return;
+    state.recentOrders = State.saveRecentOrder(entry, root);
+  }
+
   function loadInitialPrefs() {
     try {
       var savedLang = root.localStorage.getItem(LANG_KEY);
@@ -181,6 +189,7 @@
         state.catalogue = cachedCat;
         state.catalogueLoading = false;
       }
+      state.recentOrders = State.loadRecentOrders(root);
     } catch (_) { /* ignore storage errors */ }
   }
 
@@ -301,6 +310,7 @@
       return;
     }
     if (state.order && state.order.order_id === creds.orderId && state.orderToken === creds.token) {
+      persistRecentOrder(state.order, creds.token);
       state.orderError = null;
       state.orderLoading = false;
       render();
@@ -316,9 +326,13 @@
     state.orderLoading = false;
     if (res.ok) {
       state.order = res.data.order;
+      persistRecentOrder(res.data.order, creds.token);
       state.orderError = null;
     } else {
       state.orderError = (res.error && res.error.code) || 'TOKEN_INVALID';
+      if (state.orderError === 'TOKEN_INVALID') {
+        state.recentOrders = State.removeRecentOrder(creds.orderId, root);
+      }
     }
     render();
   }
@@ -328,6 +342,8 @@
       state.productSheet = { itemId: state.route.itemId, skuId: null, qty: 1, galleryIndex: 0 };
     } else if (state.route.page === 'order' || state.route.page === 'pay') {
       loadOrderFromFragment();
+    } else if (state.route.page === 'find') {
+      state.recentOrders = State.loadRecentOrders(root);
     } else if (state.route.page === 'checkout') {
       var rec = Api.loadCheckoutRecovery(root);
       if (rec && rec.request_id) state.requestId = rec.request_id;
@@ -398,6 +414,7 @@
       state.uploadState = { status: 'idle', stage: null, progress: 0, errorCode: null, errorMessage: null };
       state.order = res.data.order;
       state.orderToken = res.data.token;
+      persistRecentOrder(res.data.order, res.data.token);
       state.cart = [];
       saveCart();
       Api.clearCheckoutRecovery(root);
@@ -457,6 +474,7 @@
     });
     if (res.ok) {
       state.order = res.data.order;
+      persistRecentOrder(res.data.order, state.orderToken);
       state.uploadState = { status: 'done', stage: 'done', progress: 100, errorCode: null, errorMessage: null };
       render();
       uploadRedirectTimer = setTimeout(function () {
@@ -607,24 +625,30 @@
     } else if (act === 'confirm-reschedule' && state.order && state.orderToken && state.rescheduleSlotId) {
       Api.rescheduleOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken, state.rescheduleSlotId).then(function (r) {
         state.orderModal = null;
-        if (r.ok) { state.order = r.data.order; state.orderActionError = null; }
+        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
       });
     } else if (act === 'confirm-cancel' && state.order && state.orderToken) {
       Api.cancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
         state.orderModal = null;
-        if (r.ok) { state.order = r.data.order; state.orderActionError = null; }
+        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
       });
     } else if (act === 'confirm-request-cancel' && state.order && state.orderToken) {
       Api.requestCancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
         state.orderModal = null;
-        if (r.ok) { state.order = r.data.order; state.orderActionError = null; }
+        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
       });
+    } else if (act === 'remove-recent-order') {
+      state.recentOrders = State.removeRecentOrder(btn.getAttribute('data-order-id'), root);
+      render();
+    } else if (act === 'clear-recent-orders') {
+      state.recentOrders = State.clearRecentOrders(root);
+      render();
     } else if (act === 'submit-find') {
       var apiUrl = Config.getApiUrl(document);
       if (!String(state.findContact || '').trim()) {
@@ -753,6 +777,7 @@
       CAROUSEL_AUTOPLAY_MS: CAROUSEL_AUTOPLAY_MS,
       state: state,
       loadInitialPrefs: loadInitialPrefs,
+      persistRecentOrder: persistRecentOrder,
       loadCatalogue: loadCatalogue,
       loadOrderFromFragment: loadOrderFromFragment,
       navigate: navigate,

@@ -77,13 +77,21 @@ test('AdminUi: Workbook layout, tab colors, hidden raw ledgers, no duplicate Das
   assert.equal(/innerHTML/i.test(html), false, 'AdminSidebar.html must use textContent, never innerHTML');
   assert.equal(/<(script|link)\b[^>]+https?:\/\//i.test(html), false, 'AdminSidebar.html must have zero external CDN links');
 
-  // Medium #12 & Low #13: Sidebar static checks for 300ms debounce, requestSeq, polling, confirm prompts, flags/notes
+  // Medium #12 & Low #13 + UX Upgrade: Sidebar static checks for 300ms debounce, requestSeq, polling, confirm prompts, flags/notes,
+  // sticky Back/Close buttons, loadingWorkspace lock, Saving... indicator, and collapsible state-aware sections
   assert.match(html, /setTimeout\([\s\S]*300\)/);
   assert.match(html, /requestSeq/);
   assert.match(html, /adminPollCommandResult/);
   assert.match(html, /confirm\(/);
   assert.match(html, /ord\.flags/);
   assert.match(html, /ord\.notes/);
+  assert.match(html, /← Back to Queue/);
+  assert.match(html, /closeDetailBtn/);
+  assert.match(html, /loadingWorkspace/);
+  assert.match(html, /Saving\.\.\./);
+  assert.match(html, /Advanced \/ Post-Completion Actions/);
+  assert.match(html, /More Treasurer Actions/);
+  assert.match(html, /record_and_confirm_payment/);
 });
 
 test('High #1: Non-owner Editor sidebar queues commands safely under enforced sheet/column protections and polls for APPLIED', () => {
@@ -318,4 +326,127 @@ test('Dashboard Overview: urgency sorting, KPI card fills, open Health alerts st
   // Open Health alert is surfaced in the Alerts strip
   const flat = rows.map((r) => r.join('|')).join('\n');
   assert.match(flat, /HEALTH ALERT \[HIGH\]\|test_alert_1\|Triggers\|Simulated alert/);
+});
+
+test('AdminUi: record_and_confirm_payment compound action (Owner + Editor) and public setupAllTriggers() wrapper', () => {
+  const rt = createPhase1Runtime({
+    activeUserEmail: 'club-owner@example.com',
+    ownerEmail: 'club-owner@example.com',
+    enforceProtections: true
+  });
+  seedStandardShop(rt, { teeStock: 10 });
+  const ctxOwner = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  rt.vm.setupAdminWorkbookLayout_(ctxOwner);
+  rt.vm.applySheetProtections_(ctxOwner);
+
+  // 1) Owner: record_and_confirm_payment records bank payment + confirms in one step + sends payment_confirmed outside lock
+  const { order: ord1, token: tok1 } = createOrder(rt, 'req-rc-1');
+  rt.callPost({ op: 'order.uploadReceipt', order_id: ord1.order_id, token: tok1, mime_type: 'image/png', file_base64: PNG_B64 });
+
+  const missingRef = rt.vm.adminExecuteAction({
+    action: 'record_and_confirm_payment',
+    order_id: ord1.order_id,
+    amount_rm: '45.00',
+    actor: 'Treasurer'
+  });
+  assert.equal(missingRef.ok, false);
+  assert.equal(missingRef.code, 'INVALID_INPUT');
+
+  const rcOwner = rt.vm.adminExecuteAction({
+    action: 'record_and_confirm_payment',
+    order_id: ord1.order_id,
+    bank_reference: 'RC-OWNER-1',
+    amount_rm: '45.00',
+    actor: 'Treasurer'
+  });
+  assert.equal(rcOwner.ok, true);
+  assert.equal(rcOwner.status, 'APPLIED');
+  assert.equal(rt.stats.mailSendsInsideLock, 0);
+  const got1 = rt.callPost({ op: 'order.get', order_id: ord1.order_id, token: tok1 });
+  assert.equal(got1.data.order.display_state, 'ready_for_pickup');
+  assert.ok(rt.getSentEmails().some((m) => m.subject.includes(ord1.order_id) && m.subject.includes('Payment Confirmed')));
+
+  // 2) Non-owner Editor: record_and_confirm_payment queues both rows safely under enforced protections
+  const { order: ord2, token: tok2 } = createOrder(rt, 'req-rc-2', { email: 'ed2@example.com', whatsapp: '012-5556677' });
+  rt.callPost({ op: 'order.uploadReceipt', order_id: ord2.order_id, token: tok2, mime_type: 'image/png', file_base64: PNG_B64 });
+  rt.setActiveUserEmail('treasurer@example.com');
+  const rcEditor = rt.vm.adminExecuteAction({
+    action: 'record_and_confirm_payment',
+    order_id: ord2.order_id,
+    bank_reference: 'RC-ED-2',
+    amount_rm: '45.00',
+    actor: 'Editor Treas'
+  });
+  assert.equal(rcEditor.ok, true);
+  assert.equal(rcEditor.queued, true);
+  assert.equal(rcEditor.status, 'QUEUED');
+
+  rt.setActiveUserEmail('club-owner@example.com');
+  const sw = rt.vm.triggerSweepAndReconcile();
+  assert.equal(sw.ok, true);
+  const got2 = rt.callPost({ op: 'order.get', order_id: ord2.order_id, token: tok2 });
+  assert.equal(got2.data.order.display_state, 'ready_for_pickup');
+
+  // 3) Public setupAllTriggers() installs all 6 triggers and is NOT exposed on doPost
+  const trigRes = rt.vm.setupAllTriggers();
+  assert.equal(trigRes.ok, true);
+  assert.equal(rt.getTriggers().length, 6);
+  const forbidden = rt.callPost({ op: 'setupAllTriggers' });
+  assert.equal(forbidden.ok, false);
+  assert.equal(forbidden.error.code, 'UNKNOWN_OP');
+
+  // 4) Audit Remediation: partial-commit reporting, non-owner companion polling (duplicate ref + partial), and pre-validation
+  // a) Partial-commit: Owner submits RM 10.00 against RM 45.00 order -> PaymentEntries applies, confirm_payment rejects, clear PARTIAL message
+  const { order: ordPart, token: tokPart } = createOrder(rt, 'req-rc-part', { email: 'part@example.com', whatsapp: '012-7770001' });
+  rt.callPost({ op: 'order.uploadReceipt', order_id: ordPart.order_id, token: tokPart, mime_type: 'image/png', file_base64: PNG_B64 });
+  const partOwner = rt.vm.adminExecuteAction({
+    action: 'record_and_confirm_payment',
+    order_id: ordPart.order_id,
+    bank_reference: 'RC-PART-1',
+    amount_rm: '10.00',
+    actor: 'Treasurer'
+  });
+  assert.equal(partOwner.ok, false);
+  assert.equal(partOwner.payment_applied, true);
+  assert.match(partOwner.message, /PARTIAL — Payment was recorded in PaymentEntries, but Confirm Payment was rejected/);
+
+  // b) Non-owner Editor duplicate bank_reference surfaces PaymentEntries root-cause via companion poll
+  const { order: ordDup, token: tokDup } = createOrder(rt, 'req-rc-dup', { email: 'dup@example.com', whatsapp: '012-7770002' });
+  rt.callPost({ op: 'order.uploadReceipt', order_id: ordDup.order_id, token: tokDup, mime_type: 'image/png', file_base64: PNG_B64 });
+  rt.setActiveUserEmail('treasurer@example.com');
+  const dupEd = rt.vm.adminExecuteAction({
+    action: 'record_and_confirm_payment',
+    order_id: ordDup.order_id,
+    bank_reference: 'RC-OWNER-1',
+    amount_rm: '45.00',
+    actor: 'Editor Treas'
+  });
+  assert.equal(dupEd.queued, true);
+  assert.ok(dupEd.companion && dupEd.companion.tab === 'PaymentEntries');
+
+  rt.setActiveUserEmail('club-owner@example.com');
+  rt.vm.triggerSweepAndReconcile();
+  rt.setActiveUserEmail('treasurer@example.com');
+  const dupPoll = rt.vm.adminPollCommandResult(dupEd.tab, dupEd.row_id, dupEd.payload_hash, dupEd.row_index, dupEd.companion);
+  assert.equal(dupPoll.done, true);
+  assert.equal(dupPoll.ok, false);
+  assert.match(dupPoll.message, /DUPLICATE_BANK_REFERENCE/);
+
+  // c) Pre-validation rejects record_and_confirm_payment on a collected order without writing PaymentEntries
+  rt.setActiveUserEmail('club-owner@example.com');
+  rt.vm.markCollected_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }), {
+    order_id: ord1.order_id,
+    pickup_code: ord1.pickup_code,
+    actor: 'Booth'
+  });
+  const payCountBefore = rt.dumpTable('PaymentEntries').length;
+  const colTry = rt.vm.adminExecuteAction({
+    action: 'record_and_confirm_payment',
+    order_id: ord1.order_id,
+    bank_reference: 'RC-AFTER-COL',
+    amount_rm: '45.00',
+    actor: 'Treasurer'
+  });
+  assert.equal(colTry.ok, false);
+  assert.equal(rt.dumpTable('PaymentEntries').length, payCountBefore);
 });

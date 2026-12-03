@@ -547,10 +547,10 @@ function handleOrderCreate_(ctx, body) {
   }
   if (!lockedResult.ok) return lockedResult;
 
-  // 3. Outside ScriptLock: fetch/cache QR data URL, best-effort order_ack enqueue, and assemble response.
+  // 3. Outside ScriptLock: fetch/cache QR data URL, best-effort order_ack enqueue + instant send, and assemble response.
   if (!lockedResult.replay && typeof enqueueEmail_ === 'function') {
     try {
-      enqueueEmail_(ctx, {
+      var ackEnq = enqueueEmail_(ctx, {
         order_id: lockedResult.order.order_id,
         type: 'order_ack',
         event_ref: 'initial',
@@ -558,6 +558,9 @@ function handleOrderCreate_(ctx, body) {
         token_version: lockedResult.order.token_version,
         recipient_email: lockedResult.order.email_norm
       });
+      if (ackEnq && ackEnq.ok && !ackEnq.duplicate && typeof trySendSingleEmailNow_ === 'function') {
+        trySendSingleEmailNow_(ctx, ackEnq.message_key);
+      }
     } catch (_) { /* Email reconciler (5.10) recovers missed order_ack */ }
   }
   var qrDataUrl = getDestinationQrDataUrl_(ctx, lockedResult.dest);
@@ -804,9 +807,16 @@ function handleOrderFind_(ctx, body) {
     var lockRes = withScriptLock_({ ctx: ctx }, function (lctx) {
       var cfg = readConfig_(lctx);
       var cap = cfg.link_resend_daily_cap || 3;
+      var cooldownMin = (typeof cfg.link_resend_cooldown_minutes === 'number' &&
+        Number.isFinite(cfg.link_resend_cooldown_minutes) &&
+        cfg.link_resend_cooldown_minutes >= 0)
+        ? cfg.link_resend_cooldown_minutes
+        : 3;
+      var cooldownMs = cooldownMin * 60000;
       var dayAgoMs = lctx.nowMs - 86400000;
       var orders = readTable_(lctx, 'Orders');
-      var emailLog = readTable_(lctx, 'EmailLog');
+      var existingLogs = readTable_(lctx, 'EmailLog');
+      var queuedKeys = [];
 
       for (var i = 0; i < orders.length; i++) {
         var ord = orders[i];
@@ -814,14 +824,19 @@ function handleOrderFind_(ctx, body) {
         if (!matches || !isLinkAccessible_(ord, lctx.nowMs, cfg)) continue;
 
         var recentCount = 0;
-        for (var e = 0; e < emailLog.length; e++) {
-          var row = emailLog[e];
-          if (row.order_id === ord.order_id && row.type === 'link_resend') {
-            var qMs = Date.parse(row.queued_at);
-            if (Number.isFinite(qMs) && qMs >= dayAgoMs) recentCount++;
+        var inCooldown = false;
+        for (var e = 0; e < existingLogs.length; e++) {
+          var row = existingLogs[e];
+          if (row.type !== 'link_resend') continue;
+          var qMs = Date.parse(row.queued_at);
+          if (!Number.isFinite(qMs)) continue;
+          if (row.order_id === ord.order_id && qMs >= dayAgoMs) recentCount++;
+          if ((row.order_id === ord.order_id || (ord.email_norm && row.recipient_email === ord.email_norm)) &&
+              (lctx.nowMs - qMs) < cooldownMs) {
+            inCooldown = true;
           }
         }
-        if (recentCount < cap) {
+        if (!inCooldown && recentCount < cap) {
           var enqRes = enqueueEmail_(lctx, {
             order_id: ord.order_id,
             type: 'link_resend',
@@ -831,14 +846,21 @@ function handleOrderFind_(ctx, body) {
             recipient_email: ord.email_norm
           });
           if (enqRes && enqRes.ok && !enqRes.duplicate) {
-            emailLog.push({ order_id: ord.order_id, type: 'link_resend', queued_at: lctx.nowIso });
+            queuedKeys.push(enqRes.message_key);
           }
         }
       }
-      return { ok: true };
+      return { ok: true, queuedKeys: queuedKeys };
     });
     if (lockRes && lockRes.busy) {
       return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };
+    }
+    if (lockRes && lockRes.ok && Array.isArray(lockRes.queuedKeys) && typeof trySendSingleEmailNow_ === 'function') {
+      for (var qk = 0; qk < lockRes.queuedKeys.length; qk++) {
+        try {
+          trySendSingleEmailNow_(ctx, lockRes.queuedKeys[qk]);
+        } catch (_) { /* best-effort instant send; 5-min worker retries */ }
+      }
     }
   }
 
@@ -859,9 +881,15 @@ function handleOrderFind_(ctx, body) {
  */
 function confirmPayment_(ctx, params) {
   if (!ctx.lockHeld) {
-    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+    var res = withScriptLock_({ ctx: ctx }, function (lockedCtx) {
       return confirmPayment_(lockedCtx, params);
     });
+    if (res && res.ok && res.data && res.data.email_message_key && typeof trySendSingleEmailNow_ === 'function') {
+      try {
+        trySendSingleEmailNow_(ctx, res.data.email_message_key);
+      } catch (_) { /* best-effort instant send; 5-min worker retries */ }
+    }
+    return res;
   }
   runRecovery_(ctx, { resolveMoneyOpsNow: true });
 
@@ -926,8 +954,9 @@ function confirmPayment_(ctx, params) {
   });
   clearHealth_(ctx, 'review_backlog:' + orderId);
 
+  var emailMessageKey = '';
   if (typeof enqueueEmail_ === 'function') {
-    enqueueEmail_(ctx, {
+    var paidEnq = enqueueEmail_(ctx, {
       order_id: orderId,
       type: 'payment_confirmed',
       event_ref: 'paid',
@@ -935,9 +964,12 @@ function confirmPayment_(ctx, params) {
       token_version: ord.token_version,
       recipient_email: ord.email_norm
     });
+    if (paidEnq && paidEnq.ok && !paidEnq.duplicate) {
+      emailMessageKey = paidEnq.message_key;
+    }
   }
 
-  return { ok: true, data: { order_id: orderId, status: 'paid', balances: balances } };
+  return { ok: true, data: { order_id: orderId, status: 'paid', balances: balances, email_message_key: emailMessageKey } };
 }
 
 /**

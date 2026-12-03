@@ -1142,11 +1142,57 @@
     var d = createDomHelper(doc);
     var lang = state.lang;
     var text = (state.catalogue && state.catalogue.text) || {};
+    var recent = Array.isArray(state.recentOrders) ? state.recentOrders : [];
+
+    var recentCard = null;
+    if (recent.length > 0) {
+      var recentRows = recent.map(function (item) {
+        var targetPath = item.status === 'awaiting_payment' ? '/pay' : '/order';
+        var href = targetPath + State.buildOrderFragment(item.order_id, item.token);
+        var ctaKey = item.status === 'awaiting_payment' ? 'recent_pay_now' : 'recent_open_order';
+        var statusLabel = State.ALL_DISPLAY_STATES.indexOf(item.status) !== -1
+          ? I18n.t(lang, 'o_' + item.status, null, text)
+          : String(item.status || '');
+        return d.el('div', { className: 'recent-order-row stack-sm', 'data-order-id': item.order_id },
+          d.el('div', { className: 'recent-order-head' },
+            d.el('b', { className: 'mono', text: item.order_id }),
+            d.el('span', { className: 'status-chip', text: statusLabel })
+          ),
+          d.el('div', { className: 'recent-order-meta small muted' },
+            item.total_rm ? d.el('span', { text: 'RM ' + item.total_rm }) : null,
+            item.slot_label ? d.el('span', { text: item.slot_label }) : null
+          ),
+          d.el('div', { className: 'recent-order-actions' },
+            d.el('a', { className: 'btn recent-open-btn', href: href, 'data-nav': href }, I18n.t(lang, ctaKey, null, text)),
+            d.el('button', {
+              type: 'button',
+              className: 'recent-remove-btn',
+              'data-action': 'remove-recent-order',
+              'data-order-id': item.order_id
+            }, I18n.t(lang, 'recent_remove', null, text))
+          )
+        );
+      });
+
+      recentCard = d.el('section', { className: 'card stack recent-orders-card', 'data-section': 'recent-orders' },
+        d.el('div', { className: 'row between' },
+          d.el('h2', { text: I18n.t(lang, 'recent_orders_title', null, text) }),
+          d.el('button', {
+            type: 'button',
+            className: 'recent-clear-btn',
+            'data-action': 'clear-recent-orders'
+          }, I18n.t(lang, 'recent_clear_all', null, text))
+        ),
+        d.el('div', { className: 'small muted', text: I18n.t(lang, 'recent_orders_sub', null, text) }),
+        recentRows
+      );
+    }
 
     return d.el('div', null,
       renderHeader(doc, state),
       d.el('main', { className: 'flow-wrap stack' },
         d.el('h1', { text: I18n.t(lang, 'find_order', null, text) }),
+        recentCard,
         d.el('p', { className: 'muted', text: I18n.t(lang, 'find_order_sub', null, text) }),
         state.findError ? renderErrorBanner(doc, lang, state.findError, null, text) : null,
         d.el('input', {

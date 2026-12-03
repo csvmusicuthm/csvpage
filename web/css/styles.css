@@ -465,7 +465,7 @@ h3 {
   overflow: hidden;
 }
 
-.carousel-wrap + .room {
+.carousel-wrap+.room {
   margin-top: 28px;
 }
 
@@ -709,6 +709,7 @@ h3 {
 }
 
 @media (prefers-reduced-transparency: reduce) {
+
   .carousel-wrap .dots,
   .carousel-wrap .carousel-arrow,
   .carousel-wrap .carousel-pause {
@@ -719,6 +720,7 @@ h3 {
 }
 
 @supports not (backdrop-filter: blur(1px)) {
+
   .carousel-wrap .dots,
   .carousel-wrap .carousel-arrow,
   .carousel-wrap .carousel-pause {
@@ -1242,8 +1244,10 @@ input.bad {
 }
 
 .qr-box {
-  width: 220px;
-  height: 220px;
+  width: min(320px, 100%);
+  max-width: 100%;
+  min-height: 160px;
+  box-sizing: border-box;
   margin: 0 auto;
   border: 2px dashed var(--ink-muted);
   border-radius: 18px;
@@ -1259,8 +1263,60 @@ input.bad {
 
 .qr-box img {
   width: 100%;
-  height: 100%;
+  height: auto;
+  display: block;
   object-fit: contain;
+}
+
+.recent-orders-card {
+  gap: 10px;
+}
+
+.recent-order-row {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.recent-order-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recent-order-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.recent-order-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.recent-open-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.recent-remove-btn,
+.recent-clear-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .copy-btn {
@@ -1441,16 +1497,16 @@ footer.ft .muted {
   color: #ffffff;
 }
 
-.carousel-wrap + .room.has-banner {
+.carousel-wrap+.room.has-banner {
   margin-top: 0;
 }
 
-.room.has-banner + .room {
+.room.has-banner+.room {
   margin-top: 0;
 }
 
-.room.has-banner + footer.ft,
-.room.has-banner + .cartbar + footer.ft {
+.room.has-banner+footer.ft,
+.room.has-banner+.cartbar+footer.ft {
   margin-top: 0;
 }
 

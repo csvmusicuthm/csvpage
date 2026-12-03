@@ -641,3 +641,96 @@ test('Uniqlo-style full-bleed hero slider: HERO_SLIDES override, <picture> mobil
   const headers = fs.readFileSync(path.resolve(__dirname, '../../web/_headers'), 'utf8');
   assert.match(headers, /\/img\/\*\r?\n\s+Cache-Control:\s*public, max-age=86400/);
 });
+
+test('DuitNow QR enlargement CSS and csv_recent_orders localStorage persistence + Find My Order rendering', () => {
+  // 1) Enlarged responsive QR CSS without extra @media (max-width: 640px) blocks
+  const css = fs.readFileSync(path.resolve(__dirname, '../../web/css/styles.css'), 'utf8');
+  assert.equal((css.match(/@media\s*\(max-width:\s*640px\)/g) || []).length, 1);
+  assert.match(css, /\.qr-box\s*\{[\s\S]*width:\s*min\(320px,\s*100%\);[\s\S]*padding:\s*8px;/);
+  assert.match(css, /\.qr-box\s+img\s*\{[\s\S]*width:\s*100%;[\s\S]*height:\s*auto;[\s\S]*display:\s*block;[\s\S]*object-fit:\s*contain;/);
+
+  // 2) State recent orders persistence: save, dedupe by order_id, cap at 10, status sync, remove, clear
+  const store = new Map();
+  const fakeWin = {
+    localStorage: {
+      setItem: (k, v) => store.set(k, String(v)),
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      removeItem: (k) => store.delete(k)
+    }
+  };
+  assert.deepEqual(State.loadRecentOrders(fakeWin), []);
+
+  for (let i = 1; i <= 12; i++) {
+    State.saveRecentOrder({
+      order_id: 'ORD-' + i,
+      token: 'TOK-' + i,
+      total_rm: '45.00',
+      slot_label: '2026-12-10 18:00–20:00 · Block A',
+      status: 'awaiting_payment',
+      updated_at: '2026-12-01T00:00:00.000Z'
+    }, fakeWin);
+  }
+  let list = State.loadRecentOrders(fakeWin);
+  assert.equal(list.length, 10);
+  assert.equal(list[0].order_id, 'ORD-12');
+  assert.equal(list[9].order_id, 'ORD-3');
+
+  // Updating ORD-5 moves it to top and syncs status without duplicating
+  State.saveRecentOrder({
+    order_id: 'ORD-5',
+    token: 'TOK-5',
+    total_rm: '45.00',
+    slot_label: '2026-12-10 18:00–20:00 · Block A',
+    status: 'ready_for_pickup',
+    updated_at: '2026-12-02T00:00:00.000Z'
+  }, fakeWin);
+  list = State.loadRecentOrders(fakeWin);
+  assert.equal(list.length, 10);
+  assert.equal(list[0].order_id, 'ORD-5');
+  assert.equal(list[0].status, 'ready_for_pickup');
+
+  // 3) Render.renderFindOrder: hidden when empty, rendered above lookup form when non-empty
+  const doc = createDomShim();
+  const emptyFind = Render.renderFindOrder(doc, { lang: 'zh', catalogue: makeSampleCatalogue(), recentOrders: [], cart: [] });
+  assert.equal(emptyFind.findOne((n) => n.attrs['data-section'] === 'recent-orders'), null);
+
+  const filledFindZh = Render.renderFindOrder(doc, {
+    lang: 'zh',
+    catalogue: makeSampleCatalogue(),
+    recentOrders: [
+      { order_id: 'ORD-PAY', token: 'TPAY', total_rm: '45.00', slot_label: '2026-12-10 18:00–20:00 · Block A', status: 'awaiting_payment' },
+      { order_id: 'ORD-RDY', token: 'TRDY', total_rm: '30.00', slot_label: '2026-12-11 18:00–20:00 · Block B', status: 'ready_for_pickup' }
+    ],
+    cart: []
+  });
+  const recentSec = filledFindZh.findOne((n) => n.attrs['data-section'] === 'recent-orders');
+  assert.ok(recentSec);
+  assert.ok(recentSec.textContent.includes('本设备最近订单'));
+  const payLink = recentSec.findOne((n) => n.tagName === 'a' && n.attrs.href === '/pay#o=ORD-PAY&t=TPAY');
+  const orderLink = recentSec.findOne((n) => n.tagName === 'a' && n.attrs.href === '/order#o=ORD-RDY&t=TRDY');
+  assert.ok(payLink);
+  assert.ok(orderLink);
+
+  const filledFindEn = Render.renderFindOrder(doc, {
+    lang: 'en',
+    catalogue: makeSampleCatalogue(),
+    recentOrders: [{ order_id: 'ORD-PAY', token: 'TPAY', total_rm: '45.00', status: 'awaiting_payment' }],
+    cart: []
+  });
+  assert.ok(filledFindEn.textContent.includes('Recent Orders on This Device'));
+
+  // Remove single & clear all + 30-day TTL pruning
+  State.removeRecentOrder('ORD-5', fakeWin);
+  assert.equal(State.loadRecentOrders(fakeWin).some((x) => x.order_id === 'ORD-5'), false);
+  State.saveRecentOrder({
+    order_id: 'ORD-OLD',
+    token: 'TOK-OLD',
+    total_rm: '45.00',
+    status: 'collected',
+    updated_at: '2026-01-01T00:00:00.000Z'
+  }, fakeWin);
+  const afterTtl = State.loadRecentOrders(fakeWin, Date.parse('2026-03-01T00:00:00.000Z'));
+  assert.equal(afterTtl.some((x) => x.order_id === 'ORD-OLD'), false, 'Entries older than 30 days must be pruned');
+  State.clearRecentOrders(fakeWin);
+  assert.deepEqual(State.loadRecentOrders(fakeWin), []);
+});

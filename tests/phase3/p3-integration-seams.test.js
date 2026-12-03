@@ -735,10 +735,15 @@ test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72
     await App.submitCheckout(false);
     assert.equal(App.state.route.page, 'pay');
     assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create']); // Zero redundant order.get!
+    const recentAfterCreate = State.loadRecentOrders(globalThis.window);
+    assert.equal(recentAfterCreate.length, 1);
+    assert.equal(recentAfterCreate[0].order_id, 'ORD-OPT-1');
+    assert.equal(recentAfterCreate[0].status, 'awaiting_payment');
 
     await App.handleReceiptFileChange({ name: 'receipt.jpg', type: 'image/jpeg', size: 10000 });
     assert.equal(App.state.uploadState.status, 'done');
     assert.ok(appContainer.textContent.includes('付款凭证已提交'));
+    assert.equal(State.loadRecentOrders(globalThis.window)[0].status, 'awaiting_verification');
 
     // Wait 1250ms for auto-redirect to /order#o=...&t=...
     await new Promise((r) => setTimeout(r, 1250));
@@ -752,6 +757,24 @@ test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72
     App.state.orderToken = null;
     await App.loadOrderFromFragment();
     assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create', 'order.uploadReceipt', 'order.get']);
+
+    // When order.get returns TOKEN_INVALID, the stale csv_recent_orders entry is auto-pruned
+    State.saveRecentOrder({
+      order_id: 'ORD-OPT-1',
+      token: 'TOK-EXPIRED',
+      total_rm: '45.00',
+      status: 'awaiting_verification',
+      updated_at: new Date().toISOString()
+    }, globalThis.window);
+    globalThis.window.location.hash = '#o=ORD-OPT-1&t=TOK-EXPIRED';
+    App.state.order = null;
+    App.state.orderToken = null;
+    globalThis.fetch = async () => ({
+      text: async () => JSON.stringify({ ok: false, error: { code: 'TOKEN_INVALID', message: 'Expired', detail: {} } })
+    });
+    await App.loadOrderFromFragment();
+    assert.equal(App.state.orderError, 'TOKEN_INVALID');
+    assert.equal(State.loadRecentOrders(globalThis.window).some((x) => x.order_id === 'ORD-OPT-1'), false);
 
     // 5) Late-receipt upload on expired order keeps display_state='expired' and does not show awaiting-verification banner
     App.state.route = { page: 'pay', itemId: null };

@@ -991,9 +991,75 @@ function appendUnprotectedCommandRow_(ctx, tabName, rowObj, writeRowId) {
 }
 
 /**
- * Poll the status of a queued Command Protocol row (read-only; safe for Editors).
+ * Combine PaymentEntries + Actions poll results for compound record_and_confirm_payment.
  */
-function adminPollCommandResult(tabName, rowId, payloadHash, rowIndex) {
+function combineRecordAndConfirmPoll_(payPolled, confirmPolled, orderId) {
+  if (!payPolled.done || !confirmPolled.done) {
+    return {
+      ok: true,
+      done: false,
+      status: 'QUEUED',
+      tab: confirmPolled.tab,
+      row_id: confirmPolled.row_id || '',
+      message: 'Queued payment & confirmation for owner worker...'
+    };
+  }
+  if (payPolled.ok && confirmPolled.ok) {
+    return {
+      ok: true,
+      done: true,
+      status: 'APPLIED',
+      tab: confirmPolled.tab,
+      row_id: confirmPolled.row_id || '',
+      result: confirmPolled.result || 'APPLIED',
+      message: 'APPLIED: record_and_confirm_payment on ' + orderId
+    };
+  }
+  if (payPolled.ok && !confirmPolled.ok) {
+    return {
+      ok: false,
+      done: true,
+      status: 'REJECTED',
+      payment_applied: true,
+      tab: confirmPolled.tab,
+      row_id: confirmPolled.row_id || '',
+      result: confirmPolled.result || '',
+      message: 'PARTIAL — Payment was recorded in PaymentEntries, but Confirm Payment was rejected: ' + confirmPolled.message
+    };
+  }
+  if (!payPolled.ok && confirmPolled.ok) {
+    return {
+      ok: true,
+      done: true,
+      status: 'APPLIED',
+      payment_rejected: true,
+      tab: confirmPolled.tab,
+      row_id: confirmPolled.row_id || '',
+      result: confirmPolled.result || 'APPLIED',
+      message: 'APPLIED (warning: new payment row rejected — ' + payPolled.message + '; order was already covered and is now confirmed)'
+    };
+  }
+  return {
+    ok: false,
+    done: true,
+    status: 'REJECTED',
+    tab: payPolled.tab,
+    row_id: payPolled.row_id || '',
+    result: payPolled.result || '',
+    message: payPolled.message + ' (Confirm Payment not applied)'
+  };
+}
+
+/**
+ * Poll the status of a queued Command Protocol row (read-only; safe for Editors).
+ * Optional `companion` polls a paired PaymentEntries row for compound record_and_confirm_payment.
+ */
+function adminPollCommandResult(tabName, rowId, payloadHash, rowIndex, companion) {
+  if (companion && companion.tab) {
+    var payPolled = adminPollCommandResult(companion.tab, companion.row_id, companion.payload_hash, companion.row_index);
+    var confirmPolled = adminPollCommandResult(tabName, rowId, payloadHash, rowIndex);
+    return combineRecordAndConfirmPoll_(payPolled, confirmPolled, companion.order_id || '');
+  }
   if (STAFF_COMMAND_TABS_.indexOf(tabName) === -1) {
     return { ok: false, done: true, status: 'REJECTED', message: 'Invalid command tab' };
   }
@@ -1062,6 +1128,123 @@ function adminExecuteAction(request) {
       status: 'REJECTED',
       code: compat.error.code,
       message: 'REJECTED (' + compat.error.code + '): ' + compat.error.message
+    };
+  }
+
+  if (String(req.action || '').trim() === 'record_and_confirm_payment') {
+    var rcOrderId = String(req.order_id || '').trim();
+    var rcDestId = resolveAdminDestId_(ctx, req.dest_id, rcOrderId);
+    var rcBankRef = String(req.bank_reference || '').trim();
+    var rcAmtRm = Number(req.amount_rm);
+    if (!rcOrderId || !rcDestId || !rcBankRef || !Number.isFinite(rcAmtRm) || rcAmtRm <= 0) {
+      return {
+        ok: false,
+        status: 'REJECTED',
+        code: 'INVALID_INPUT',
+        message: 'REJECTED (INVALID_INPUT): order_id, dest_id, bank_reference, and positive amount_rm are required'
+      };
+    }
+
+    // Pre-validate confirmability before queueing two separate rows so an obviously unconfirmable order
+    // (e.g. collected, cancelled, closed, or blocked by flags) does not commit an unintended payment row.
+    var rcOrd = readTable_(ctx, 'Orders').find(function (o) { return o.order_id === rcOrderId; });
+    if (!rcOrd) {
+      return { ok: false, status: 'REJECTED', code: 'INVALID_INPUT', message: 'REJECTED (INVALID_INPUT): Order not found' };
+    }
+    if (rcOrd.closed_at) {
+      return { ok: false, status: 'REJECTED', code: 'INVALID_STATE', message: 'REJECTED (INVALID_STATE): Order is already closed' };
+    }
+    var rcEff = effectiveStatus_(rcOrd, ctx.nowMs);
+    if (rcEff !== 'pending_payment' && rcEff !== 'payment_submitted' && rcEff !== 'expired') {
+      return { ok: false, status: 'REJECTED', code: 'INVALID_STATE', message: 'REJECTED (INVALID_STATE): Cannot confirm payment in state ' + rcEff };
+    }
+    var rcBlocking = getBlockingFlags_(rcOrd);
+    if (rcBlocking.length > 0) {
+      return { ok: false, status: 'REJECTED', code: 'BLOCKING_FLAGS', message: 'REJECTED (BLOCKING_FLAGS): Resolve blocking flags before confirming (' + rcBlocking.join(', ') + ')' };
+    }
+
+    var paySpec = buildSidebarCommandSpec_(ctx, {
+      action: 'record_payment',
+      order_id: rcOrderId,
+      dest_id: rcDestId,
+      bank_reference: rcBankRef,
+      amount_rm: rcAmtRm,
+      txn_time: req.txn_time,
+      reason: req.reason || 'sidebar_record_and_confirm',
+      actor: req.actor
+    });
+    var confirmSpec = buildSidebarCommandSpec_(ctx, {
+      action: 'confirm_payment',
+      order_id: rcOrderId,
+      reason: req.reason || 'sidebar_record_and_confirm',
+      actor: req.actor
+    });
+    if (!paySpec.ok) {
+      return { ok: false, status: 'REJECTED', code: paySpec.code || 'INVALID_INPUT', message: 'REJECTED: ' + paySpec.message };
+    }
+    if (!confirmSpec.ok) {
+      return { ok: false, status: 'REJECTED', code: confirmSpec.code || 'INVALID_INPUT', message: 'REJECTED: ' + confirmSpec.message };
+    }
+
+    var rcQueueRes = withScriptLock_({ ctx: ctx }, function (lctx) {
+      var pRes = appendUnprotectedCommandRow_(lctx, paySpec.tab, paySpec.row, isOwner);
+      var cRes = appendUnprotectedCommandRow_(lctx, confirmSpec.tab, confirmSpec.row, isOwner);
+      return { pay: pRes, confirm: cRes };
+    });
+    if (rcQueueRes && rcQueueRes.busy) {
+      return {
+        ok: false,
+        status: 'REJECTED',
+        code: 'BUSY',
+        message: 'REJECTED (BUSY): Sheet is busy with another operation; please try again.'
+      };
+    }
+    if (!isOwner) {
+      return {
+        ok: true,
+        queued: true,
+        status: 'QUEUED',
+        tab: confirmSpec.tab,
+        row_id: rcQueueRes.confirm.rowId,
+        row_index: rcQueueRes.confirm.rowIndex,
+        payload_hash: rcQueueRes.confirm.payloadHash,
+        companion: {
+          tab: paySpec.tab,
+          row_id: rcQueueRes.pay.rowId,
+          row_index: rcQueueRes.pay.rowIndex,
+          payload_hash: rcQueueRes.pay.payloadHash,
+          order_id: rcOrderId
+        },
+        message: 'Queued payment & confirmation for owner worker (' + confirmSpec.tab + ' row ' + rcQueueRes.confirm.rowIndex + ')...'
+      };
+    }
+
+    var rcSweepRes = sweepCommands_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
+    if (rcSweepRes && rcSweepRes.busy) {
+      return {
+        ok: false,
+        status: 'REJECTED',
+        code: 'BUSY',
+        message: 'REJECTED (BUSY): Sheet is busy with another operation; please try again.'
+      };
+    }
+    refreshDashboard_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
+
+    var payPolled = adminPollCommandResult(paySpec.tab, rcQueueRes.pay.rowId, rcQueueRes.pay.payloadHash, rcQueueRes.pay.rowIndex);
+    var confirmPolled = adminPollCommandResult(confirmSpec.tab, rcQueueRes.confirm.rowId, rcQueueRes.confirm.payloadHash, rcQueueRes.confirm.rowIndex);
+    var combined = combineRecordAndConfirmPoll_(payPolled, confirmPolled, rcOrderId);
+    return {
+      ok: combined.ok,
+      queued: false,
+      status: combined.status,
+      payment_applied: Boolean(combined.payment_applied),
+      payment_rejected: Boolean(combined.payment_rejected),
+      tab: combined.tab,
+      row_id: combined.row_id || '',
+      row_index: rcQueueRes.confirm.rowIndex,
+      payload_hash: rcQueueRes.confirm.payloadHash,
+      message: combined.message,
+      data: {}
     };
   }
 

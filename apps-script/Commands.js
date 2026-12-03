@@ -126,10 +126,11 @@ function dispatchCapturedCommand_(ctx, tabName, payload) {
         return committeeCancel_(ctx, { order_id: oid, actor: actor, reason: actReason });
       case 'reissue_link': {
         var rLink = reissueLink_(ctx, { order_id: oid, actor: actor, reason: actReason });
+        var linkEmailKey = '';
         if (rLink && rLink.ok && typeof enqueueEmail_ === 'function') {
           var ordForLink = readTable_(ctx, 'Orders').find(function (o) { return o.order_id === oid; });
           if (ordForLink && ordForLink.email_norm) {
-            enqueueEmail_(ctx, {
+            var enqLink = enqueueEmail_(ctx, {
               order_id: oid,
               type: 'link_resend',
               event_ref: generateId_('LR'),
@@ -137,10 +138,13 @@ function dispatchCapturedCommand_(ctx, tabName, payload) {
               token_version: rLink.data.token_version,
               recipient_email: ordForLink.email_norm
             });
+            if (enqLink && enqLink.ok && !enqLink.duplicate) {
+              linkEmailKey = enqLink.message_key;
+            }
           }
         }
         if (rLink && rLink.ok && rLink.data) {
-          return { ok: true, data: { order_id: oid, token_version: rLink.data.token_version } };
+          return { ok: true, data: { order_id: oid, token_version: rLink.data.token_version, email_message_key: linkEmailKey } };
         }
         return rLink;
       }
@@ -188,6 +192,14 @@ function sweepCommands_(ctx) {
     if (sweepRes && sweepRes.ok && sweepRes.data && sweepRes.data.sync_photos_requested && typeof syncPhotos_ === 'function') {
       sweepRes.data.sync_photos_result = syncPhotos_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
     }
+    if (sweepRes && sweepRes.ok && sweepRes.data && Array.isArray(sweepRes.data.instant_email_keys) && typeof trySendSingleEmailNow_ === 'function') {
+      var emailCtx = createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book });
+      for (var ek = 0; ek < sweepRes.data.instant_email_keys.length; ek++) {
+        try {
+          trySendSingleEmailNow_(emailCtx, sweepRes.data.instant_email_keys[ek]);
+        } catch (_) { /* best-effort instant send; 5-min worker retries */ }
+      }
+    }
     return sweepRes;
   }
 
@@ -197,7 +209,7 @@ function sweepCommands_(ctx) {
     logByTabRow[existingLogs[l].tab_name + ':' + existingLogs[l].row_id] = existingLogs[l];
   }
 
-  var summary = { applied: 0, rejected: 0, tampered: 0, skipped_draft: 0, sync_photos_requested: false };
+  var summary = { applied: 0, rejected: 0, tampered: 0, skipped_draft: 0, sync_photos_requested: false, instant_email_keys: [] };
 
   for (var t = 0; t < STAFF_COMMAND_TABS_.length; t++) {
     var tabName = STAFF_COMMAND_TABS_[t];
@@ -249,6 +261,9 @@ function sweepCommands_(ctx) {
       var res = dispatchCapturedCommand_(ctx, tabName, canon.payload);
       if (res && res.ok && res.data && res.data.sync_photos_requested) {
         summary.sync_photos_requested = true;
+      }
+      if (res && res.ok && res.data && res.data.email_message_key) {
+        summary.instant_email_keys.push(res.data.email_message_key);
       }
       var status = (res && res.ok) ? 'applied' : 'rejected';
       var msg = (res && res.ok)

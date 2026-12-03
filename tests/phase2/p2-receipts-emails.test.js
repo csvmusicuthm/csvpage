@@ -140,6 +140,8 @@ test('T29, T30, T38, T42, T57: Email reconciler, no duplicates on re-edit, order
   assert.equal(rt.dumpTable('EmailLog').length, 1);
 
   // Confirm payment & re-run reconciler (T30: no duplicate payment_confirmed)
+  // Keep mailQuota = 0 during confirmPayment_ & order.find so T42 tests priority queue deferral cleanly
+  rt.setMailQuota(0);
   rt.vm.recordPayment_(ctx, { dest_id: 'D1', bank_reference: 'E-PAY', amount_sen: 4500, allocations: [{ order_id: ord.order_id, amount_sen: 4500 }] });
   rt.vm.confirmPayment_(ctx, { order_id: ord.order_id });
   rt.vm.reconcileEmails_(ctx);
@@ -152,12 +154,13 @@ test('T29, T30, T38, T42, T57: Email reconciler, no duplicates on re-edit, order
   assert.equal(rt.dumpTable('Orders')[0].token_version, tokBefore);
 
   // T42: Quota = 2 -> sends priority 1 (payment_confirmed) & priority 2 (order_ack), defers priority 4 (link_resend)
+  rt.setMailQuota(2);
   const proc = rt.vm.processEmailQueue_(ctx);
   assert.equal(proc.data.sent, 2);
   assert.equal(proc.data.deferred, 1);
   const sentSubjects = rt.getSentEmails().map((e) => e.subject);
-  assert.match(sentSubjects[0], /\(payment_confirmed\)/);
-  assert.match(sentSubjects[1], /\(order_ack\)/);
+  assert.match(sentSubjects[0], /Payment Confirmed/);
+  assert.match(sentSubjects[1], /Order Received/);
   assert.ok(rt.dumpTable('Health').find((h) => h.alert_key === 'email_quota_exhausted' && h.status === 'open'));
 
   // T57: Two distinct refunds enqueue two distinct refund_notice emails
@@ -237,10 +240,13 @@ test('Stage 1 Audit: Receipt magic bytes, outside-lock Drive write, failed-uploa
   assert.equal(rt.getDriveFolderFiles().filter((f) => !f.isTrashed()).length, filesBefore);
 });
 
-test('Stage 1 Audit: Stale email suppression, token/instructions regeneration, and order.find daily rate cap', () => {
+test('Stage 1 Audit: Stale email suppression, token/instructions regeneration, and order.find cooldown + daily rate cap', () => {
   const rt = createPhase1Runtime();
   seedStandardShop(rt);
+  // Defer instant send during order.create so order_ack stays queued until after reissueInstructions_ + reissueLink_
+  rt.setMailQuota(0);
   const { order } = createOrder(rt, 'req-audit-email');
+  rt.setMailQuota(90);
   const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
 
   // Add D2, reissue instructions & rotate link BEFORE processing queue -> queued order_ack regenerates with new token & instructions_version
@@ -253,9 +259,11 @@ test('Stage 1 Audit: Stale email suppression, token/instructions regeneration, a
   const rot = rt.vm.reissueLink_(ctx, { order_id: order.order_id, reason: 'rotate link' });
   const proc1 = rt.vm.processEmailQueue_(ctx);
   assert.equal(proc1.data.sent, 1);
-  const sentBody = rt.getSentEmails()[0].body;
-  assert.match(sentBody, new RegExp(rot.data.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  assert.match(sentBody, /instructions v2/);
+  const sentMail = rt.getSentEmails()[0];
+  assert.match(sentMail.body, new RegExp(rot.data.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(sentMail.body, /Club Treasurer/);
+  assert.equal(/dest D1|dest D2|instructions v2/i.test(sentMail.body), false, 'Raw internal strings must not appear in buyer emails');
+  assert.equal(rt.dumpTable('EmailLog')[0].instructions_version, 2);
 
   // Cancelled order suppresses queued slot_changed & order_ack
   rt.vm.enqueueEmail_(ctx, { order_id: order.order_id, type: 'slot_changed', event_ref: 'S1_v2', recipient_email: 'buyer@example.com' });
@@ -263,12 +271,171 @@ test('Stage 1 Audit: Stale email suppression, token/instructions regeneration, a
   const proc2 = rt.vm.processEmailQueue_(ctx);
   assert.equal(proc2.data.suppressed, 1);
 
-  // order.find daily cap (max 3 per order per day)
+  // order.find 3-minute cooldown + daily cap (max 3 per order per day)
   const { order: ordActive } = createOrder(rt, 'req-audit-find', { email: 'findcap@example.com', whatsapp: '019-8889999' });
+  // 5 immediate calls within 3-minute cooldown -> only 1 link_resend queued
   for (let i = 0; i < 5; i++) {
+    const f = rt.callPost({ op: 'order.find', contact: 'findcap@example.com' });
+    assert.equal(f.ok, true);
+  }
+  assert.equal(rt.dumpTable('EmailLog').filter((e) => e.order_id === ordActive.order_id && e.type === 'link_resend').length, 1);
+
+  // Advance 4 minutes between calls -> daily cap of 3 still enforced
+  for (let i = 0; i < 4; i++) {
+    rt.advanceMs(4 * 60000);
     const f = rt.callPost({ op: 'order.find', contact: 'findcap@example.com' });
     assert.equal(f.ok, true);
   }
   const resends = rt.dumpTable('EmailLog').filter((e) => e.order_id === ordActive.order_id && e.type === 'link_resend');
   assert.equal(resends.length, 3);
+});
+
+test('Bilingual HTML emails, safe instant send outside ScriptLock, failure fallback, and per-email link_resend cooldown', () => {
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+
+  // 1) order.create triggers instant order_ack outside ScriptLock with friendly name, bilingual subject, HTML CTA & pickup code
+  const { order: ord1 } = createOrder(rt, 'req-bilingual-1', {
+    name: 'Alice <Test>',
+    email: 'bilingual@example.com',
+    whatsapp: '012-1112233'
+  });
+  assert.equal(rt.stats.mailSendsInsideLock, 0);
+  const emails1 = rt.getSentEmails();
+  assert.equal(emails1.length, 1);
+  assert.equal(emails1[0].name, 'CSV Music Club');
+  assert.equal(emails1[0].subject, `【CSV 音乐社】订单已收到 ${ord1.order_id} | Order Received`);
+  assert.match(emails1[0].htmlBody, /查看订单 \/ View Order/);
+  assert.match(emails1[0].htmlBody, /Alice &lt;Test&gt;/);
+  assert.match(emails1[0].htmlBody, new RegExp(ord1.pickup_code));
+  assert.equal(/dest D1|instructions v1/i.test(emails1[0].htmlBody + emails1[0].body), false);
+
+  // 2) confirmPayment_ triggers instant payment_confirmed outside ScriptLock
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  rt.vm.recordPayment_(ctx, {
+    dest_id: 'D1', bank_reference: 'BIL-PAY-1', amount_sen: 4500,
+    allocations: [{ order_id: ord1.order_id, amount_sen: 4500 }]
+  });
+  const confRes = rt.vm.confirmPayment_(ctx, { order_id: ord1.order_id, actor: 'Treasurer' });
+  assert.equal(confRes.ok, true);
+  assert.equal(rt.stats.mailSendsInsideLock, 0);
+  const emails2 = rt.getSentEmails();
+  assert.equal(emails2.length, 2);
+  assert.equal(emails2[1].subject, `【CSV 音乐社】付款已确认，可准备取货 ${ord1.order_id} | Payment Confirmed`);
+  assert.match(emails2[1].htmlBody, /查看订单 \/ View Order/);
+
+  // 3) Per-email cooldown: a second order on the same email still receives link_resend on a single order.find,
+  //    but a repeat order.find within 3 minutes is suppressed by cooldown; after >3m it sends again.
+  const { order: ord2 } = createOrder(rt, 'req-bilingual-2', {
+    name: 'Alice Two',
+    email: 'bilingual@example.com',
+    whatsapp: '012-1112234'
+  });
+  const countBeforeFind = rt.getSentEmails().length;
+  const f1 = rt.callPost({ op: 'order.find', contact: 'bilingual@example.com' });
+  assert.equal(f1.ok, true);
+  const afterFind1 = rt.getSentEmails();
+  assert.equal(afterFind1.length, countBeforeFind + 2);
+  assert.equal(afterFind1[afterFind1.length - 1].subject, `【CSV 音乐社】您的订单链接 ${ord2.order_id} | Your Order Link`);
+
+  const fSpam = rt.callPost({ op: 'order.find', contact: 'bilingual@example.com' });
+  assert.equal(fSpam.ok, true);
+  assert.equal(rt.getSentEmails().length, countBeforeFind + 2, 'Repeat order.find within 3m cooldown must not send');
+
+  rt.advanceMs(4 * 60000);
+  const fAfter = rt.callPost({ op: 'order.find', contact: 'bilingual@example.com' });
+  assert.equal(fAfter.ok, true);
+  assert.equal(rt.getSentEmails().length, countBeforeFind + 4, 'order.find after 3m cooldown sends again');
+
+  // 4) Safe fallback when MailApp throws or quota is 0: order.create succeeds, row stays queued, worker retries later
+  const origSend = rt.vm.MailApp.sendEmail;
+  rt.vm.MailApp.sendEmail = () => { throw new Error('TEMP_MAIL_ERR'); };
+  const { order: ordFail } = createOrder(rt, 'req-bilingual-fail', {
+    name: 'Retry Buyer',
+    email: 'retry@example.com',
+    whatsapp: '012-9991111'
+  });
+  rt.vm.MailApp.sendEmail = origSend;
+  const queuedRow = rt.dumpTable('EmailLog').find((e) => e.order_id === ordFail.order_id && e.type === 'order_ack');
+  assert.equal(queuedRow.status, 'queued');
+  assert.equal(queuedRow.attempts, 1);
+  assert.equal(queuedRow.last_error, 'TEMP_MAIL_ERR');
+
+  const retryProc = rt.vm.processEmailQueue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  assert.equal(retryProc.data.sent, 1);
+  const sentAfterRetry = rt.dumpTable('EmailLog').find((e) => e.order_id === ordFail.order_id && e.type === 'order_ack');
+  assert.equal(sentAfterRetry.status, 'sent');
+});
+
+test('Audit Remediation: atomic sending claim, stale-sending reconcile, priority guard, active-only pickup code, and zero cooldown', () => {
+  // 1) Atomic claim prevents processEmailQueue_ from double-sending a row currently in 'sending',
+  //    and stale 'sending' (> recovery_age_minutes) reconciles to 'uncertain' with Health alert.
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+  rt.setMailQuota(0);
+  const { order: ordA } = createOrder(rt, 'req-rem-1', { email: 'rem1@example.com', whatsapp: '012-1000011' });
+  const { order: ordB } = createOrder(rt, 'req-rem-2', { email: 'rem2@example.com', whatsapp: '012-1000022' });
+  rt.setMailQuota(90);
+
+  // Mark ordA's order_ack as fresh 'sending' (30s ago) -> processEmailQueue_ skips it (no duplicate send), sends only ordB
+  const ctx0 = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const ackRowA = rt.vm.readTable_(ctx0, 'EmailLog').find((r) => r.order_id === ordA.order_id);
+  rt.vm.updateRowFields_(ctx0, 'EmailLog', ackRowA._rowIndex, {
+    status: 'sending',
+    last_error: 'sending:' + ctx0.nowIso
+  });
+  rt.advanceMs(30 * 1000);
+  const p1 = rt.vm.processEmailQueue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  assert.equal(p1.data.sent, 1);
+  assert.equal(rt.getSentEmails().length, 1);
+  assert.equal(rt.getSentEmails()[0].to, 'rem2@example.com');
+
+  // Advance past recovery_age_minutes (2m) -> stale 'sending' reconciles to 'uncertain' and flags Health
+  rt.advanceMs(3 * 60000);
+  const p2 = rt.vm.processEmailQueue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  assert.equal(p2.data.sent, 0);
+  assert.equal(rt.dumpTable('EmailLog').find((r) => r.order_id === ordA.order_id).status, 'uncertain');
+  assert.ok(rt.dumpTable('Health').find((h) => h.alert_key === `email_send_uncertain:${ackRowA.message_key}` && h.status === 'open'));
+
+  // 2) Priority guard in trySendSingleEmailNow_: when quota=1 and priority-1 payment_confirmed is queued,
+  //    order.find (priority-4 link_resend) defers so payment_confirmed sends first.
+  const rtPrio = createPhase1Runtime({ mailQuota: 0 });
+  seedStandardShop(rtPrio);
+  const { order: ordP } = createOrder(rtPrio, 'req-prio-1', { email: 'prio@example.com', whatsapp: '012-2000011' });
+  const ctxP = rtPrio.vm.createExecContext_({ nowMs: rtPrio.getNowMs() });
+  rtPrio.vm.recordPayment_(ctxP, {
+    dest_id: 'D1', bank_reference: 'PRIO-PAY-1', amount_sen: 4500,
+    allocations: [{ order_id: ordP.order_id, amount_sen: 4500 }]
+  });
+  rtPrio.vm.confirmPayment_(ctxP, { order_id: ordP.order_id, actor: 'Treasurer' });
+  // Now quota becomes 1: payment_confirmed (prio 1) and order_ack (prio 2) are queued.
+  // Calling order.find queues link_resend (prio 4), which MUST defer to higher-priority queued emails.
+  rtPrio.setMailQuota(1);
+  const findP = rtPrio.callPost({ op: 'order.find', contact: 'prio@example.com' });
+  assert.equal(findP.ok, true);
+  assert.equal(rtPrio.getSentEmails().length, 0, 'link_resend must not jump ahead of queued payment_confirmed');
+  const qRes = rtPrio.vm.processEmailQueue_(rtPrio.vm.createExecContext_({ nowMs: rtPrio.getNowMs() }));
+  assert.equal(qRes.data.sent, 1);
+  assert.match(rtPrio.getSentEmails()[0].subject, /Payment Confirmed/);
+
+  // 3) Pickup code omitted on cancelled/expired/collected orders and refund_notice
+  const rtCode = createPhase1Runtime();
+  seedStandardShop(rtCode);
+  const { order: ordC } = createOrder(rtCode, 'req-code-1', { email: 'code@example.com', whatsapp: '012-3000011' });
+  const ctxC = rtCode.vm.createExecContext_({ nowMs: rtCode.getNowMs() });
+  rtCode.vm.committeeCancel_(ctxC, { order_id: ordC.order_id, actor: 'Admin', reason: 'test cancel' });
+  rtCode.advanceMs(4 * 60000);
+  rtCode.callPost({ op: 'order.find', contact: 'code@example.com' });
+  const lastLinkMail = rtCode.getSentEmails().pop();
+  assert.match(lastLinkMail.subject, /Your Order Link/);
+  assert.equal(lastLinkMail.htmlBody.includes('Pickup Code'), false, 'Cancelled order email must not show Pickup Code box');
+  assert.equal(lastLinkMail.body.includes(ordC.pickup_code), false);
+
+  // 4) Explicit link_resend_cooldown_minutes: 0 disables cooldown cleanly (falsy-zero check)
+  rtCode.setConfig('link_resend_cooldown_minutes', 0);
+  const { order: ordZero } = createOrder(rtCode, 'req-zero-cd', { email: 'zerocd@example.com', whatsapp: '012-4000011' });
+  rtCode.callPost({ op: 'order.find', contact: 'zerocd@example.com' });
+  rtCode.callPost({ op: 'order.find', contact: 'zerocd@example.com' });
+  const zeroResends = rtCode.dumpTable('EmailLog').filter((e) => e.order_id === ordZero.order_id && e.type === 'link_resend');
+  assert.equal(zeroResends.length, 2, 'Explicit 0 cooldown must allow immediate repeat up to daily cap');
 });

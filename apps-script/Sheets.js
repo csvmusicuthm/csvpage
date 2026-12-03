@@ -126,6 +126,7 @@ var DEFAULT_CONFIG_ = {
   max_upload_bytes: 2500000,
   daily_email_quota: 90,
   link_resend_daily_cap: 3,
+  link_resend_cooldown_minutes: 3,
   reminder_d3_days: 3,
   reminder_d5_days: 5,
   recovery_age_minutes: 2,

@@ -4,6 +4,13 @@
   var Config = (typeof root !== 'undefined' && root.CSVStore && root.CSVStore.Config)
     ? root.CSVStore.Config
     : (typeof require === 'function' ? require('./config.js') : null);
+  var I18n = (typeof root !== 'undefined' && root.CSVStore && root.CSVStore.I18n)
+    ? root.CSVStore.I18n
+    : (typeof require === 'function' ? require('./i18n.js') : null);
+
+  var RECENT_ORDERS_KEY = 'csv_recent_orders';
+  var MAX_RECENT_ORDERS = 10;
+  var RECENT_ORDERS_TTL_MS = 30 * 86400000;
 
   var ALL_DISPLAY_STATES = [
     'awaiting_payment',
@@ -237,9 +244,136 @@
     };
   }
 
+  function normalizeRecentOrderEntry(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var orderId = typeof raw.order_id === 'string' ? raw.order_id.trim() : '';
+    var tok = typeof raw.token === 'string' ? raw.token.trim() : '';
+    if (!orderId || !tok) return null;
+    return {
+      order_id: orderId,
+      token: tok,
+      total_rm: raw.total_rm !== undefined && raw.total_rm !== null ? String(raw.total_rm) : '',
+      slot_label: typeof raw.slot_label === 'string' ? raw.slot_label : '',
+      status: typeof raw.status === 'string' && raw.status ? raw.status : 'awaiting_payment',
+      updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : ''
+    };
+  }
+
+  function loadRecentOrders(win, nowMs) {
+    var w = win || root;
+    var refNow = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
+    try {
+      if (!w || !w.localStorage) return [];
+      var raw = w.localStorage.getItem(RECENT_ORDERS_KEY);
+      if (!raw) return [];
+      var parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      var seen = {};
+      var out = [];
+      var pruned = false;
+      for (var i = 0; i < parsed.length; i++) {
+        var norm = normalizeRecentOrderEntry(parsed[i]);
+        if (!norm || seen[norm.order_id]) {
+          pruned = true;
+          continue;
+        }
+        if (norm.updated_at) {
+          var ts = Date.parse(norm.updated_at);
+          if (Number.isFinite(ts) && (refNow - ts) > RECENT_ORDERS_TTL_MS) {
+            pruned = true;
+            continue;
+          }
+        }
+        seen[norm.order_id] = true;
+        out.push(norm);
+        if (out.length >= MAX_RECENT_ORDERS) {
+          if (i < parsed.length - 1) pruned = true;
+          break;
+        }
+      }
+      if (pruned) {
+        if (out.length > 0) w.localStorage.setItem(RECENT_ORDERS_KEY, JSON.stringify(out));
+        else w.localStorage.removeItem(RECENT_ORDERS_KEY);
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function buildRecentOrderEntry(order, token, nowIso) {
+    if (!order || !order.order_id || !token) return null;
+    var slotLabel = (I18n && typeof I18n.formatSlotLabel === 'function' && order.slot)
+      ? I18n.formatSlotLabel(order.slot)
+      : '';
+    var totalRm = typeof order.total_sen === 'number'
+      ? (order.total_sen / 100).toFixed(2)
+      : (order.total_rm !== undefined && order.total_rm !== null ? String(order.total_rm) : '0.00');
+    return {
+      order_id: String(order.order_id).trim(),
+      token: String(token).trim(),
+      total_rm: totalRm,
+      slot_label: slotLabel,
+      status: String(order.display_state || 'awaiting_payment'),
+      updated_at: nowIso || new Date().toISOString()
+    };
+  }
+
+  function saveRecentOrder(entry, win) {
+    var w = win || root;
+    var norm = normalizeRecentOrderEntry(entry);
+    if (!norm) return loadRecentOrders(w);
+    var existing = loadRecentOrders(w);
+    var prev = null;
+    var filtered = [];
+    for (var i = 0; i < existing.length; i++) {
+      if (existing[i].order_id === norm.order_id) prev = existing[i];
+      else filtered.push(existing[i]);
+    }
+    var merged = {
+      order_id: norm.order_id,
+      token: norm.token,
+      total_rm: norm.total_rm || (prev ? prev.total_rm : ''),
+      slot_label: norm.slot_label || (prev ? prev.slot_label : ''),
+      status: norm.status || (prev ? prev.status : 'awaiting_payment'),
+      updated_at: norm.updated_at || new Date().toISOString()
+    };
+    var next = [merged].concat(filtered).slice(0, MAX_RECENT_ORDERS);
+    try {
+      if (w && w.localStorage) {
+        w.localStorage.setItem(RECENT_ORDERS_KEY, JSON.stringify(next));
+      }
+    } catch (_) { /* ignore storage errors */ }
+    return next;
+  }
+
+  function removeRecentOrder(orderId, win) {
+    var w = win || root;
+    var oid = String(orderId || '').trim();
+    var next = loadRecentOrders(w).filter(function (x) { return x.order_id !== oid; });
+    try {
+      if (w && w.localStorage) {
+        if (next.length > 0) w.localStorage.setItem(RECENT_ORDERS_KEY, JSON.stringify(next));
+        else w.localStorage.removeItem(RECENT_ORDERS_KEY);
+      }
+    } catch (_) { /* ignore storage errors */ }
+    return next;
+  }
+
+  function clearRecentOrders(win) {
+    var w = win || root;
+    try {
+      if (w && w.localStorage) w.localStorage.removeItem(RECENT_ORDERS_KEY);
+    } catch (_) { /* ignore storage errors */ }
+    return [];
+  }
+
   var api = {
     ALL_DISPLAY_STATES: ALL_DISPLAY_STATES,
     ACTIVE_PICKUP_STATES: ACTIVE_PICKUP_STATES,
+    RECENT_ORDERS_KEY: RECENT_ORDERS_KEY,
+    MAX_RECENT_ORDERS: MAX_RECENT_ORDERS,
+    RECENT_ORDERS_TTL_MS: RECENT_ORDERS_TTL_MS,
     isSafePhotoPath: isSafePhotoPath,
     isSafeLocalImgPath: isSafeLocalImgPath,
     isSafeQrDataUrl: isSafeQrDataUrl,
@@ -252,7 +386,12 @@
     parseRecoveryFragment: parseRecoveryFragment,
     buildOrderFragment: buildOrderFragment,
     getPickupCodeDisplay: getPickupCodeDisplay,
-    getOrderActionVisibility: getOrderActionVisibility
+    getOrderActionVisibility: getOrderActionVisibility,
+    loadRecentOrders: loadRecentOrders,
+    buildRecentOrderEntry: buildRecentOrderEntry,
+    saveRecentOrder: saveRecentOrder,
+    removeRecentOrder: removeRecentOrder,
+    clearRecentOrders: clearRecentOrders
   };
 
   if (typeof root !== 'undefined') {
