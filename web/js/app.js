@@ -9,6 +9,7 @@
 
   var CART_KEY = 'csv_cart_v1';
   var LANG_KEY = 'csv_lang_v1';
+  var CAROUSEL_AUTOPLAY_MS = 5000;
 
   var state = {
     lang: 'zh',
@@ -42,6 +43,120 @@
 
   var lastFocusedEl = null;
   var uploadRedirectTimer = null;
+  var carouselTimer = null;
+  var carouselScrollDebounce = null;
+  var carouselInteracting = false;
+
+  function prefersReducedMotion() {
+    return Boolean(typeof root.matchMedia === 'function' && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function stopCarouselAutoplay() {
+    if (carouselTimer) {
+      clearInterval(carouselTimer);
+      carouselTimer = null;
+    }
+  }
+
+  function getHeroSlideCount() {
+    return State.buildHeroSlides(state.catalogue).length;
+  }
+
+  function updateCarouselDots(activeIdx) {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    var dots = document.querySelectorAll('.carousel-wrap .dot-btn');
+    for (var i = 0; i < dots.length; i++) {
+      var idx = Number(dots[i].getAttribute('data-index'));
+      dots[i].setAttribute('aria-current', idx === activeIdx ? 'true' : 'false');
+    }
+  }
+
+  function goToCarouselSlide(index, smooth) {
+    var total = getHeroSlideCount();
+    if (total === 0) return;
+    var nextIdx = ((Number(index) || 0) % total + total) % total;
+    state.carouselIndex = nextIdx;
+    updateCarouselDots(nextIdx);
+    var track = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById('hero-carousel')
+      : null;
+    if (!track) return;
+    var width = track.clientWidth || 0;
+    if (width > 0 && typeof track.scrollTo === 'function') {
+      track.scrollTo({ left: nextIdx * width, behavior: (smooth && !prefersReducedMotion()) ? 'smooth' : 'auto' });
+    } else if (track.children && track.children[nextIdx] && typeof track.children[nextIdx].scrollIntoView === 'function') {
+      track.children[nextIdx].scrollIntoView({ behavior: (smooth && !prefersReducedMotion()) ? 'smooth' : 'auto', inline: 'start', block: 'nearest' });
+    }
+  }
+
+  function shouldAutoplayCarousel() {
+    if (state.carouselPaused || carouselInteracting || prefersReducedMotion()) return false;
+    if (state.route.page !== 'shop' || state.cartOpen || state.menuOpen || state.productSheet) return false;
+    if (typeof document === 'undefined' || document.hidden) return false;
+    if (typeof document.getElementById !== 'function' || !document.getElementById('hero-carousel')) return false;
+    return getHeroSlideCount() >= 2;
+  }
+
+  function syncCarouselAutoplay() {
+    stopCarouselAutoplay();
+    if (shouldAutoplayCarousel() && CAROUSEL_AUTOPLAY_MS > 0) {
+      carouselTimer = setInterval(function () {
+        if (!shouldAutoplayCarousel()) {
+          stopCarouselAutoplay();
+          return;
+        }
+        goToCarouselSlide(state.carouselIndex + 1, true);
+      }, CAROUSEL_AUTOPLAY_MS);
+    }
+  }
+
+  function bindHeroCarousel() {
+    stopCarouselAutoplay();
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    var track = document.getElementById('hero-carousel');
+    if (!track) return;
+
+    var total = getHeroSlideCount();
+    if (total > 0) {
+      state.carouselIndex = Math.max(0, Math.min(state.carouselIndex || 0, total - 1));
+      updateCarouselDots(state.carouselIndex);
+      if (track.clientWidth > 0) {
+        track.scrollLeft = state.carouselIndex * track.clientWidth;
+      }
+    }
+
+    if (typeof track.addEventListener === 'function') {
+      track.addEventListener('scroll', function () {
+        if (carouselScrollDebounce) clearTimeout(carouselScrollDebounce);
+        carouselScrollDebounce = setTimeout(function () {
+          carouselScrollDebounce = null;
+          var count = getHeroSlideCount();
+          if (count === 0 || !track.clientWidth) return;
+          var idx = Math.max(0, Math.min(Math.round(track.scrollLeft / track.clientWidth), count - 1));
+          if (idx !== state.carouselIndex) {
+            state.carouselIndex = idx;
+            updateCarouselDots(idx);
+          }
+          syncCarouselAutoplay();
+        }, 80);
+      }, { passive: true });
+    }
+
+    var wrap = typeof track.closest === 'function' ? track.closest('.carousel-wrap') : null;
+    if (wrap && typeof wrap.addEventListener === 'function') {
+      var pauseHover = function () { carouselInteracting = true; stopCarouselAutoplay(); };
+      var resumeHover = function () { carouselInteracting = false; syncCarouselAutoplay(); };
+      wrap.addEventListener('mouseenter', pauseHover);
+      wrap.addEventListener('mouseleave', resumeHover);
+      wrap.addEventListener('touchstart', pauseHover, { passive: true });
+      wrap.addEventListener('touchend', resumeHover, { passive: true });
+      wrap.addEventListener('touchcancel', resumeHover, { passive: true });
+      wrap.addEventListener('focusin', pauseHover);
+      wrap.addEventListener('focusout', resumeHover);
+    }
+
+    syncCarouselAutoplay();
+  }
 
   function cancelUploadRedirect() {
     if (uploadRedirectTimer) {
@@ -115,6 +230,8 @@
         if (dlg && typeof dlg.focus === 'function') dlg.focus();
       }
     }
+
+    bindHeroCarousel();
   }
 
   function navigate(path, fragment, opts) {
@@ -528,16 +645,13 @@
       state.carouselPaused = !state.carouselPaused;
       render();
     } else if (act === 'carousel-prev' || act === 'carousel-next' || act === 'carousel-dot') {
-      var carItems = State.buildCarouselItems(state.catalogue);
-      if (carItems.length > 0) {
-        if (act === 'carousel-dot') state.carouselIndex = Number(btn.getAttribute('data-index')) || 0;
-        else if (act === 'carousel-prev') state.carouselIndex = (state.carouselIndex - 1 + carItems.length) % carItems.length;
-        else state.carouselIndex = (state.carouselIndex + 1) % carItems.length;
-        render();
-        var track = document.getElementById('hero-carousel');
-        if (track && track.children[state.carouselIndex] && typeof track.children[state.carouselIndex].scrollIntoView === 'function') {
-          track.children[state.carouselIndex].scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
-        }
+      var slideCount = getHeroSlideCount();
+      if (slideCount > 0) {
+        var targetIdx = act === 'carousel-dot'
+          ? (Number(btn.getAttribute('data-index')) || 0)
+          : (act === 'carousel-prev' ? state.carouselIndex - 1 : state.carouselIndex + 1);
+        goToCarouselSlide(targetIdx, true);
+        syncCarouselAutoplay();
       }
     }
   });
@@ -602,6 +716,13 @@
         e.target.classList.remove('is-broken');
       }
     }, true);
+    document.addEventListener('visibilitychange', syncCarouselAutoplay);
+  }
+
+  if (typeof root.matchMedia === 'function') {
+    var rmMq = root.matchMedia('(prefers-reduced-motion: reduce)');
+    if (typeof rmMq.addEventListener === 'function') rmMq.addEventListener('change', syncCarouselAutoplay);
+    else if (typeof rmMq.addListener === 'function') rmMq.addListener(syncCarouselAutoplay);
   }
 
   if (typeof document !== 'undefined' && typeof document.getElementById === 'function' && document.getElementById('app')) {
@@ -613,6 +734,7 @@
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+      CAROUSEL_AUTOPLAY_MS: CAROUSEL_AUTOPLAY_MS,
       state: state,
       loadInitialPrefs: loadInitialPrefs,
       loadCatalogue: loadCatalogue,
@@ -620,7 +742,9 @@
       navigate: navigate,
       submitCheckout: submitCheckout,
       handleReceiptFileChange: handleReceiptFileChange,
-      cancelUploadRedirect: cancelUploadRedirect
+      cancelUploadRedirect: cancelUploadRedirect,
+      goToCarouselSlide: goToCarouselSlide,
+      stopCarouselAutoplay: stopCarouselAutoplay
     };
   }
 })(typeof window !== 'undefined' ? window : globalThis);

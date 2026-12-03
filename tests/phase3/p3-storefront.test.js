@@ -92,17 +92,24 @@ test('T39: New collection, announcement (text & photo), SKU photo, trilingual te
   const tree = Render.renderShopHome(doc, { lang: 'zh', catalogue: cat, cart: [], carouselIndex: 0, carouselPaused: false });
   assert.ok(tree.findOne((n) => n.tagName === 'section' && n.attrs.id === 'col-winter26'));
   assert.ok(tree.findOne((n) => n.className === 'sale-banner' && n.textContent.includes('新品上架')));
-  assert.ok(tree.findOne((n) => n.className === 'ann-photo-card' && n.textContent.includes('快闪活动')));
+  // Photo announcement renders inside the hero carousel (and is NOT duplicated as .ann-photo-card)
+  const heroCar = tree.findOne((n) => n.attrs.id === 'hero-carousel');
+  assert.ok(heroCar);
+  assert.ok(heroCar.textContent.includes('快闪活动'));
+  assert.equal(tree.findOne((n) => n.className === 'ann-photo-card'), null);
   // <picture> with WebP srcset + JPG fallback
   const sources = tree.findAll((n) => n.tagName === 'source');
   assert.ok(sources.some((s) => s.attrs.type === 'image/webp' && s.attrs.srcset.includes('/photos/W26-MUG-600.webp 600w')));
+  assert.ok(sources.some((s) => s.attrs.type === 'image/webp' && s.attrs.srcset.includes('/photos/EVENT-1-600.webp 600w')));
   // Zero <script> elements injected from XSS string; rendered strictly as text
   assert.equal(tree.findAll((n) => n.tagName === 'script').length, 0);
   assert.ok(tree.textContent.includes(xssPayload));
 
-  // Carousel has 2 sellable items; hidden when < 2 sellable items
-  assert.ok(tree.findOne((n) => n.attrs.id === 'hero-carousel'));
-  const singleCat = makeSampleCatalogue({ skus: [cat.skus[0]] });
+  // Fallback to product carousel when there are no photo announcements: >= 2 sellable items shown, < 2 hidden
+  const productOnlyCat = makeSampleCatalogue({ skus: cat.skus, announcements: [] });
+  const prodTree = Render.renderShopHome(doc, { lang: 'en', catalogue: productOnlyCat, cart: [] });
+  assert.ok(prodTree.findOne((n) => n.attrs.id === 'hero-carousel'));
+  const singleCat = makeSampleCatalogue({ skus: [cat.skus[0]], announcements: [] });
   const singleTree = Render.renderShopHome(doc, { lang: 'en', catalogue: singleCat, cart: [] });
   assert.equal(singleTree.findOne((n) => n.attrs.id === 'hero-carousel'), null);
 
@@ -406,4 +413,78 @@ test('Compact layered Erasound room, logo + decorative bg, plain #16402c fallbac
   assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s*\{[\s\S]*min-height:\s*500px/);
   assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s+\.grid\s*\{\s*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /footer\.ft\s+\.muted\s*\{\s*color:\s*var\(--ink-muted\)/);
+});
+
+test('Uniqlo-style full-bleed hero slider: photo announcements, optional caption scrim, fallback, wrap-around, and autoplay timer', () => {
+  const doc = createDomShim();
+
+  // 1. Single photo-only announcement (no title/body): renders hero without controls and without .slide-scrim
+  const singlePhotoCat = makeSampleCatalogue({
+    skus: [makeSampleCatalogue().skus[0]],
+    announcements: [
+      { id: 'hero-1', title_zh: '', title_en: '', body_zh: '', body_en: '', photo: '/photos/HERO-1-1200.jpg' }
+    ]
+  });
+  const singleTree = Render.renderShopHome(doc, { lang: 'en', catalogue: singlePhotoCat, cart: [] });
+  assert.ok(singleTree.findOne((n) => n.attrs.id === 'hero-carousel'));
+  assert.equal(singleTree.findOne((n) => n.className === 'slide-scrim'), null);
+  assert.equal(singleTree.findOne((n) => n.className === 'carousel-controls'), null);
+  assert.equal(singleTree.findOne((n) => n.className === 'ann-photo-card'), null);
+
+  // 2. Multiple photo announcements + text announcement: hero shows controls, text-only stays in .sale-banner
+  const multiPhotoCat = makeSampleCatalogue({
+    announcements: [
+      { id: 'txt-1', title_zh: '全场包邮', title_en: 'Campus pickup open', body_zh: '', body_en: '', photo: null },
+      { id: 'hero-1', title_zh: '时光音乐节', title_en: 'Era Sound', body_zh: '周边预售', body_en: 'Merch drop', photo: '/photos/HERO-1-1200.jpg' },
+      { id: 'hero-2', title_zh: '共鸣系列', title_en: 'Resonance', body_zh: '', body_en: '', photo: '/photos/HERO-2-1200.jpg' }
+    ]
+  });
+  const multiTree = Render.renderShopHome(doc, { lang: 'en', catalogue: multiPhotoCat, cart: [], carouselIndex: 1, carouselPaused: false });
+  assert.ok(multiTree.findOne((n) => n.className === 'sale-banner' && n.textContent === 'Campus pickup open'));
+  assert.ok(multiTree.findOne((n) => n.className === 'carousel-controls'));
+  const slides = multiTree.findAll((n) => n.className.includes('slide-announcement'));
+  assert.equal(slides.length, 2);
+  assert.ok(slides[0].findOne((n) => n.className === 'slide-title' && n.textContent === 'Era Sound'));
+  assert.ok(slides[0].findOne((n) => n.className === 'slide-subtitle' && n.textContent === 'Merch drop'));
+  const dots = multiTree.findAll((n) => n.className === 'dot-btn');
+  assert.equal(dots.length, 2);
+  assert.equal(dots[1].attrs['aria-current'], 'true');
+
+  // 3. Wrap-around loop and CAROUSEL_AUTOPLAY_MS constant in app.js
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  try {
+    globalThis.document = {
+      addEventListener: () => {},
+      getElementById: () => null,
+      querySelectorAll: () => [],
+      documentElement: { lang: 'zh' }
+    };
+    globalThis.window = {
+      location: { pathname: '/', hash: '' },
+      addEventListener: () => {}
+    };
+    delete require.cache[require.resolve('../../web/js/app.js')];
+    const App = require('../../web/js/app.js');
+    assert.equal(App.CAROUSEL_AUTOPLAY_MS, 5000);
+    App.state.catalogue = multiPhotoCat;
+    App.state.carouselIndex = 0;
+    App.goToCarouselSlide(-1, false);
+    assert.equal(App.state.carouselIndex, 1);
+    App.goToCarouselSlide(App.state.carouselIndex + 1, false);
+    assert.equal(App.state.carouselIndex, 0);
+    App.stopCarouselAutoplay();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    delete require.cache[require.resolve('../../web/js/app.js')];
+  }
+
+  // 4. Full-bleed Uniqlo hero CSS rules
+  const css = fs.readFileSync(path.resolve(__dirname, '../../web/css/styles.css'), 'utf8');
+  assert.match(css, /\.slide\s*\{[\s\S]*flex:\s*0 0 100%;[\s\S]*height:\s*clamp\(320px,\s*52vw,\s*440px\);[\s\S]*border-radius:\s*0;/);
+  assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.slide\s*\{[\s\S]*height:\s*clamp\(420px,\s*42vw,\s*560px\);/);
+  assert.match(css, /\.slide-img\s*\{[\s\S]*object-position:\s*center 20%;[\s\S]*opacity:\s*1;/);
 });

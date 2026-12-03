@@ -117,6 +117,33 @@
     return items.slice(0, 4);
   }
 
+  function buildHeroSlides(catalogue) {
+    var anns = (catalogue && Array.isArray(catalogue.announcements)) ? catalogue.announcements : [];
+    var photoAnns = anns.filter(function (a) {
+      return Boolean(a && a.photo && isSafePhotoPath(a.photo));
+    });
+    if (photoAnns.length > 0) {
+      return photoAnns.map(function (ann) {
+        return {
+          kind: 'announcement',
+          id: ann.id || '',
+          photo: ann.photo,
+          title_zh: ann.title_zh || '',
+          title_en: ann.title_en || '',
+          body_zh: ann.body_zh || '',
+          body_en: ann.body_en || ''
+        };
+      });
+    }
+    var items = buildCarouselItems(catalogue);
+    return items.map(function (it) {
+      return {
+        kind: 'product',
+        item: it
+      };
+    });
+  }
+
   function parseRoute(pathname) {
     var clean = String(pathname || '/').replace(/\/+$/, '') || '/';
     if (clean === '/' || clean === '/shop') return { page: 'shop', itemId: null };
@@ -184,6 +211,7 @@
     buildPhotoSources: buildPhotoSources,
     groupCatalogueItems: groupCatalogueItems,
     buildCarouselItems: buildCarouselItems,
+    buildHeroSlides: buildHeroSlides,
     parseRoute: parseRoute,
     parseOrderFragment: parseOrderFragment,
     parseRecoveryFragment: parseRecoveryFragment,

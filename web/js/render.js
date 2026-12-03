@@ -88,7 +88,7 @@
       return svg;
     }
 
-    function pictureEl(url, altText, className) {
+    function pictureEl(url, altText, className, eager) {
       var sources = State.buildPhotoSources(url);
       if (!sources) return null;
       var pic = el('picture', null);
@@ -98,7 +98,7 @@
       pic.appendChild(el('img', {
         src: sources.fallbackSrc,
         alt: altText || '',
-        loading: 'lazy',
+        loading: eager ? 'eager' : 'lazy',
         className: className || ''
       }));
       return pic;
@@ -307,7 +307,6 @@
 
     var anns = Array.isArray(cat.announcements) ? cat.announcements : [];
     var textAnns = anns.filter(function (a) { return !a.photo; });
-    var photoAnns = anns.filter(function (a) { return Boolean(a.photo && State.isSafePhotoPath(a.photo)); });
 
     var shopState = (cat.shop && cat.shop.state) || 'open';
     var shopBanner = null;
@@ -318,51 +317,79 @@
       );
     }
 
-    var carouselItems = State.buildCarouselItems(cat);
+    var heroSlides = State.buildHeroSlides(cat);
     var carouselSection = null;
-    if (carouselItems.length >= 2) {
-      var activeSlide = Math.min(state.carouselIndex || 0, carouselItems.length - 1);
-      var slides = carouselItems.map(function (it, idx) {
+    if (heroSlides.length > 0) {
+      var activeSlide = Math.max(0, Math.min(state.carouselIndex || 0, heroSlides.length - 1));
+      var slides = heroSlides.map(function (s, idx) {
+        if (s.kind === 'announcement') {
+          var annTitle = String((lang === 'zh' ? (s.title_zh || s.title_en) : (s.title_en || s.title_zh)) || '').trim();
+          var annBody = String((lang === 'zh' ? (s.body_zh || s.body_en) : (s.body_en || s.body_zh)) || '').trim();
+          var annPic = d.pictureEl(s.photo, annTitle || annBody || '', 'slide-img', idx === 0);
+          var captionNode = (annTitle || annBody)
+            ? d.el('div', { className: 'slide-scrim' },
+                d.el('div', { className: 'slide-inner' },
+                  d.el('div', { className: 'slide-content' },
+                    annTitle ? d.el('span', { className: 'slide-title', text: annTitle }) : null,
+                    annBody ? d.el('span', { className: 'slide-subtitle', text: annBody }) : null
+                  )
+                )
+              )
+            : null;
+          return d.el('div', { className: 'slide slide-announcement slide-' + (idx % 4) }, annPic, captionNode);
+        }
+        var it = s.item;
         var firstImg = it.images && it.images[0];
-        var pic = firstImg ? d.pictureEl(firstImg.url, localizedName(it, lang), 'slide-img') : null;
+        var pTitle = localizedName(it, lang);
+        var pPic = firstImg ? d.pictureEl(firstImg.url, pTitle, 'slide-img', idx === 0) : null;
         return d.el('button', {
           type: 'button',
-          className: 'slide slide-' + (idx % 4),
+          className: 'slide slide-product slide-' + (idx % 4),
           'data-action': 'open-product',
           'data-item-id': it.item_id
         },
-          pic,
-          d.el('div', { className: 'slide-content' },
-            d.el('span', { className: 'slide-title', text: localizedName(it, lang) }),
-            d.el('span', { text: I18n.formatRM(it.minPriceSen) })
+          pPic,
+          d.el('div', { className: 'slide-scrim' },
+            d.el('div', { className: 'slide-inner' },
+              d.el('div', { className: 'slide-content' },
+                d.el('span', { className: 'slide-title', text: pTitle }),
+                d.el('span', { className: 'slide-subtitle', text: I18n.formatRM(it.minPriceSen) })
+              )
+            )
           )
         );
       });
-      var dots = carouselItems.map(function (_it, idx) {
-        return d.el('button', {
-          type: 'button',
-          className: 'dot-btn',
-          'data-action': 'carousel-dot',
-          'data-index': String(idx),
-          'aria-label': 'Slide ' + (idx + 1),
-          'aria-current': idx === activeSlide ? 'true' : 'false'
-        }, d.el('span', { className: 'dot-pip' }));
-      });
-      carouselSection = d.el('div', { className: 'wrap carousel-wrap' },
-        d.el('div', { className: 'car', id: 'hero-carousel' }, slides),
-        d.el('div', { className: 'carousel-controls' },
-          d.el('div', { className: 'dots' }, dots),
-          d.el('div', { className: 'carousel-nav' },
-            d.el('button', { type: 'button', className: 'carousel-pause carousel-arrow', 'data-action': 'carousel-prev', 'aria-label': I18n.t(lang, 'carousel_prev', null, text) }, '‹'),
-            d.el('button', { type: 'button', className: 'carousel-pause carousel-arrow', 'data-action': 'carousel-next', 'aria-label': I18n.t(lang, 'carousel_next', null, text) }, '›'),
-            d.el('button', {
-              type: 'button',
-              className: 'carousel-pause',
-              'data-action': 'carousel-pause',
-              'aria-pressed': state.carouselPaused ? 'true' : 'false'
-            }, I18n.t(lang, state.carouselPaused ? 'carousel_play' : 'carousel_pause', null, text))
+      var controlsNode = heroSlides.length >= 2
+        ? d.el('div', { className: 'carousel-controls' },
+            d.el('div', { className: 'carousel-controls-inner' },
+              d.el('div', { className: 'dots' },
+                heroSlides.map(function (_s, idx) {
+                  return d.el('button', {
+                    type: 'button',
+                    className: 'dot-btn',
+                    'data-action': 'carousel-dot',
+                    'data-index': String(idx),
+                    'aria-label': 'Slide ' + (idx + 1),
+                    'aria-current': idx === activeSlide ? 'true' : 'false'
+                  }, d.el('span', { className: 'dot-pip' }));
+                })
+              ),
+              d.el('div', { className: 'carousel-nav' },
+                d.el('button', { type: 'button', className: 'carousel-pause carousel-arrow', 'data-action': 'carousel-prev', 'aria-label': I18n.t(lang, 'carousel_prev', null, text) }, '‹'),
+                d.el('button', { type: 'button', className: 'carousel-pause carousel-arrow', 'data-action': 'carousel-next', 'aria-label': I18n.t(lang, 'carousel_next', null, text) }, '›'),
+                d.el('button', {
+                  type: 'button',
+                  className: 'carousel-pause',
+                  'data-action': 'carousel-pause',
+                  'aria-pressed': state.carouselPaused ? 'true' : 'false'
+                }, I18n.t(lang, state.carouselPaused ? 'carousel_play' : 'carousel_pause', null, text))
+              )
+            )
           )
-        )
+        : null;
+      carouselSection = d.el('section', { className: 'carousel-wrap', 'aria-roledescription': 'carousel', 'aria-label': I18n.t(lang, 'shop', null, text) },
+        d.el('div', { className: 'car', id: 'hero-carousel' }, slides),
+        controlsNode
       );
     }
 
@@ -432,20 +459,6 @@
       }
     }
 
-    var photoAnnNodes = photoAnns.map(function (ann) {
-      var title = lang === 'zh' ? (ann.title_zh || ann.title_en) : (ann.title_en || ann.title_zh);
-      var body = lang === 'zh' ? (ann.body_zh || ann.body_en) : (ann.body_en || ann.body_zh);
-      return d.el('div', { className: 'wrap' },
-        d.el('article', { className: 'ann-photo-card' },
-          d.el('div', { className: 'ann-photo-media' }, d.pictureEl(ann.photo, title)),
-          d.el('div', { className: 'ann-photo-body' },
-            d.el('h3', { text: title }),
-            body ? d.el('p', { className: 'muted', text: body }) : null
-          )
-        )
-      );
-    });
-
     var count = cartCount(state.cart);
     var total = cartTotalSen(state.cart, cat);
     var stickyBar = count > 0
@@ -468,7 +481,6 @@
       state.catalogueError ? d.el('div', { className: 'wrap' }, renderErrorBanner(doc, lang, state.catalogueError, null, text)) : null,
       shopBanner,
       carouselSection,
-      photoAnnNodes,
       rooms.length > 0 ? rooms : d.el('div', { className: 'wrap muted', text: I18n.t(lang, 'no_items', null, text) }),
       stickyBar,
       renderFooter(doc, state)

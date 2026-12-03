@@ -455,20 +455,24 @@ h3 {
   text-align: center;
 }
 
-/* Carousel */
+/* Full-bleed Uniqlo-style Hero Carousel */
 .carousel-wrap {
   position: relative;
-  padding-top: 16px;
-  padding-bottom: 16px;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
 }
 
 .carousel-wrap + .room {
-  margin-top: 12px;
+  margin-top: 28px;
 }
 
 .car {
   display: flex;
-  gap: 12px;
+  gap: 0;
+  width: 100%;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
@@ -480,11 +484,13 @@ h3 {
 }
 
 .slide {
-  flex: 0 0 322px;
-  height: 216px;
-  border-radius: 22px;
+  flex: 0 0 100%;
+  width: 100%;
+  height: clamp(320px, 52vw, 440px);
+  border-radius: 0;
   scroll-snap-align: start;
-  padding: 20px;
+  scroll-snap-stop: always;
+  padding: 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -512,50 +518,110 @@ h3 {
   background: #1C1C1E;
 }
 
+.slide picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 .slide-img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: .42;
+  object-position: center 20%;
+  opacity: 1;
+  display: block;
+}
+
+.slide-scrim {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.56) 100%);
+  padding: 56px 0 74px;
+}
+
+.slide-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 16px;
+  width: 100%;
 }
 
 .slide-content {
-  position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  max-width: 680px;
 }
 
 .slide-title {
-  font: 600 24px/1.2 var(--font-head);
+  font: 600 26px/1.2 var(--font-head);
+  color: #fff;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
+}
+
+.slide-subtitle {
+  font-size: 15px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
 }
 
 @media (min-width: 900px) {
   .slide {
-    flex-basis: 640px;
-    height: 340px;
+    height: clamp(420px, 42vw, 560px);
+  }
+
+  .slide-inner {
+    padding: 0 32px;
   }
 
   .slide-title {
-    font-size: 28px;
+    font-size: 36px;
   }
 }
 
 .carousel-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.carousel-controls-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 12px 16px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 12px;
   gap: 12px;
 }
 
+@media (min-width: 900px) {
+  .carousel-controls-inner {
+    padding: 14px 32px 20px;
+  }
+}
+
 .dots {
+  pointer-events: auto;
   display: flex;
   gap: 6px;
   align-items: center;
+  background: rgba(22, 24, 26, 0.46);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 22px;
+  padding: 4px 10px;
 }
 
 .dot-btn {
@@ -573,39 +639,66 @@ h3 {
   width: 6px;
   height: 6px;
   border-radius: 3px;
-  background: #C9CED1;
+  background: rgba(255, 255, 255, 0.55);
   display: block;
+  transition: width .2s ease, background-color .2s ease;
 }
 
 .dot-btn[aria-current="true"] .dot-pip {
   width: 20px;
-  background: var(--ink);
+  background: #ffffff;
 }
 
 .carousel-nav {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.carousel-arrow {
-  display: none;
-}
-
-@media (min-width: 900px) {
-  .carousel-arrow {
-    display: inline-flex;
-  }
 }
 
 .carousel-pause {
   min-height: 44px;
   padding: 0 14px;
   border-radius: 22px;
-  border: 1.5px solid var(--border);
-  background: var(--card);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(22, 24, 26, 0.46);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #ffffff;
   font-size: 13px;
   font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.carousel-arrow {
+  min-width: 44px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.carousel-wrap :focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--ink);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .carousel-wrap .dots,
+  .carousel-wrap .carousel-pause {
+    background: rgba(22, 24, 26, 0.85);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .carousel-wrap .dots,
+  .carousel-wrap .carousel-pause {
+    background: rgba(22, 24, 26, 0.85);
+  }
 }
 
 /* Collection Rooms & Product Grid (2 mobile -> 3 tablet -> 4 desktop) */
