@@ -396,14 +396,14 @@ test('Compact layered Erasound room, logo + decorative bg, plain #16402c fallbac
     assert.ok(fs.readdirSync(dir).includes(base), `Missing exact-case asset ${rel}`);
   }
 
-  // 4. CSS check: plain #16402c fallback, no --room-bg, no erasound-bg.jpg, broken-img fallback, min-height@900, 3-col@900 / 4-col@1100, footer muted uses --ink-muted
+  // 4. CSS check: plain #16402c fallback, no --room-bg, no erasound-bg.jpg, broken-img fallback, full-bleed Uniqlo cards, min-height:500px + 4-col@900, footer muted uses --ink-muted
   const css = fs.readFileSync(path.resolve(__dirname, '../../web/css/styles.css'), 'utf8');
   assert.equal(/erasound-bg\.jpg/i.test(css), false);
   assert.equal(/--room-bg/i.test(css), false);
   assert.match(css, /background-color:\s*#16402c/);
   assert.match(css, /\.room-bg-img\.is-broken\s*\{\s*display:\s*none;/);
-  assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s*\{[\s\S]*min-height:\s*480px/);
-  assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s+\.grid\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css, /@media\s*\(min-width:\s*1100px\)[\s\S]*\.room\.has-banner\s+\.grid\s*\{\s*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.room\.has-banner\s+\.tile\s*\{[\s\S]*padding:\s*0;[\s\S]*overflow:\s*hidden;[\s\S]*box-shadow:\s*0 8px 24px rgba\(0,\s*0,\s*0,\s*0\.14\)/);
+  assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s*\{[\s\S]*min-height:\s*500px/);
+  assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s+\.grid\s*\{\s*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /footer\.ft\s+\.muted\s*\{\s*color:\s*var\(--ink-muted\)/);
 });
