@@ -77,7 +77,7 @@
     } catch (_) { /* ignore */ }
   }
 
-  function loadCachedCatalogue(win) {
+  function loadCachedCatalogue(win, apiUrl) {
     var w = win || (typeof window !== 'undefined' ? window : null);
     try {
       if (!w || !w.localStorage) return null;
@@ -85,6 +85,7 @@
       if (!raw) return null;
       var parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || !parsed.data) return null;
+      if (apiUrl && parsed.api_url !== apiUrl) return null;
       if (typeof parsed.saved_at === 'number' && (Date.now() - parsed.saved_at) > CATALOGUE_CACHE_MAX_AGE_MS) {
         return null;
       }
@@ -96,15 +97,24 @@
     }
   }
 
-  function saveCachedCatalogue(data, win) {
+  function saveCachedCatalogue(data, win, apiUrl) {
     var w = win || (typeof window !== 'undefined' ? window : null);
     try {
       if (!w || !w.localStorage || !data || !Array.isArray(data.skus)) return;
-      w.localStorage.setItem(CATALOGUE_CACHE_KEY, JSON.stringify({
+      var payload = {
         saved_at: Date.now(),
         data: data
-      }));
+      };
+      if (apiUrl) payload.api_url = String(apiUrl);
+      w.localStorage.setItem(CATALOGUE_CACHE_KEY, JSON.stringify(payload));
     } catch (_) { /* ignore storage quota/disabled */ }
+  }
+
+  function clearCachedCatalogue(win) {
+    var w = win || (typeof window !== 'undefined' ? window : null);
+    try {
+      if (w && w.localStorage) w.localStorage.removeItem(CATALOGUE_CACHE_KEY);
+    } catch (_) { /* ignore */ }
   }
 
   function sleep(ms) {
@@ -382,6 +392,7 @@
     clearCheckoutRecovery: clearCheckoutRecovery,
     loadCachedCatalogue: loadCachedCatalogue,
     saveCachedCatalogue: saveCachedCatalogue,
+    clearCachedCatalogue: clearCachedCatalogue,
     requestJson: requestJson,
     fetchCatalogue: fetchCatalogue,
     createOrder: createOrder,

@@ -192,7 +192,9 @@ function sweepCommands_(ctx) {
     if (sweepRes && sweepRes.ok && sweepRes.data && sweepRes.data.sync_photos_requested && typeof syncPhotos_ === 'function') {
       sweepRes.data.sync_photos_result = syncPhotos_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
     }
-    if (sweepRes && sweepRes.ok && sweepRes.data && Array.isArray(sweepRes.data.instant_email_keys) && typeof trySendSingleEmailNow_ === 'function') {
+    if (sweepRes && sweepRes.ok && sweepRes.data && Array.isArray(sweepRes.data.instant_email_keys) &&
+        (typeof isEmailQueueOnly_ !== 'function' || !isEmailQueueOnly_(ctx)) &&
+        typeof trySendSingleEmailNow_ === 'function') {
       var emailCtx = createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book });
       for (var ek = 0; ek < sweepRes.data.instant_email_keys.length; ek++) {
         try {

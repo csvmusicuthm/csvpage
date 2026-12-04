@@ -360,14 +360,6 @@
     return next;
   }
 
-  function clearRecentOrders(win) {
-    var w = win || root;
-    try {
-      if (w && w.localStorage) w.localStorage.removeItem(RECENT_ORDERS_KEY);
-    } catch (_) { /* ignore storage errors */ }
-    return [];
-  }
-
   var api = {
     ALL_DISPLAY_STATES: ALL_DISPLAY_STATES,
     ACTIVE_PICKUP_STATES: ACTIVE_PICKUP_STATES,
@@ -390,8 +382,7 @@
     loadRecentOrders: loadRecentOrders,
     buildRecentOrderEntry: buildRecentOrderEntry,
     saveRecentOrder: saveRecentOrder,
-    removeRecentOrder: removeRecentOrder,
-    clearRecentOrders: clearRecentOrders
+    removeRecentOrder: removeRecentOrder
   };
 
   if (typeof root !== 'undefined') {

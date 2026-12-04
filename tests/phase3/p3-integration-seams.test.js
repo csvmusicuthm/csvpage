@@ -480,7 +480,7 @@ test('Phone-test regressions: Slots Date coercion in Sheets.js/Orders.js, I18n.f
   assert.equal(payTree.textContent.includes('Upload later'), false);
 });
 
-test('Latency Opts (Backend): ctx.rowCache write/lock safety, 25s full catalogue cache + invalidation, and 6h QR cache', () => {
+test('Latency Opts (Backend): ctx.rowCache write/lock safety, 60s full catalogue cache + invalidation, and 6h QR cache', () => {
   const rt = createPhase1Runtime();
   seedStandardShop(rt);
 
@@ -547,12 +547,28 @@ test('Latency Opts (Backend): ctx.rowCache write/lock safety, 25s full catalogue
   const cat4 = rt.callGet('catalogue');
   assert.equal(cat4.data.skus.find((s) => s.sku_id === 'SG-TEE-M').available, 10);
 
-  // 25s TTL expiry naturally refreshes catalogue
-  const openBeforeTtl = rt.stats.openByIdCalls;
-  rt.advanceMs(26000);
+  // 60s TTL: stays warm at +30s and refreshes at +61s
+  const openBeforeMidTtl = rt.stats.openByIdCalls;
+  rt.advanceMs(30000);
+  const catMid = rt.callGet('catalogue');
+  assert.equal(catMid.ok, true);
+  assert.equal(rt.stats.openByIdCalls, openBeforeMidTtl, '60s catalogue cache must stay warm at 30s');
+
+  rt.advanceMs(31000);
   const cat5 = rt.callGet('catalogue');
   assert.equal(cat5.ok, true);
-  assert.ok(rt.stats.openByIdCalls > openBeforeTtl);
+  assert.ok(rt.stats.openByIdCalls > openBeforeMidTtl);
+
+  // publishSnapshot_ immediately invalidates full catalogue response cache
+  rt.sheets.Merch._rawRows[4][12] = false; // deactivate NO-PRICE-SKU so draft validates
+  const openBeforePub = rt.stats.openByIdCalls;
+  const pubRes = rt.vm.publishSnapshot_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  assert.equal(pubRes.ok, true);
+  const catAfterPub = rt.callGet('catalogue');
+  assert.equal(catAfterPub.ok, true);
+  assert.equal(catAfterPub.data.version, 1);
+  assert.equal(rt.dumpTable('Snapshots').length, 1);
+  assert.ok(rt.stats.openByIdCalls > openBeforePub, 'publishSnapshot_ must invalidate 60s catalogue cache');
 
   // 3) QR 6h cache keyed by dest_id + content_hash
   let driveQrReads = 0;
@@ -578,7 +594,7 @@ test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72
   assert.match(headers, /^\/css\/\*\r?\n\s+Cache-Control:\s*public, max-age=300/m);
   assert.match(headers, /^\/js\/\*\r?\n\s+Cache-Control:\s*public, max-age=300/m);
 
-  // 2) Stale-while-revalidate catalogue cache helper
+  // 2) Stale-while-revalidate catalogue cache helper (with apiUrl scoping & clearCachedCatalogue)
   const store = new Map();
   const fakeWin = {
     localStorage: {
@@ -587,9 +603,19 @@ test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72
       removeItem: (k) => store.delete(k)
     }
   };
-  const sampleCat = { version: 5, shop: { state: 'open' }, skus: [{ sku_id: 'SG-TEE-M' }] };
+  const sampleCat = { version: 5, shop: { state: 'open' }, skus: [{ sku_id: 'SG-TEE-M', item_id: 'SG-TEE', collection_id: 'shiguang', name_zh: '时光衣', name_en: 'Time Tee', price_sen: 4500, available: 5, sellable: true }], collections: [{ collection_id: 'shiguang', title_zh: '时光', title_en: 'Time', sort: 1 }], slots: [], text: {} };
+  const apiUrlA = 'https://script.google.com/macros/s/AKfycbTestExecId_123/exec';
+  const apiUrlB = 'https://script.google.com/macros/s/AKfycbOtherExecId_456/exec';
+  Api.saveCachedCatalogue(sampleCat, fakeWin, apiUrlA);
+  assert.deepEqual(Api.loadCachedCatalogue(fakeWin, apiUrlA), sampleCat);
+  assert.equal(Api.loadCachedCatalogue(fakeWin, apiUrlB), null, 'Cache must not leak across different API URLs');
+  // Legacy un-scoped cache entry (missing api_url) is rejected when apiUrl is supplied, but readable without apiUrl
   Api.saveCachedCatalogue(sampleCat, fakeWin);
+  assert.equal(Api.loadCachedCatalogue(fakeWin, apiUrlA), null, 'Legacy cache without api_url must be ignored when apiUrl is specified');
   assert.deepEqual(Api.loadCachedCatalogue(fakeWin), sampleCat);
+  Api.clearCachedCatalogue(fakeWin);
+  assert.equal(Api.loadCachedCatalogue(fakeWin, apiUrlA), null);
+  Api.saveCachedCatalogue(sampleCat, fakeWin, apiUrlA);
 
   // 3) Compression targets max 1200px & quality 0.72 and emits onStage('compressing')
   const prevFR = globalThis.FileReader;
@@ -803,6 +829,39 @@ test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72
     assert.equal(App.state.route.page, 'order');
     assert.equal(App.state.order.display_state, 'expired');
     assert.equal(appContainer.findOne((n) => n.attrs['data-banner'] === 'receipt-received'), null);
+
+    // 6) Stale-while-revalidate loadCatalogue: renders cached immediately, skips redundant render when unchanged, silently updates on fresh change
+    App.state.route = { page: 'shop', itemId: null };
+    App.state.catalogue = null;
+    App.state.catalogueLoading = true;
+    Api.saveCachedCatalogue(sampleCat, globalThis.window, apiUrlA);
+    let catGetCount = 0;
+    globalThis.fetch = async () => {
+      catGetCount++;
+      if (catGetCount === 1) {
+        return { text: async () => JSON.stringify({ ok: true, data: sampleCat }) };
+      }
+      const updatedCat = Object.assign({}, sampleCat, {
+        skus: [Object.assign({}, sampleCat.skus[0], { available: 2 })]
+      });
+      return { text: async () => JSON.stringify({ ok: true, data: updatedCat }) };
+    };
+    let renderCalls = 0;
+    const origAppend = appContainer.appendChild.bind(appContainer);
+    appContainer.appendChild = (node) => { renderCalls++; return origAppend(node); };
+
+    // First load: hydrates from cache (1 render), fresh matches cache -> no 2nd render
+    await App.loadCatalogue();
+    assert.equal(App.state.catalogueLoading, false);
+    assert.equal(renderCalls, 1, 'Unchanged fresh response must not trigger duplicate render');
+    assert.equal(App.state.catalogue.skus[0].available, 5);
+
+    // Second load: fresh has updated stock (2 left) -> silently updates UI
+    await App.loadCatalogue();
+    assert.equal(renderCalls, 2, 'Changed fresh response must silently update UI');
+    assert.equal(App.state.catalogue.skus[0].available, 2);
+    assert.ok(appContainer.textContent.includes('仅剩 2 件'));
+    appContainer.appendChild = origAppend;
   } finally {
     globalThis.FileReader = prevFR;
     globalThis.Image = prevImg;

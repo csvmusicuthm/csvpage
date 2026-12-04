@@ -22,6 +22,9 @@
     button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
     button.danger { background: #dc2626; color: #fff; border-color: #dc2626; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.is-loading { position: relative; padding-left: 24px; opacity: 0.85; }
+    button.is-loading::before { content: ""; position: absolute; left: 8px; top: 50%; width: 10px; height: 10px; margin-top: -6px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: admin-spin 0.6s linear infinite; }
+    @keyframes admin-spin { to { transform: rotate(360deg); } }
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; margin-bottom: 8px; }
     .order-item { cursor: pointer; }
     .order-item:hover { border-color: #2563eb; }
@@ -102,19 +105,98 @@
         return 'RM ' + ((Number(sen) || 0) / 100).toFixed(2);
       }
 
-      function setButtonsDisabled(disabled) {
-        var btns = document.querySelectorAll('button');
-        for (var i = 0; i < btns.length; i++) {
-          btns[i].disabled = Boolean(disabled);
+      function setButtonLoading(btn, loading) {
+        if (!btn) return;
+        if (loading) {
+          state.activeBtn = btn;
+          state.activeBtnLabel = btn.textContent;
+          btn.disabled = true;
+          btn.setAttribute('aria-busy', 'true');
+          btn.classList.add('is-loading');
+          btn.textContent = 'Saving...';
+        } else {
+          btn.disabled = false;
+          btn.removeAttribute('aria-busy');
+          btn.classList.remove('is-loading');
+          if (state.activeBtn === btn && state.activeBtnLabel) {
+            btn.textContent = state.activeBtnLabel;
+          }
+          if (state.activeBtn === btn) {
+            state.activeBtn = null;
+            state.activeBtnLabel = '';
+          }
         }
       }
 
       function restoreActiveBtn() {
         if (state.activeBtn) {
-          state.activeBtn.textContent = state.activeBtnLabel || state.activeBtn.textContent;
-          state.activeBtn = null;
-          state.activeBtnLabel = '';
+          setButtonLoading(state.activeBtn, false);
         }
+      }
+
+      function orderBelongsToQueue(ord, queueName) {
+        if (!ord) return false;
+        if (queueName === 'all') return true;
+        if (ord.queues && Object.prototype.hasOwnProperty.call(ord.queues, queueName)) {
+          return Boolean(ord.queues[queueName]);
+        }
+        if (ord.closed_at) return false;
+        if (queueName === 'awaiting_verification') return ord.effective_status === 'payment_submitted';
+        if (queueName === 'ready_for_pickup') return ord.display_state === 'ready_for_pickup';
+        if (queueName === 'needs_attention') {
+          return Boolean((ord.flags && ord.flags.length > 0) || ord.over_two_days || ord.refund_owed_sen > 0 || ord.display_state === 'needs_new_slot');
+        }
+        return false;
+      }
+
+      function orderMatchesSearch(ord, searchStr) {
+        var q = String(searchStr || '').trim().toLowerCase();
+        if (!q) return true;
+        var hay = (String(ord.order_id || '') + ' ' + String(ord.name || '') + ' ' + String(ord.whatsapp_norm || '') + ' ' + String(ord.email_norm || '')).toLowerCase();
+        return hay.indexOf(q) !== -1;
+      }
+
+      function applyActionUpdate(res) {
+        if (!state.workspace || !res) return false;
+        if (!res.counts || !res.shop) return false;
+
+        // Discard any pre-action loadWorkspace() still in flight; if the user switched
+        // tabs or triggered a reload mid-action, schedule a clean post-action reload.
+        state.requestSeq++;
+        if (state.loadingWorkspace) {
+          state.pendingReload = true;
+        }
+
+        state.workspace.shop = res.shop;
+        state.workspace.counts = res.counts;
+
+        var updatedOrder = res.order || null;
+        if (updatedOrder && updatedOrder.order_id) {
+          var list = (state.workspace.orders || []).slice();
+          var idx = -1;
+          for (var i = 0; i < list.length; i++) {
+            if (list[i].order_id === updatedOrder.order_id) { idx = i; break; }
+          }
+          var keepInList = orderBelongsToQueue(updatedOrder, state.queue) && orderMatchesSearch(updatedOrder, state.search);
+          if (keepInList) {
+            if (idx !== -1) list[idx] = updatedOrder;
+            else list.unshift(updatedOrder);
+          } else if (idx !== -1) {
+            list.splice(idx, 1);
+          }
+          state.workspace.orders = list;
+        }
+
+        renderBanner();
+        renderTabs();
+        renderOrderListOnly();
+
+        if (state.selectedOrderId && updatedOrder && updatedOrder.order_id === state.selectedOrderId) {
+          document.getElementById('queueView').style.display = 'none';
+          document.getElementById('orderDetail').style.display = 'block';
+          renderDetail(updatedOrder);
+        }
+        return true;
       }
 
       function showResult(mode, msg) {
@@ -151,7 +233,6 @@
         if (attempt > 15) {
           state.busy = false;
           restoreActiveBtn();
-          setButtonsDisabled(false);
           showResult('queued', 'Still queued in ' + res.tab + ' (check result column in Sheet).');
           loadWorkspace();
           return;
@@ -162,9 +243,10 @@
               if (poll && poll.done) {
                 state.busy = false;
                 restoreActiveBtn();
-                setButtonsDisabled(false);
                 showResult(poll.ok ? 'applied' : 'rejected', poll.message);
-                loadWorkspace();
+                if (poll.ok || poll.payment_applied) {
+                  if (!applyActionUpdate(poll)) loadWorkspace();
+                }
               } else {
                 pollQueuedResult(res, attempt + 1);
               }
@@ -172,7 +254,6 @@
             .withFailureHandler(function (err) {
               state.busy = false;
               restoreActiveBtn();
-              setButtonsDisabled(false);
               showResult('rejected', 'REJECTED: ' + (err && err.message ? err.message : 'Poll error'));
             })
             .adminPollCommandResult(res.tab, res.row_id, res.payload_hash, res.row_index, res.companion || null);
@@ -182,12 +263,7 @@
       function runAction(payload, triggerBtn) {
         if (state.busy) return;
         state.busy = true;
-        if (triggerBtn) {
-          state.activeBtn = triggerBtn;
-          state.activeBtnLabel = triggerBtn.textContent;
-          triggerBtn.textContent = 'Saving...';
-        }
-        setButtonsDisabled(true);
+        setButtonLoading(triggerBtn, true);
         payload.actor = getActor();
         google.script.run
           .withSuccessHandler(function (res) {
@@ -198,14 +274,14 @@
             }
             state.busy = false;
             restoreActiveBtn();
-            setButtonsDisabled(false);
             showResult(Boolean(res && res.ok) ? 'applied' : 'rejected', res && res.message ? res.message : 'Done');
-            loadWorkspace();
+            if (res && (res.ok || res.payment_applied)) {
+              if (!applyActionUpdate(res)) loadWorkspace();
+            }
           })
           .withFailureHandler(function (err) {
             state.busy = false;
             restoreActiveBtn();
-            setButtonsDisabled(false);
             showResult('rejected', 'REJECTED: ' + (err && err.message ? err.message : 'Unexpected error'));
           })
           .adminExecuteAction(payload);
@@ -245,7 +321,7 @@
           var btn = el('button', 'tab-btn' + (state.queue === d[0] ? ' active' : ''),
             d[1] + ' (' + (counts[d[0]] || 0) + ')');
           btn.type = 'button';
-          btn.disabled = state.busy || state.loadingWorkspace;
+          btn.disabled = state.loadingWorkspace;
           btn.addEventListener('click', function () {
             state.queue = d[0];
             state.selectedOrderId = null;
@@ -257,7 +333,7 @@
         });
       }
 
-      function renderOrders() {
+      function renderOrderListOnly() {
         var list = document.getElementById('orderList');
         clearNode(list);
         var orders = (state.workspace && state.workspace.orders) ? state.workspace.orders : [];
@@ -291,6 +367,11 @@
             list.appendChild(card);
           });
         }
+        return selected;
+      }
+
+      function renderOrders() {
+        var selected = renderOrderListOnly();
 
         if (state.selectedOrderId) {
           if (selected) {
@@ -610,7 +691,6 @@
         }
 
         box.appendChild(card);
-        if (state.busy) setButtonsDisabled(true);
       }
 
       function loadWorkspace() {

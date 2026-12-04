@@ -15,6 +15,48 @@ var EMAIL_PRIORITIES_ = {
 };
 
 /**
+ * Determine whether email sending is strictly queue-only (default: true).
+ * Set Script Property EMAIL_QUEUE_ONLY = 'false' (or '0'/'no') to opt into instant send.
+ */
+function isEmailQueueOnly_(ctx) {
+  var raw = ctx && ctx.props && ctx.props.EMAIL_QUEUE_ONLY !== undefined && ctx.props.EMAIL_QUEUE_ONLY !== null
+    ? String(ctx.props.EMAIL_QUEUE_ONLY).trim().toLowerCase()
+    : '';
+  if (!raw) return true;
+  return raw !== 'false' && raw !== '0' && raw !== 'no';
+}
+
+/**
+ * Send an email using the authenticated trigger owner's default address,
+ * keeping `name: 'CSV Music Club'` and omitting `noReply` and custom `from`
+ * so SPF/DKIM alignment stays intact. Prefers GmailApp with MailApp fallback.
+ */
+function sendEmailMessage_(recipient, content) {
+  var opts = { name: 'CSV Music Club' };
+  if (content && content.htmlBody) opts.htmlBody = content.htmlBody;
+  if (typeof GmailApp !== 'undefined' && GmailApp && typeof GmailApp.sendEmail === 'function') {
+    try {
+      GmailApp.sendEmail(recipient, content.subject, content.body, opts);
+      return;
+    } catch (err) {
+      var msg = String(err && err.message ? err.message : err);
+      if (!/permission|authoriz|scope|insufficient/i.test(msg)) {
+        throw err;
+      }
+      // If gmail.send scope is not yet authorized, fall back cleanly to MailApp.
+    }
+  }
+  var mailOpts = {
+    to: recipient,
+    name: 'CSV Music Club',
+    subject: content.subject,
+    body: content.body
+  };
+  if (content && content.htmlBody) mailOpts.htmlBody = content.htmlBody;
+  MailApp.sendEmail(mailOpts);
+}
+
+/**
  * Escape HTML special characters for safe inline email rendering.
  */
 function escapeHtml_(str) {
@@ -395,6 +437,9 @@ function reconcileStaleSendingEmails_(ctx) {
  * and finalizes by message_key under ScriptLock. Never throws or fails the caller.
  */
 function trySendSingleEmailNow_(ctx, messageKey) {
+  if (isEmailQueueOnly_(ctx)) {
+    return { ok: true, queued_only: true, skipped: true, reason: 'QUEUE_ONLY' };
+  }
   if (!messageKey || (ctx && ctx.lockHeld)) {
     return { ok: false, skipped: true, reason: ctx && ctx.lockHeld ? 'LOCK_HELD' : 'NO_KEY' };
   }
@@ -463,16 +508,9 @@ function trySendSingleEmailNow_(ctx, messageKey) {
     }
 
     var content = buildEmailContent_(ctx, claimRes.row, claimRes.ord, claimRes.cfg);
-    var mailOpts = {
-      to: claimRes.recipient,
-      name: 'CSV Music Club',
-      subject: content.subject,
-      body: content.body
-    };
-    if (content.htmlBody) mailOpts.htmlBody = content.htmlBody;
 
     try {
-      MailApp.sendEmail(mailOpts);
+      sendEmailMessage_(claimRes.recipient, content);
     } catch (sendErr) {
       var errMsg = String(sendErr && sendErr.message ? sendErr.message : 'SEND_FAILED');
       withScriptLock_({ ctx: ctx }, function (lctx) {
@@ -599,16 +637,9 @@ function processEmailQueue_(ctx) {
 
     // Regenerate content if token_version or instructions_version changed since queueing.
     var content = buildEmailContent_(ctx, claim.row, claim.ord, claim.cfg);
-    var mailOpts = {
-      to: claim.recipient,
-      name: 'CSV Music Club',
-      subject: content.subject,
-      body: content.body
-    };
-    if (content.htmlBody) mailOpts.htmlBody = content.htmlBody;
 
     try {
-      MailApp.sendEmail(mailOpts);
+      sendEmailMessage_(claim.recipient, content);
       remaining--;
       sent++;
       withScriptLock_({ ctx: ctx }, function (lctx) {

@@ -6,7 +6,7 @@
 
 var CATALOGUE_CACHE_KEY_ = 'p1_catalogue_static_v1';
 var CATALOGUE_FULL_CACHE_KEY_ = 'p1_catalogue_full_v1';
-var CATALOGUE_FULL_CACHE_TTL_SEC_ = 25;
+var CATALOGUE_FULL_CACHE_TTL_SEC_ = 60;
 
 function getCachedCatalogueEnvelopeJson_() {
   try {

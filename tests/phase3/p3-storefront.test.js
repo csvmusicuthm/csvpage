@@ -689,7 +689,7 @@ test('DuitNow QR enlargement CSS and csv_recent_orders localStorage persistence 
   assert.equal(list[0].order_id, 'ORD-5');
   assert.equal(list[0].status, 'ready_for_pickup');
 
-  // 3) Render.renderFindOrder: hidden when empty, rendered above lookup form when non-empty
+  // 3) Render.renderFindOrder: hidden when empty, rendered above lookup form when non-empty; no remove/clear buttons
   const doc = createDomShim();
   const emptyFind = Render.renderFindOrder(doc, { lang: 'zh', catalogue: makeSampleCatalogue(), recentOrders: [], cart: [] });
   assert.equal(emptyFind.findOne((n) => n.attrs['data-section'] === 'recent-orders'), null);
@@ -706,6 +706,16 @@ test('DuitNow QR enlargement CSS and csv_recent_orders localStorage persistence 
   const recentSec = filledFindZh.findOne((n) => n.attrs['data-section'] === 'recent-orders');
   assert.ok(recentSec);
   assert.ok(recentSec.textContent.includes('本设备最近订单'));
+  assert.equal(recentSec.findOne((n) => n.attrs['data-action'] === 'remove-recent-order'), null);
+  assert.equal(recentSec.findOne((n) => n.attrs['data-action'] === 'clear-recent-orders'), null);
+  assert.equal(recentSec.textContent.includes('移除'), false);
+  assert.equal(recentSec.textContent.includes('清除全部'), false);
+  const zhActionContainers = recentSec.findAll((n) => n.className === 'recent-order-actions');
+  assert.equal(zhActionContainers.length, 2);
+  for (const box of zhActionContainers) {
+    assert.equal(box.children.length, 1);
+    assert.ok(box.children[0].className.includes('recent-open-btn'));
+  }
   const payLink = recentSec.findOne((n) => n.tagName === 'a' && n.attrs.href === '/pay#o=ORD-PAY&t=TPAY');
   const orderLink = recentSec.findOne((n) => n.tagName === 'a' && n.attrs.href === '/order#o=ORD-RDY&t=TRDY');
   assert.ok(payLink);
@@ -718,8 +728,13 @@ test('DuitNow QR enlargement CSS and csv_recent_orders localStorage persistence 
     cart: []
   });
   assert.ok(filledFindEn.textContent.includes('Recent Orders on This Device'));
+  const recentSecEn = filledFindEn.findOne((n) => n.attrs['data-section'] === 'recent-orders');
+  assert.equal(recentSecEn.findOne((n) => n.attrs['data-action'] === 'remove-recent-order'), null);
+  assert.equal(recentSecEn.findOne((n) => n.attrs['data-action'] === 'clear-recent-orders'), null);
 
-  // Remove single & clear all + 30-day TTL pruning
+  // clearRecentOrders removed from public State API; internal removeRecentOrder (for TOKEN_INVALID auto-pruning) & 30-day TTL pruning preserved
+  assert.equal(State.clearRecentOrders, undefined);
+  assert.equal(State.MAX_RECENT_ORDERS, 10);
   State.removeRecentOrder('ORD-5', fakeWin);
   assert.equal(State.loadRecentOrders(fakeWin).some((x) => x.order_id === 'ORD-5'), false);
   State.saveRecentOrder({
@@ -731,6 +746,4 @@ test('DuitNow QR enlargement CSS and csv_recent_orders localStorage persistence 
   }, fakeWin);
   const afterTtl = State.loadRecentOrders(fakeWin, Date.parse('2026-03-01T00:00:00.000Z'));
   assert.equal(afterTtl.some((x) => x.order_id === 'ORD-OLD'), false, 'Entries older than 30 days must be pruned');
-  State.clearRecentOrders(fakeWin);
-  assert.deepEqual(State.loadRecentOrders(fakeWin), []);
 });

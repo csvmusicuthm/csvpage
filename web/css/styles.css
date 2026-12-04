@@ -1307,18 +1307,6 @@ input.bad {
   font-size: 14px;
 }
 
-.recent-remove-btn,
-.recent-clear-btn {
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 18px;
-  border: 1px solid var(--border);
-  background: #fff;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 700;
-}
-
 .copy-btn {
   min-height: 44px;
   padding: 0 14px;

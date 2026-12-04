@@ -184,7 +184,8 @@
         var parsed = JSON.parse(savedCart);
         if (Array.isArray(parsed)) state.cart = parsed;
       }
-      var cachedCat = Api.loadCachedCatalogue(root);
+      var apiUrl = typeof document !== 'undefined' ? Config.getApiUrl(document) : '';
+      var cachedCat = Api.loadCachedCatalogue(root, apiUrl);
       if (cachedCat) {
         state.catalogue = cachedCat;
         state.catalogueLoading = false;
@@ -286,19 +287,33 @@
       return;
     }
     if (!state.catalogue) {
-      state.catalogueLoading = true;
-      render();
+      var cachedCat = Api.loadCachedCatalogue(root, apiUrl);
+      if (cachedCat) {
+        state.catalogue = cachedCat;
+        state.catalogueLoading = false;
+        render();
+      } else {
+        state.catalogueLoading = true;
+        render();
+      }
     }
+    var hadCatalogue = Boolean(state.catalogue);
+    var hadError = Boolean(state.catalogueError);
+    var prevJson = state.catalogue ? JSON.stringify(state.catalogue) : '';
     var res = await Api.fetchCatalogue(apiUrl);
     state.catalogueLoading = false;
     if (res.ok) {
+      var nextJson = JSON.stringify(res.data);
       state.catalogue = res.data;
       state.catalogueError = null;
-      Api.saveCachedCatalogue(res.data, root);
+      Api.saveCachedCatalogue(res.data, root, apiUrl);
+      if (!hadCatalogue || hadError || nextJson !== prevJson) {
+        render();
+      }
     } else if (!state.catalogue) {
       state.catalogueError = (res.error && res.error.code) || 'INTERNAL';
+      render();
     }
-    render();
   }
 
   async function loadOrderFromFragment() {
@@ -418,6 +433,7 @@
       state.cart = [];
       saveCart();
       Api.clearCheckoutRecovery(root);
+      Api.clearCachedCatalogue(root);
       state.requestId = null;
       navigate('/pay', State.buildOrderFragment(res.data.order.order_id, res.data.token), {
         order: res.data.order,
@@ -625,14 +641,14 @@
     } else if (act === 'confirm-reschedule' && state.order && state.orderToken && state.rescheduleSlotId) {
       Api.rescheduleOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken, state.rescheduleSlotId).then(function (r) {
         state.orderModal = null;
-        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); state.orderActionError = null; }
+        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
       });
     } else if (act === 'confirm-cancel' && state.order && state.orderToken) {
       Api.cancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
         state.orderModal = null;
-        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); state.orderActionError = null; }
+        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
       });
@@ -643,12 +659,6 @@
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
       });
-    } else if (act === 'remove-recent-order') {
-      state.recentOrders = State.removeRecentOrder(btn.getAttribute('data-order-id'), root);
-      render();
-    } else if (act === 'clear-recent-orders') {
-      state.recentOrders = State.clearRecentOrders(root);
-      render();
     } else if (act === 'submit-find') {
       var apiUrl = Config.getApiUrl(document);
       if (!String(state.findContact || '').trim()) {

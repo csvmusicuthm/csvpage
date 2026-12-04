@@ -290,81 +290,152 @@ test('Stage 1 Audit: Stale email suppression, token/instructions regeneration, a
   assert.equal(resends.length, 3);
 });
 
-test('Bilingual HTML emails, safe instant send outside ScriptLock, failure fallback, and per-email link_resend cooldown', () => {
+test('Bilingual HTML emails, default queue-only mode, clean sender headers (GmailApp preferred), opt-in instant send, and link_resend cooldown', () => {
+  // Part A: Default queue-only mode (EMAIL_QUEUE_ONLY unset -> true)
   const rt = createPhase1Runtime();
   seedStandardShop(rt);
 
-  // 1) order.create triggers instant order_ack outside ScriptLock with friendly name, bilingual subject, HTML CTA & pickup code
+  // 1) order.create only enqueues order_ack (zero instant send as Web App user)
   const { order: ord1 } = createOrder(rt, 'req-bilingual-1', {
     name: 'Alice <Test>',
     email: 'bilingual@example.com',
     whatsapp: '012-1112233'
   });
+  assert.equal(rt.getSentEmails().length, 0, 'Default queue-only mode must not instant-send on order.create');
+  const ackRow = rt.dumpTable('EmailLog').find((e) => e.order_id === ord1.order_id && e.type === 'order_ack');
+  assert.equal(ackRow.status, 'queued');
+
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const proc1 = rt.vm.processEmailQueue_(ctx);
+  assert.equal(proc1.data.sent, 1);
   assert.equal(rt.stats.mailSendsInsideLock, 0);
   const emails1 = rt.getSentEmails();
   assert.equal(emails1.length, 1);
   assert.equal(emails1[0].name, 'CSV Music Club');
+  assert.equal(emails1[0].noReply, undefined);
+  assert.equal(emails1[0].from, undefined);
   assert.equal(emails1[0].subject, `【CSV 音乐社】订单已收到 ${ord1.order_id} | Order Received`);
   assert.match(emails1[0].htmlBody, /查看订单 \/ View Order/);
   assert.match(emails1[0].htmlBody, /Alice &lt;Test&gt;/);
   assert.match(emails1[0].htmlBody, new RegExp(ord1.pickup_code));
   assert.equal(/dest D1|instructions v1/i.test(emails1[0].htmlBody + emails1[0].body), false);
 
-  // 2) confirmPayment_ triggers instant payment_confirmed outside ScriptLock
-  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  // 2) confirmPayment_ enqueues payment_confirmed (queued), and processEmailQueue_ sends via GmailApp when available
   rt.vm.recordPayment_(ctx, {
     dest_id: 'D1', bank_reference: 'BIL-PAY-1', amount_sen: 4500,
     allocations: [{ order_id: ord1.order_id, amount_sen: 4500 }]
   });
   const confRes = rt.vm.confirmPayment_(ctx, { order_id: ord1.order_id, actor: 'Treasurer' });
   assert.equal(confRes.ok, true);
-  assert.equal(rt.stats.mailSendsInsideLock, 0);
-  const emails2 = rt.getSentEmails();
-  assert.equal(emails2.length, 2);
-  assert.equal(emails2[1].subject, `【CSV 音乐社】付款已确认，可准备取货 ${ord1.order_id} | Payment Confirmed`);
-  assert.match(emails2[1].htmlBody, /查看订单 \/ View Order/);
+  assert.equal(rt.getSentEmails().length, 1, 'confirmPayment_ must remain queue-only by default');
 
-  // 3) Per-email cooldown: a second order on the same email still receives link_resend on a single order.find,
-  //    but a repeat order.find within 3 minutes is suppressed by cooldown; after >3m it sends again.
+  const gmailCalls = [];
+  rt.vm.GmailApp = {
+    sendEmail: (to, subject, body, opts) => {
+      gmailCalls.push({ to, subject, body, opts });
+    }
+  };
+  const proc2 = rt.vm.processEmailQueue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  delete rt.vm.GmailApp;
+  assert.equal(proc2.data.sent, 1);
+  assert.equal(gmailCalls.length, 1);
+  assert.equal(gmailCalls[0].to, 'bilingual@example.com');
+  assert.equal(gmailCalls[0].subject, `【CSV 音乐社】付款已确认，可准备取货 ${ord1.order_id} | Payment Confirmed`);
+  assert.equal(gmailCalls[0].opts.name, 'CSV Music Club');
+  assert.equal(gmailCalls[0].opts.noReply, undefined);
+  assert.equal(gmailCalls[0].opts.from, undefined);
+  assert.match(gmailCalls[0].opts.htmlBody, /查看订单 \/ View Order/);
+
+  // 3) Per-email cooldown: order.find enqueues link_resend (queue-only), repeat within 3m suppressed, after >3m enqueues again
   const { order: ord2 } = createOrder(rt, 'req-bilingual-2', {
     name: 'Alice Two',
     email: 'bilingual@example.com',
     whatsapp: '012-1112234'
   });
-  const countBeforeFind = rt.getSentEmails().length;
   const f1 = rt.callPost({ op: 'order.find', contact: 'bilingual@example.com' });
   assert.equal(f1.ok, true);
-  const afterFind1 = rt.getSentEmails();
-  assert.equal(afterFind1.length, countBeforeFind + 2);
-  assert.equal(afterFind1[afterFind1.length - 1].subject, `【CSV 音乐社】您的订单链接 ${ord2.order_id} | Your Order Link`);
+  assert.equal(rt.dumpTable('EmailLog').filter((e) => e.type === 'link_resend').length, 2);
 
   const fSpam = rt.callPost({ op: 'order.find', contact: 'bilingual@example.com' });
   assert.equal(fSpam.ok, true);
-  assert.equal(rt.getSentEmails().length, countBeforeFind + 2, 'Repeat order.find within 3m cooldown must not send');
+  assert.equal(rt.dumpTable('EmailLog').filter((e) => e.type === 'link_resend').length, 2, 'Repeat order.find within 3m cooldown must not enqueue');
 
   rt.advanceMs(4 * 60000);
   const fAfter = rt.callPost({ op: 'order.find', contact: 'bilingual@example.com' });
   assert.equal(fAfter.ok, true);
-  assert.equal(rt.getSentEmails().length, countBeforeFind + 4, 'order.find after 3m cooldown sends again');
+  assert.equal(rt.dumpTable('EmailLog').filter((e) => e.type === 'link_resend').length, 4, 'order.find after 3m cooldown enqueues again');
 
-  // 4) Safe fallback when MailApp throws or quota is 0: order.create succeeds, row stays queued, worker retries later
-  const origSend = rt.vm.MailApp.sendEmail;
-  rt.vm.MailApp.sendEmail = () => { throw new Error('TEMP_MAIL_ERR'); };
-  const { order: ordFail } = createOrder(rt, 'req-bilingual-fail', {
+  const proc3 = rt.vm.processEmailQueue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  assert.equal(proc3.data.sent, 5); // ord2 order_ack + 2 link_resends (f1) + 2 link_resends (fAfter)
+  assert.ok(rt.getSentEmails().some((m) => m.subject === `【CSV 音乐社】您的订单链接 ${ord2.order_id} | Your Order Link`));
+
+  // Part B: Opt-in instant send (EMAIL_QUEUE_ONLY = 'false') + safe failure fallback
+  const rtInst = createPhase1Runtime({ properties: { EMAIL_QUEUE_ONLY: 'false' } });
+  seedStandardShop(rtInst);
+  const { order: ordInst } = createOrder(rtInst, 'req-instant-1', {
+    name: 'Instant Buyer',
+    email: 'instant@example.com',
+    whatsapp: '012-8881111'
+  });
+  assert.equal(rtInst.stats.mailSendsInsideLock, 0);
+  assert.equal(rtInst.getSentEmails().length, 1);
+  assert.equal(rtInst.getSentEmails()[0].to, 'instant@example.com');
+  assert.ok(ordInst.order_id);
+
+  // Safe fallback when MailApp throws in instant-send mode: order.create succeeds, row stays queued, worker retries later
+  const origSend = rtInst.vm.MailApp.sendEmail;
+  rtInst.vm.MailApp.sendEmail = () => { throw new Error('TEMP_MAIL_ERR'); };
+  const { order: ordFail } = createOrder(rtInst, 'req-bilingual-fail', {
     name: 'Retry Buyer',
     email: 'retry@example.com',
     whatsapp: '012-9991111'
   });
-  rt.vm.MailApp.sendEmail = origSend;
-  const queuedRow = rt.dumpTable('EmailLog').find((e) => e.order_id === ordFail.order_id && e.type === 'order_ack');
+  rtInst.vm.MailApp.sendEmail = origSend;
+  const queuedRow = rtInst.dumpTable('EmailLog').find((e) => e.order_id === ordFail.order_id && e.type === 'order_ack');
   assert.equal(queuedRow.status, 'queued');
   assert.equal(queuedRow.attempts, 1);
   assert.equal(queuedRow.last_error, 'TEMP_MAIL_ERR');
 
-  const retryProc = rt.vm.processEmailQueue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  const retryProc = rtInst.vm.processEmailQueue_(rtInst.vm.createExecContext_({ nowMs: rtInst.getNowMs() }));
   assert.equal(retryProc.data.sent, 1);
-  const sentAfterRetry = rt.dumpTable('EmailLog').find((e) => e.order_id === ordFail.order_id && e.type === 'order_ack');
+  const sentAfterRetry = rtInst.dumpTable('EmailLog').find((e) => e.order_id === ordFail.order_id && e.type === 'order_ack');
   assert.equal(sentAfterRetry.status, 'sent');
+
+  // Part C: GmailApp OAuth permission error falls back cleanly to MailApp; non-permission error rethrows & keeps row queued
+  const rtFb = createPhase1Runtime();
+  seedStandardShop(rtFb);
+  const { order: ordPerm } = createOrder(rtFb, 'req-gmail-perm', {
+    name: 'Perm Buyer',
+    email: 'perm@example.com',
+    whatsapp: '012-7771111'
+  });
+  rtFb.vm.GmailApp = {
+    sendEmail: () => { throw new Error('Specified permissions are not sufficient to call GmailApp.sendEmail'); }
+  };
+  const fbProc = rtFb.vm.processEmailQueue_(rtFb.vm.createExecContext_({ nowMs: rtFb.getNowMs() }));
+  assert.equal(fbProc.data.sent, 1);
+  assert.equal(rtFb.getSentEmails().length, 1);
+  assert.equal(rtFb.getSentEmails()[0].to, 'perm@example.com');
+  assert.equal(rtFb.getSentEmails()[0].name, 'CSV Music Club');
+  assert.equal(rtFb.getSentEmails()[0].noReply, undefined);
+  assert.equal(rtFb.getSentEmails()[0].from, undefined);
+  assert.equal(rtFb.dumpTable('EmailLog').find((e) => e.order_id === ordPerm.order_id).status, 'sent');
+
+  const { order: ordNonPerm } = createOrder(rtFb, 'req-gmail-nonperm', {
+    name: 'NonPerm Buyer',
+    email: 'nonperm@example.com',
+    whatsapp: '012-7772222'
+  });
+  rtFb.vm.GmailApp = {
+    sendEmail: () => { throw new Error('TEMP_GMAIL_ERR'); }
+  };
+  const nonPermProc = rtFb.vm.processEmailQueue_(rtFb.vm.createExecContext_({ nowMs: rtFb.getNowMs() }));
+  delete rtFb.vm.GmailApp;
+  assert.equal(nonPermProc.data.sent, 0);
+  assert.equal(rtFb.getSentEmails().length, 1, 'Non-permission GmailApp error must NOT fall back to MailApp');
+  const nonPermRow = rtFb.dumpTable('EmailLog').find((e) => e.order_id === ordNonPerm.order_id);
+  assert.equal(nonPermRow.status, 'queued');
+  assert.equal(nonPermRow.last_error, 'TEMP_GMAIL_ERR');
 });
 
 test('Audit Remediation: atomic sending claim, stale-sending reconcile, priority guard, active-only pickup code, and zero cooldown', () => {
@@ -397,9 +468,9 @@ test('Audit Remediation: atomic sending claim, stale-sending reconcile, priority
   assert.equal(rt.dumpTable('EmailLog').find((r) => r.order_id === ordA.order_id).status, 'uncertain');
   assert.ok(rt.dumpTable('Health').find((h) => h.alert_key === `email_send_uncertain:${ackRowA.message_key}` && h.status === 'open'));
 
-  // 2) Priority guard in trySendSingleEmailNow_: when quota=1 and priority-1 payment_confirmed is queued,
+  // 2) Priority guard in trySendSingleEmailNow_ (when instant send enabled): when quota=1 and priority-1 payment_confirmed is queued,
   //    order.find (priority-4 link_resend) defers so payment_confirmed sends first.
-  const rtPrio = createPhase1Runtime({ mailQuota: 0 });
+  const rtPrio = createPhase1Runtime({ mailQuota: 0, properties: { EMAIL_QUEUE_ONLY: 'false' } });
   seedStandardShop(rtPrio);
   const { order: ordP } = createOrder(rtPrio, 'req-prio-1', { email: 'prio@example.com', whatsapp: '012-2000011' });
   const ctxP = rtPrio.vm.createExecContext_({ nowMs: rtPrio.getNowMs() });
@@ -426,6 +497,7 @@ test('Audit Remediation: atomic sending claim, stale-sending reconcile, priority
   rtCode.vm.committeeCancel_(ctxC, { order_id: ordC.order_id, actor: 'Admin', reason: 'test cancel' });
   rtCode.advanceMs(4 * 60000);
   rtCode.callPost({ op: 'order.find', contact: 'code@example.com' });
+  rtCode.vm.processEmailQueue_(rtCode.vm.createExecContext_({ nowMs: rtCode.getNowMs() }));
   const lastLinkMail = rtCode.getSentEmails().pop();
   assert.match(lastLinkMail.subject, /Your Order Link/);
   assert.equal(lastLinkMail.htmlBody.includes('Pickup Code'), false, 'Cancelled order email must not show Pickup Code box');

@@ -558,7 +558,9 @@ function handleOrderCreate_(ctx, body) {
         token_version: lockedResult.order.token_version,
         recipient_email: lockedResult.order.email_norm
       });
-      if (ackEnq && ackEnq.ok && !ackEnq.duplicate && typeof trySendSingleEmailNow_ === 'function') {
+      if (ackEnq && ackEnq.ok && !ackEnq.duplicate &&
+          typeof isEmailQueueOnly_ === 'function' && !isEmailQueueOnly_(ctx) &&
+          typeof trySendSingleEmailNow_ === 'function') {
         trySendSingleEmailNow_(ctx, ackEnq.message_key);
       }
     } catch (_) { /* Email reconciler (5.10) recovers missed order_ack */ }
@@ -855,7 +857,9 @@ function handleOrderFind_(ctx, body) {
     if (lockRes && lockRes.busy) {
       return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };
     }
-    if (lockRes && lockRes.ok && Array.isArray(lockRes.queuedKeys) && typeof trySendSingleEmailNow_ === 'function') {
+    if (lockRes && lockRes.ok && Array.isArray(lockRes.queuedKeys) &&
+        (typeof isEmailQueueOnly_ !== 'function' || !isEmailQueueOnly_(ctx)) &&
+        typeof trySendSingleEmailNow_ === 'function') {
       for (var qk = 0; qk < lockRes.queuedKeys.length; qk++) {
         try {
           trySendSingleEmailNow_(ctx, lockRes.queuedKeys[qk]);
@@ -884,7 +888,9 @@ function confirmPayment_(ctx, params) {
     var res = withScriptLock_({ ctx: ctx }, function (lockedCtx) {
       return confirmPayment_(lockedCtx, params);
     });
-    if (res && res.ok && res.data && res.data.email_message_key && typeof trySendSingleEmailNow_ === 'function') {
+    if (res && res.ok && res.data && res.data.email_message_key &&
+        (typeof isEmailQueueOnly_ !== 'function' || !isEmailQueueOnly_(ctx)) &&
+        typeof trySendSingleEmailNow_ === 'function') {
       try {
         trySendSingleEmailNow_(ctx, res.data.email_message_key);
       } catch (_) { /* best-effort instant send; 5-min worker retries */ }
@@ -953,6 +959,7 @@ function confirmPayment_(ctx, params) {
     reason: params.reason || (eff === 'expired' ? 'reinstate_and_confirm' : 'confirm_payment')
   });
   clearHealth_(ctx, 'review_backlog:' + orderId);
+  invalidateCatalogueResponseCache_();
 
   var emailMessageKey = '';
   if (typeof enqueueEmail_ === 'function') {
@@ -1007,6 +1014,7 @@ function rejectReceipt_(ctx, params) {
     reason: 'reject_receipt:' + reason
   });
   clearHealth_(ctx, 'review_backlog:' + ord.order_id);
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { order_id: ord.order_id, status: 'pending_payment', expires_at: newExp } };
 }
 
@@ -1038,6 +1046,7 @@ function markReviewed_(ctx, params) {
     reason: 'mark_reviewed:' + String(params.note || '')
   });
   clearHealth_(ctx, 'review_backlog:' + ord.order_id);
+  invalidateCatalogueResponseCache_();
   return { ok: true, data: { order_id: ord.order_id, last_reviewed_at: ctx.nowIso } };
 }
 

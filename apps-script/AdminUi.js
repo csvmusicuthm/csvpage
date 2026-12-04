@@ -86,7 +86,7 @@ function openAdminSidebar() {
 function menuRefreshDashboard() {
   var ctx = createExecContext_();
   if (!isSpreadsheetOwner_(ctx)) {
-    try { SpreadsheetApp.getUi().alert(OWNER_ONLY_MENU_MSG_); } catch (_) {}
+    try { SpreadsheetApp.getUi().alert(OWNER_ONLY_MENU_MSG_); } catch (_) { }
     return { ok: false, owner_only: true, message: OWNER_ONLY_MENU_MSG_ };
   }
   return refreshDashboard_(ctx);
@@ -98,7 +98,7 @@ function menuRefreshDashboard() {
 function menuOrganizeTabs() {
   var ctx = createExecContext_();
   if (!isSpreadsheetOwner_(ctx)) {
-    try { SpreadsheetApp.getUi().alert(OWNER_ONLY_MENU_MSG_); } catch (_) {}
+    try { SpreadsheetApp.getUi().alert(OWNER_ONLY_MENU_MSG_); } catch (_) { }
     return { ok: false, owner_only: true, message: OWNER_ONLY_MENU_MSG_ };
   }
   return setupAdminWorkbookLayout_(ctx);
@@ -681,6 +681,151 @@ function refreshDashboard_(ctx) {
 }
 
 /**
+ * Build a single sidebar order card + queue membership flags.
+ */
+function buildAdminOrderCard_(ord, ctx, allocs, txns, ops, slotsById, linesByOrder, uploadsByOrder) {
+  var eff = effectiveStatus_(ord, ctx.nowMs);
+  var bal = computeOrderBalances_(ord, eff, allocs, txns, ops);
+  var slot = slotsById[ord.slot_id] || null;
+  var disp = computeDisplayState_(ord, eff, bal, slot, ctx.nowMs);
+  var flags = parseFlags_(ord.flags);
+
+  var twoDaysMs = 2 * 86400000;
+  var refIso = ord.last_reviewed_at || ord.first_receipt_at || ord.created_at;
+  var refMs = Date.parse(refIso);
+  var reviewAgeDays = Number.isFinite(refMs) ? Math.floor((ctx.nowMs - refMs) / 86400000) : 0;
+  var overTwoDays = eff === 'payment_submitted' && Number.isFinite(refMs) && (ctx.nowMs - refMs) >= twoDaysMs;
+  var needsAttn = flags.length > 0 || overTwoDays || bal.refund_owed > 0 || disp === 'needs_new_slot';
+
+  var matchingLines = (linesByOrder[ord.order_id] || []).filter(function (x) {
+    return !ord.op_id || x.op_id === ord.op_id;
+  }).map(function (x) {
+    return {
+      sku_id: x.sku_id,
+      name_en: x.name_en || x.name_zh || x.sku_id,
+      variant_label: x.variant_label || '',
+      qty: Number(x.qty) || 0,
+      unit_price_sen: Number(x.unit_price_sen) || 0
+    };
+  });
+
+  return {
+    order_id: ord.order_id,
+    display_state: disp,
+    effective_status: eff,
+    closed_at: ord.closed_at || '',
+    name: ord.name || '',
+    whatsapp_norm: ord.whatsapp_norm || '',
+    email_norm: ord.email_norm || '',
+    total_sen: Number(ord.total_sen) || 0,
+    gross_paid_sen: bal.gross_paid,
+    refunded_sen: bal.refunded,
+    amount_due_sen: bal.amount_due,
+    refund_owed_sen: bal.refund_owed,
+    slot_id: ord.slot_id || '',
+    slot_label: slot ? (slot.date + ' ' + slot.start + '-' + slot.end + ' (' + slot.location + ')') : (ord.slot_id || ''),
+    dest_id: ord.dest_id || '',
+    flags: flags,
+    notes: ord.notes || '',
+    over_two_days: overTwoDays,
+    review_age_days: reviewAgeDays,
+    items: matchingLines,
+    receipts: uploadsByOrder[ord.order_id] || [],
+    queues: {
+      awaiting_verification: !ord.closed_at && eff === 'payment_submitted',
+      ready_for_pickup: !ord.closed_at && disp === 'ready_for_pickup',
+      needs_attention: !ord.closed_at && needsAttn
+    }
+  };
+}
+
+/**
+ * Compute lightweight post-action update payload (shop status, queue counts, and
+ * single updated order card) for in-place sidebar updates without full reload.
+ */
+function buildAdminActionUpdate_(ctx, orderId) {
+  var cfg = readConfig_(ctx);
+  var orders = readTable_(ctx, 'Orders');
+  var allocs = readTable_(ctx, 'Allocations');
+  var txns = readTable_(ctx, 'BankTransactions');
+  var ops = readTable_(ctx, 'Operations');
+  var slots = readTable_(ctx, 'Slots');
+  var frozenSkus = getIntegrityFrozenSkus_(ctx);
+  var pauseReasons = evaluateLivePauseReasons_(ctx, cfg, orders, frozenSkus);
+  var healthOpen = readTable_(ctx, 'Health').filter(function (h) { return h.status === 'open'; }).length;
+
+  var slotsById = {};
+  for (var s = 0; s < slots.length; s++) slotsById[slots[s].slot_id] = slots[s];
+
+  var counts = { awaiting_verification: 0, ready_for_pickup: 0, needs_attention: 0, all: 0 };
+  var targetOrd = null;
+  var targetId = String(orderId || '').trim();
+  var twoDaysMs = 2 * 86400000;
+
+  for (var i = 0; i < orders.length; i++) {
+    var ord = orders[i];
+    if (targetId && ord.order_id === targetId) targetOrd = ord;
+    var eff = effectiveStatus_(ord, ctx.nowMs);
+    var bal = computeOrderBalances_(ord, eff, allocs, txns, ops);
+    var slot = slotsById[ord.slot_id] || null;
+    var disp = computeDisplayState_(ord, eff, bal, slot, ctx.nowMs);
+    var flags = parseFlags_(ord.flags);
+    var refIso = ord.last_reviewed_at || ord.first_receipt_at || ord.created_at;
+    var refMs = Date.parse(refIso);
+    var overTwoDays = eff === 'payment_submitted' && Number.isFinite(refMs) && (ctx.nowMs - refMs) >= twoDaysMs;
+    var needsAttn = flags.length > 0 || overTwoDays || bal.refund_owed > 0 || disp === 'needs_new_slot';
+
+    counts.all++;
+    if (!ord.closed_at) {
+      if (eff === 'payment_submitted') counts.awaiting_verification++;
+      if (disp === 'ready_for_pickup') counts.ready_for_pickup++;
+      if (needsAttn) counts.needs_attention++;
+    }
+  }
+
+  var updatedCard = null;
+  if (targetOrd) {
+    var linesByOrder = {};
+    var orderLines = readTable_(ctx, 'OrderLines');
+    for (var l = 0; l < orderLines.length; l++) {
+      var ln = orderLines[l];
+      if (ln.order_id === targetOrd.order_id) {
+        if (!linesByOrder[ln.order_id]) linesByOrder[ln.order_id] = [];
+        linesByOrder[ln.order_id].push(ln);
+      }
+    }
+    var uploadsByOrder = {};
+    var uploads = readTable_(ctx, 'UploadLog');
+    for (var u = 0; u < uploads.length; u++) {
+      var up = uploads[u];
+      if (up.order_id === targetOrd.order_id && up.status === 'completed' && up.file_id) {
+        if (!uploadsByOrder[up.order_id]) uploadsByOrder[up.order_id] = [];
+        uploadsByOrder[up.order_id].push({
+          upload_id: up.upload_id,
+          file_id: up.file_id,
+          drive_url: 'https://drive.google.com/file/d/' + encodeURIComponent(String(up.file_id)) + '/view',
+          created_at: up.created_at,
+          superseded_by: up.superseded_by || ''
+        });
+      }
+    }
+    updatedCard = buildAdminOrderCard_(targetOrd, ctx, allocs, txns, ops, slotsById, linesByOrder, uploadsByOrder);
+  }
+
+  return {
+    shop: {
+      state: !cfg.shop_open ? 'CLOSED' : (pauseReasons.length > 0 ? 'PAUSED' : 'OPEN'),
+      shop_open: Boolean(cfg.shop_open),
+      manual_pause: Boolean(cfg.manual_pause),
+      pause_reasons: pauseReasons,
+      open_health_alerts: healthOpen
+    },
+    counts: counts,
+    order: updatedCard
+  };
+}
+
+/**
  * Read-only sidebar data provider: returns shop status, queue counts, destinations,
  * slots, and filtered order cards with private Drive receipt links.
  */
@@ -730,34 +875,21 @@ function adminGetWorkspaceState(filter) {
 
   var counts = { awaiting_verification: 0, ready_for_pickup: 0, needs_attention: 0, all: 0 };
   var cards = [];
-  var twoDaysMs = 2 * 86400000;
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
-    var eff = effectiveStatus_(ord, ctx.nowMs);
-    var bal = computeOrderBalances_(ord, eff, allocs, txns, ops);
-    var slot = slotsById[ord.slot_id] || null;
-    var disp = computeDisplayState_(ord, eff, bal, slot, ctx.nowMs);
-    var flags = parseFlags_(ord.flags);
-
-    var refIso = ord.last_reviewed_at || ord.first_receipt_at || ord.created_at;
-    var refMs = Date.parse(refIso);
-    var reviewAgeDays = Number.isFinite(refMs) ? Math.floor((ctx.nowMs - refMs) / 86400000) : 0;
-    var overTwoDays = eff === 'payment_submitted' && Number.isFinite(refMs) && (ctx.nowMs - refMs) >= twoDaysMs;
-    var needsAttn = flags.length > 0 || overTwoDays || bal.refund_owed > 0 || disp === 'needs_new_slot';
+    var card = buildAdminOrderCard_(ord, ctx, allocs, txns, ops, slotsById, linesByOrder, uploadsByOrder);
 
     counts.all++;
-    if (!ord.closed_at) {
-      if (eff === 'payment_submitted') counts.awaiting_verification++;
-      if (disp === 'ready_for_pickup') counts.ready_for_pickup++;
-      if (needsAttn) counts.needs_attention++;
-    }
+    if (card.queues.awaiting_verification) counts.awaiting_verification++;
+    if (card.queues.ready_for_pickup) counts.ready_for_pickup++;
+    if (card.queues.needs_attention) counts.needs_attention++;
 
     var inQueue = false;
     if (queue === 'all') inQueue = true;
-    else if (queue === 'awaiting_verification') inQueue = !ord.closed_at && eff === 'payment_submitted';
-    else if (queue === 'ready_for_pickup') inQueue = !ord.closed_at && disp === 'ready_for_pickup';
-    else if (queue === 'needs_attention') inQueue = !ord.closed_at && needsAttn;
+    else if (queue === 'awaiting_verification') inQueue = card.queues.awaiting_verification;
+    else if (queue === 'ready_for_pickup') inQueue = card.queues.ready_for_pickup;
+    else if (queue === 'needs_attention') inQueue = card.queues.needs_attention;
 
     if (!inQueue) continue;
 
@@ -766,41 +898,7 @@ function adminGetWorkspaceState(filter) {
       if (hay.indexOf(search) === -1) continue;
     }
 
-    var matchingLines = (linesByOrder[ord.order_id] || []).filter(function (x) {
-      return !ord.op_id || x.op_id === ord.op_id;
-    }).map(function (x) {
-      return {
-        sku_id: x.sku_id,
-        name_en: x.name_en || x.name_zh || x.sku_id,
-        variant_label: x.variant_label || '',
-        qty: Number(x.qty) || 0,
-        unit_price_sen: Number(x.unit_price_sen) || 0
-      };
-    });
-
-    cards.push({
-      order_id: ord.order_id,
-      display_state: disp,
-      effective_status: eff,
-      closed_at: ord.closed_at || '',
-      name: ord.name || '',
-      whatsapp_norm: ord.whatsapp_norm || '',
-      email_norm: ord.email_norm || '',
-      total_sen: Number(ord.total_sen) || 0,
-      gross_paid_sen: bal.gross_paid,
-      refunded_sen: bal.refunded,
-      amount_due_sen: bal.amount_due,
-      refund_owed_sen: bal.refund_owed,
-      slot_id: ord.slot_id || '',
-      slot_label: slot ? (slot.date + ' ' + slot.start + '-' + slot.end + ' (' + slot.location + ')') : (ord.slot_id || ''),
-      dest_id: ord.dest_id || '',
-      flags: flags,
-      notes: ord.notes || '',
-      over_two_days: overTwoDays,
-      review_age_days: reviewAgeDays,
-      items: matchingLines,
-      receipts: uploadsByOrder[ord.order_id] || []
-    });
+    cards.push(card);
   }
 
   return {
@@ -1051,19 +1149,13 @@ function combineRecordAndConfirmPoll_(payPolled, confirmPolled, orderId) {
 }
 
 /**
- * Poll the status of a queued Command Protocol row (read-only; safe for Editors).
- * Optional `companion` polls a paired PaymentEntries row for compound record_and_confirm_payment.
+ * Read-only internal helper: poll a single Command Protocol row without building
+ * a full workspace update payload.
  */
-function adminPollCommandResult(tabName, rowId, payloadHash, rowIndex, companion) {
-  if (companion && companion.tab) {
-    var payPolled = adminPollCommandResult(companion.tab, companion.row_id, companion.payload_hash, companion.row_index);
-    var confirmPolled = adminPollCommandResult(tabName, rowId, payloadHash, rowIndex);
-    return combineRecordAndConfirmPoll_(payPolled, confirmPolled, companion.order_id || '');
-  }
+function pollCommandRow_(ctx, tabName, rowId, payloadHash, rowIndex) {
   if (STAFF_COMMAND_TABS_.indexOf(tabName) === -1) {
     return { ok: false, done: true, status: 'REJECTED', message: 'Invalid command tab' };
   }
-  var ctx = createExecContext_();
   var rows = readTable_(ctx, tabName);
   var match = null;
   if (rowId) {
@@ -1106,9 +1198,41 @@ function adminPollCommandResult(tabName, rowId, payloadHash, rowIndex, companion
     status: isApplied ? 'APPLIED' : 'REJECTED',
     tab: tabName,
     row_id: match.row_id || '',
+    order_id: match.order_id || '',
     result: resStr,
     message: resStr
   };
+}
+
+/**
+ * Poll the status of a queued Command Protocol row (read-only; safe for Editors).
+ * Optional `companion` polls a paired PaymentEntries row for compound record_and_confirm_payment.
+ */
+function adminPollCommandResult(tabName, rowId, payloadHash, rowIndex, companion) {
+  var ctx = createExecContext_();
+  if (companion && companion.tab) {
+    var payPolled = pollCommandRow_(ctx, companion.tab, companion.row_id, companion.payload_hash, companion.row_index);
+    var confirmPolled = pollCommandRow_(ctx, tabName, rowId, payloadHash, rowIndex);
+    var combinedPoll = combineRecordAndConfirmPoll_(payPolled, confirmPolled, companion.order_id || '');
+    if (combinedPoll && combinedPoll.done && (combinedPoll.ok || combinedPoll.payment_applied)) {
+      var pollUpd = buildAdminActionUpdate_(ctx, companion.order_id || '');
+      combinedPoll.order = pollUpd.order;
+      combinedPoll.counts = pollUpd.counts;
+      combinedPoll.shop = pollUpd.shop;
+    }
+    return combinedPoll;
+  }
+  var out = pollCommandRow_(ctx, tabName, rowId, payloadHash, rowIndex);
+  if (out && out.done && out.ok) {
+    var upd = buildAdminActionUpdate_(ctx, out.order_id || '');
+    out.order = upd.order;
+    out.counts = upd.counts;
+    out.shop = upd.shop;
+  }
+  if (out && Object.prototype.hasOwnProperty.call(out, 'order_id')) {
+    delete out.order_id;
+  }
+  return out;
 }
 
 /**
@@ -1228,11 +1352,15 @@ function adminExecuteAction(request) {
         message: 'REJECTED (BUSY): Sheet is busy with another operation; please try again.'
       };
     }
-    refreshDashboard_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
+    var rcPostCtx = createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book });
+    refreshDashboard_(rcPostCtx);
 
-    var payPolled = adminPollCommandResult(paySpec.tab, rcQueueRes.pay.rowId, rcQueueRes.pay.payloadHash, rcQueueRes.pay.rowIndex);
-    var confirmPolled = adminPollCommandResult(confirmSpec.tab, rcQueueRes.confirm.rowId, rcQueueRes.confirm.payloadHash, rcQueueRes.confirm.rowIndex);
+    var payPolled = pollCommandRow_(rcPostCtx, paySpec.tab, rcQueueRes.pay.rowId, rcQueueRes.pay.payloadHash, rcQueueRes.pay.rowIndex);
+    var confirmPolled = pollCommandRow_(rcPostCtx, confirmSpec.tab, rcQueueRes.confirm.rowId, rcQueueRes.confirm.payloadHash, rcQueueRes.confirm.rowIndex);
     var combined = combineRecordAndConfirmPoll_(payPolled, confirmPolled, rcOrderId);
+    var rcUpdate = (combined.ok || combined.payment_applied)
+      ? buildAdminActionUpdate_(rcPostCtx, rcOrderId)
+      : { order: null, counts: null, shop: null };
     return {
       ok: combined.ok,
       queued: false,
@@ -1244,6 +1372,9 @@ function adminExecuteAction(request) {
       row_index: rcQueueRes.confirm.rowIndex,
       payload_hash: rcQueueRes.confirm.payloadHash,
       message: combined.message,
+      order: rcUpdate.order,
+      counts: rcUpdate.counts,
+      shop: rcUpdate.shop,
       data: {}
     };
   }
@@ -1294,18 +1425,23 @@ function adminExecuteAction(request) {
       message: 'REJECTED (BUSY): Sheet is busy with another operation; please try again.'
     };
   }
-  refreshDashboard_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
+  var postCtx = createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book });
+  refreshDashboard_(postCtx);
 
-  var polled = adminPollCommandResult(spec.tab, queueRes.rowId, queueRes.payloadHash, queueRes.rowIndex);
-  var logRow = readTable_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }), spec.tab)
+  var polled = pollCommandRow_(postCtx, spec.tab, queueRes.rowId, queueRes.payloadHash, queueRes.rowIndex);
+  var logRow = readTable_(postCtx, spec.tab)
     .find(function (r) { return r.row_id === queueRes.rowId || r.payload_hash === queueRes.payloadHash; });
 
+  var targetOrderId = String(req.order_id || '').trim();
   var dataOut = {};
   if (polled.ok && req.action === 'reissue_link') {
-    var ordAfter = readTable_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }), 'Orders')
-      .find(function (o) { return o.order_id === String(req.order_id || '').trim(); });
+    var ordAfter = readTable_(postCtx, 'Orders')
+      .find(function (o) { return o.order_id === targetOrderId; });
     if (ordAfter) dataOut.token_version = ordAfter.token_version;
   }
+  var actUpdate = polled.ok
+    ? buildAdminActionUpdate_(postCtx, targetOrderId)
+    : { order: null, counts: null, shop: null };
 
   return {
     ok: polled.ok,
@@ -1318,6 +1454,9 @@ function adminExecuteAction(request) {
     message: polled.ok
       ? ('APPLIED: ' + req.action + (req.order_id ? (' on ' + req.order_id) : ''))
       : polled.message,
+    order: actUpdate.order,
+    counts: actUpdate.counts,
+    shop: actUpdate.shop,
     data: dataOut
   };
 }

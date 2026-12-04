@@ -92,6 +92,12 @@ test('AdminUi: Workbook layout, tab colors, hidden raw ledgers, no duplicate Das
   assert.match(html, /Advanced \/ Post-Completion Actions/);
   assert.match(html, /More Treasurer Actions/);
   assert.match(html, /record_and_confirm_payment/);
+  assert.match(html, /applyActionUpdate/);
+  assert.match(html, /setButtonLoading/);
+  assert.match(html, /is-loading/);
+  assert.match(html, /aria-busy/);
+  assert.match(html, /applyActionUpdate[\s\S]*state\.requestSeq\+\+[\s\S]*state\.loadingWorkspace[\s\S]*state\.pendingReload\s*=\s*true/);
+  assert.equal(/setButtonsDisabled/.test(html), false, 'AdminSidebar.html must not block entire sidebar with setButtonsDisabled');
 });
 
 test('High #1: Non-owner Editor sidebar queues commands safely under enforced sheet/column protections and polls for APPLIED', () => {
@@ -146,12 +152,16 @@ test('High #1: Non-owner Editor sidebar queues commands safely under enforced sh
   const sw = rt.vm.triggerSweepAndReconcile();
   assert.equal(sw.ok, true);
 
-  // Editor polls again -> APPLIED!
+  // Editor polls again -> APPLIED with updated order, counts, and shop!
   rt.setActiveUserEmail('treasurer@example.com');
   const poll2 = rt.vm.adminPollCommandResult(qRes.tab, qRes.row_id, qRes.payload_hash, qRes.row_index);
   assert.equal(poll2.done, true);
   assert.equal(poll2.ok, true);
   assert.equal(poll2.status, 'APPLIED');
+  assert.ok(poll2.order && poll2.order.order_id === order.order_id);
+  assert.equal(poll2.order.gross_paid_sen, 4500);
+  assert.equal(poll2.order.amount_due_sen, 0);
+  assert.ok(poll2.counts && poll2.shop);
 
   // Medium #10: Non-owner Editor respects schema compatibility guard
   rt.setConfig('schema_version', '2');
@@ -192,6 +202,9 @@ test('AdminUi (Owner): adminGetWorkspaceState & adminExecuteAction (Treasurer, P
   });
   assert.equal(payRes.ok, true);
   assert.equal(payRes.status, 'APPLIED');
+  assert.ok(payRes.order && payRes.order.order_id === order.order_id);
+  assert.equal(payRes.order.amount_due_sen, 0);
+  assert.ok(payRes.counts && payRes.shop);
 
   const confRes = rt.vm.adminExecuteAction({
     action: 'confirm_payment',
@@ -199,6 +212,9 @@ test('AdminUi (Owner): adminGetWorkspaceState & adminExecuteAction (Treasurer, P
     actor: 'Treasurer Tan'
   });
   assert.equal(confRes.ok, true);
+  assert.ok(confRes.order && confRes.order.display_state === 'ready_for_pickup');
+  assert.equal(confRes.counts.ready_for_pickup, 1);
+  assert.equal(confRes.counts.awaiting_verification, 0);
 
   // 2) Pickup Duty: bad pickup_code rejected, valid 6-digit pickup_code applied
   const badCol = rt.vm.adminExecuteAction({
@@ -218,6 +234,8 @@ test('AdminUi (Owner): adminGetWorkspaceState & adminExecuteAction (Treasurer, P
   });
   assert.equal(okCol.ok, true);
   assert.equal(okCol.status, 'APPLIED');
+  assert.ok(okCol.order && okCol.order.display_state === 'collected');
+  assert.equal(okCol.counts.ready_for_pickup, 0);
 
   // Low #13: counts.all matches queue === 'all' even when closed/collected orders exist
   const wsAll = rt.vm.adminGetWorkspaceState({ queue: 'all' });
@@ -234,20 +252,27 @@ test('AdminUi (Owner): adminGetWorkspaceState & adminExecuteAction (Treasurer, P
   }
   const pubRes = rt.vm.adminExecuteAction({ action: 'publish_changes', actor: 'President' });
   assert.equal(pubRes.ok, true, JSON.stringify(pubRes));
+  assert.ok(pubRes.shop && pubRes.counts);
 
   const pauseRes = rt.vm.adminExecuteAction({ action: 'set_pause', kind: 'manual_pause', enabled: true, actor: 'President' });
   assert.equal(pauseRes.ok, true);
+  assert.equal(pauseRes.shop.manual_pause, true);
+  assert.equal(pauseRes.shop.state, 'PAUSED');
   const resumeRes = rt.vm.adminExecuteAction({ action: 'set_pause', kind: 'manual_pause', enabled: false, actor: 'President' });
   assert.equal(resumeRes.ok, true);
+  assert.equal(resumeRes.shop.manual_pause, false);
 
   const { order: ord2 } = createOrder(rt, 'req-ui-2', { email: 'b2@example.com', whatsapp: '012-9998888' });
   const reissueRes = rt.vm.adminExecuteAction({ action: 'reissue_link', order_id: ord2.order_id, reason: 'Compromised', actor: 'President' });
   assert.equal(reissueRes.ok, true);
   assert.equal(reissueRes.data.token_version, 2);
   assert.equal(reissueRes.data.token, undefined, 'Raw token must never be returned to sidebar');
+  assert.equal(JSON.stringify(reissueRes).includes('server_secret'), false);
+  assert.ok(reissueRes.order && reissueRes.order.order_id === ord2.order_id);
 
   const cancelRes = rt.vm.adminExecuteAction({ action: 'cancel_order', order_id: ord2.order_id, reason: 'Duplicate', actor: 'President' });
   assert.equal(cancelRes.ok, true);
+  assert.ok(cancelRes.order && cancelRes.order.display_state === 'cancelled');
 
   // Dashboard refreshed with Overview layout & items summary
   const dashRows = rt.sheets.Dashboard._rawRows;
@@ -361,9 +386,14 @@ test('AdminUi: record_and_confirm_payment compound action (Owner + Editor) and p
   });
   assert.equal(rcOwner.ok, true);
   assert.equal(rcOwner.status, 'APPLIED');
+  assert.ok(rcOwner.order && rcOwner.order.display_state === 'ready_for_pickup');
+  assert.ok(rcOwner.counts && rcOwner.shop);
   assert.equal(rt.stats.mailSendsInsideLock, 0);
   const got1 = rt.callPost({ op: 'order.get', order_id: ord1.order_id, token: tok1 });
   assert.equal(got1.data.order.display_state, 'ready_for_pickup');
+  assert.equal(rt.getSentEmails().length, 0, 'Queue-only mode must not send email inline during adminExecuteAction');
+  assert.ok(rt.dumpTable('EmailLog').some((m) => m.order_id === ord1.order_id && m.type === 'payment_confirmed' && m.status === 'queued'));
+  rt.vm.processEmailQueue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
   assert.ok(rt.getSentEmails().some((m) => m.subject.includes(ord1.order_id) && m.subject.includes('Payment Confirmed')));
 
   // 2) Non-owner Editor: record_and_confirm_payment queues both rows safely under enforced protections
@@ -408,6 +438,7 @@ test('AdminUi: record_and_confirm_payment compound action (Owner + Editor) and p
   });
   assert.equal(partOwner.ok, false);
   assert.equal(partOwner.payment_applied, true);
+  assert.ok(partOwner.order && partOwner.order.gross_paid_sen === 1000);
   assert.match(partOwner.message, /PARTIAL — Payment was recorded in PaymentEntries, but Confirm Payment was rejected/);
 
   // b) Non-owner Editor duplicate bank_reference surfaces PaymentEntries root-cause via companion poll
@@ -449,4 +480,58 @@ test('AdminUi: record_and_confirm_payment compound action (Owner + Editor) and p
   });
   assert.equal(colTry.ok, false);
   assert.equal(rt.dumpTable('PaymentEntries').length, payCountBefore);
+
+  // 5) Audit Remediation: buildAdminActionUpdate_ runs AT MOST ONCE per completed action/poll (zero 2x/3x redundant reads)
+  let updateCalls = 0;
+  const origBuildUpdate = rt.vm.buildAdminActionUpdate_;
+  rt.vm.buildAdminActionUpdate_ = (ctxArg, orderIdArg) => {
+    updateCalls++;
+    return origBuildUpdate(ctxArg, orderIdArg);
+  };
+  try {
+    const { order: ordSingle, token: tokSingle } = createOrder(rt, 'req-once-1', { email: 'once1@example.com', whatsapp: '012-8880001' });
+    rt.callPost({ op: 'order.uploadReceipt', order_id: ordSingle.order_id, token: tokSingle, mime_type: 'image/png', file_base64: PNG_B64 });
+
+    // a) Single owner action -> 1 call
+    updateCalls = 0;
+    const singleAct = rt.vm.adminExecuteAction({ action: 'mark_reviewed', order_id: ordSingle.order_id, note: 'ok', actor: 'Treasurer' });
+    assert.equal(singleAct.ok, true);
+    assert.equal(updateCalls, 1, 'Single owner adminExecuteAction must call buildAdminActionUpdate_ exactly once');
+
+    // b) Compound owner action -> 1 call
+    updateCalls = 0;
+    const compAct = rt.vm.adminExecuteAction({
+      action: 'record_and_confirm_payment',
+      order_id: ordSingle.order_id,
+      bank_reference: 'ONCE-COMP-1',
+      amount_rm: '45.00',
+      actor: 'Treasurer'
+    });
+    assert.equal(compAct.ok, true);
+    assert.equal(updateCalls, 1, 'Compound owner record_and_confirm_payment must call buildAdminActionUpdate_ exactly once');
+
+    // c) Non-owner Editor companion poll -> 1 call
+    const { order: ordEd, token: tokEd } = createOrder(rt, 'req-once-2', { email: 'once2@example.com', whatsapp: '012-8880002' });
+    rt.callPost({ op: 'order.uploadReceipt', order_id: ordEd.order_id, token: tokEd, mime_type: 'image/png', file_base64: PNG_B64 });
+    rt.setActiveUserEmail('treasurer@example.com');
+    const edQueue = rt.vm.adminExecuteAction({
+      action: 'record_and_confirm_payment',
+      order_id: ordEd.order_id,
+      bank_reference: 'ONCE-ED-1',
+      amount_rm: '45.00',
+      actor: 'Editor Treas'
+    });
+    assert.equal(edQueue.queued, true);
+    rt.setActiveUserEmail('club-owner@example.com');
+    rt.vm.triggerSweepAndReconcile();
+    rt.setActiveUserEmail('treasurer@example.com');
+    updateCalls = 0;
+    const edPoll = rt.vm.adminPollCommandResult(edQueue.tab, edQueue.row_id, edQueue.payload_hash, edQueue.row_index, edQueue.companion);
+    assert.equal(edPoll.done, true);
+    assert.equal(edPoll.ok, true);
+    assert.ok(edPoll.order && edPoll.order.display_state === 'ready_for_pickup');
+    assert.equal(updateCalls, 1, 'Non-owner companion adminPollCommandResult must call buildAdminActionUpdate_ exactly once');
+  } finally {
+    rt.vm.buildAdminActionUpdate_ = origBuildUpdate;
+  }
 });

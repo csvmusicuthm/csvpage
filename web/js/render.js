@@ -1163,25 +1163,14 @@
             item.slot_label ? d.el('span', { text: item.slot_label }) : null
           ),
           d.el('div', { className: 'recent-order-actions' },
-            d.el('a', { className: 'btn recent-open-btn', href: href, 'data-nav': href }, I18n.t(lang, ctaKey, null, text)),
-            d.el('button', {
-              type: 'button',
-              className: 'recent-remove-btn',
-              'data-action': 'remove-recent-order',
-              'data-order-id': item.order_id
-            }, I18n.t(lang, 'recent_remove', null, text))
+            d.el('a', { className: 'btn recent-open-btn', href: href, 'data-nav': href }, I18n.t(lang, ctaKey, null, text))
           )
         );
       });
 
       recentCard = d.el('section', { className: 'card stack recent-orders-card', 'data-section': 'recent-orders' },
         d.el('div', { className: 'row between' },
-          d.el('h2', { text: I18n.t(lang, 'recent_orders_title', null, text) }),
-          d.el('button', {
-            type: 'button',
-            className: 'recent-clear-btn',
-            'data-action': 'clear-recent-orders'
-          }, I18n.t(lang, 'recent_clear_all', null, text))
+          d.el('h2', { text: I18n.t(lang, 'recent_orders_title', null, text) })
         ),
         d.el('div', { className: 'small muted', text: I18n.t(lang, 'recent_orders_sub', null, text) }),
         recentRows
