@@ -237,6 +237,12 @@ test('T41 & Daily Digest: Stale worker detection, inline recovery isolation, All
   const sent1 = rt.getSentEmails().pop();
   assert.match(sent1.subject, /ALL CLEAR/);
   assert.match(sent1.body, /None — All Clear/);
+  assert.ok(sent1.htmlBody);
+  assert.match(sent1.htmlBody, /CSV 音乐社 · CSV Music Club/);
+  assert.match(sent1.htmlBody, /ALL CLEAR/);
+  assert.match(sent1.htmlBody, /None — All Clear/);
+  assert.match(sent1.htmlBody, /https:\/\/docs\.google\.com\/spreadsheets\/d\/TEST_SHEET_ID\/edit/);
+  assert.match(sent1.htmlBody, /打开管理表格 \/ Open Store Sheet/);
 
   // Advance 7 hours (>6h worker_stale_hours) without triggers; even an inline runRecovery_ does NOT clear worker_stale
   rt.advanceMs(7 * 3600000);
@@ -258,8 +264,9 @@ test('T41 & Daily Digest: Stale worker detection, inline recovery isolation, All
   assert.equal(paused.ok, false);
   assert.equal(paused.error.code, 'SHOP_PAUSED');
 
-  // Set GitHub token expiring in 15 days -> Alert digest includes worker_stale & github_token_expiry
+  // Set GitHub token expiring in 15 days + XSS-like Health detail -> Alert digest escapes HTML safely
   rt.setConfig('github_token_expires_at', new Date(rt.getNowMs() + 15 * 86400000).toISOString());
+  rt.vm.upsertHealth_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }), 'xss_probe', 'worker', 'high', 'Test', '<script>x</script>');
   const d2 = rt.vm.sendDailyDigest_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }), { event_ref: 'day1-alert' });
   assert.equal(d2.ok, true);
   assert.equal(rt.stats.mailSendsInsideLock, 0);
@@ -267,6 +274,11 @@ test('T41 & Daily Digest: Stale worker detection, inline recovery isolation, All
   assert.match(sent2.subject, /ACTION REQUIRED/);
   assert.match(sent2.body, /worker_stale/);
   assert.match(sent2.body, /github_token_expiry/);
+  assert.match(sent2.htmlBody, /ACTION REQUIRED/);
+  assert.match(sent2.htmlBody, /worker_stale/);
+  assert.match(sent2.htmlBody, /github_token_expiry/);
+  assert.match(sent2.htmlBody, /&lt;script&gt;x&lt;\/script&gt;/);
+  assert.equal(sent2.htmlBody.includes('<script>'), false);
 });
 
 test('T59: Manual resume cannot clear integrity freeze on affected SKUs', () => {

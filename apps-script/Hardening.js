@@ -561,7 +561,19 @@ function evaluateOperationalHealth_(ctx) {
 }
 
 /**
- * Assemble daily digest email subject & body (always sent even on All Clear — Section 5.13 / T41).
+ * Format an ISO timestamp as MYT (`YYYY-MM-DD HH:mm MYT`) for digest readability.
+ */
+function formatDigestMytTime_(iso) {
+  if (!iso) return 'never';
+  var ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return String(iso);
+  var d = new Date(ms);
+  return formatSheetDate_(d) + ' ' + formatSheetTime_(d).slice(0, 5) + ' MYT';
+}
+
+/**
+ * Assemble daily digest email subject, plain-text body, and bilingual inline-CSS htmlBody
+ * (always sent even on All Clear — Section 5.13 / T41).
  */
 function buildDailyDigestEmail_(ctx, dateStr) {
   var cfg = readConfig_(ctx);
@@ -572,27 +584,36 @@ function buildDailyDigestEmail_(ctx, dateStr) {
 
   var pendingReviews = 0;
   var overdueReviews = 0;
+  var paidCount = 0;
   var backlogMs = (cfg.staff_backlog_days || 3) * 86400000;
   for (var i = 0; i < orders.length; i++) {
-    if (effectiveStatus_(orders[i], ctx.nowMs) === 'payment_submitted') {
+    var eff = effectiveStatus_(orders[i], ctx.nowMs);
+    if (eff === 'payment_submitted') {
       pendingReviews++;
       var refMs = Date.parse(orders[i].last_reviewed_at || orders[i].first_receipt_at || orders[i].created_at);
       if (Number.isFinite(refMs) && (ctx.nowMs - refMs) >= backlogMs) overdueReviews++;
+    } else if (eff === 'paid' && !orders[i].closed_at) {
+      paidCount++;
     }
   }
 
   var quotaRemaining = MailApp.getRemainingDailyQuota();
   var dayLabel = dateStr || formatSheetDate_(new Date(ctx.nowMs));
-  var statusLabel = openAlerts.length === 0 && pauseReasons.length === 0
+  var isAllClear = openAlerts.length === 0 && pauseReasons.length === 0;
+  var statusLabel = isAllClear
     ? 'ALL CLEAR'
     : ('ACTION REQUIRED (' + openAlerts.length + ' open alert(s))');
+
+  var shopStateText = !cfg.shop_open ? 'CLOSED' : (pauseReasons.length > 0 ? 'PAUSED' : 'OPEN');
+  var pauseText = pauseReasons.length > 0 ? pauseReasons.join(', ') : 'none';
 
   var lines = [];
   lines.push('CSV Music Club Store — Daily Digest (' + dayLabel + ')');
   lines.push('Status: ' + statusLabel);
   lines.push('Shop Open: ' + (cfg.shop_open ? 'YES' : 'NO'));
-  lines.push('Active Pause Reasons: ' + (pauseReasons.length > 0 ? pauseReasons.join(', ') : 'none'));
+  lines.push('Active Pause Reasons: ' + pauseText);
   lines.push('Pending Payment Reviews: ' + pendingReviews + ' (Overdue 3+ days: ' + overdueReviews + ')');
+  lines.push('Paid / Awaiting Pickup: ' + paidCount);
   lines.push('Email Quota Remaining: ' + quotaRemaining);
   lines.push('');
   lines.push('Last Successful Job Runs:');
@@ -614,9 +635,101 @@ function buildDailyDigestEmail_(ctx, dateStr) {
     }
   }
 
+  var spreadsheetId = String((ctx.props && ctx.props.SPREADSHEET_ID) || (ctx.book && typeof ctx.book.getId === 'function' ? ctx.book.getId() : '') || '').trim();
+  var sheetUrl = spreadsheetId ? ('https://docs.google.com/spreadsheets/d/' + encodeURIComponent(spreadsheetId) + '/edit') : '';
+  if (sheetUrl) {
+    lines.push('');
+    lines.push('Open Store Sheet: ' + sheetUrl);
+  }
+
+  var statusBannerHtml = isAllClear
+    ? '<div style="margin:14px 0 18px 0;padding:12px 14px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;color:#065f46;font-size:14px;font-weight:700;">✓ 系统一切正常 · ALL CLEAR</div>'
+    : '<div style="margin:14px 0 18px 0;padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:12px;color:#991b1b;font-size:14px;font-weight:700;">⚠ 需要处理 · ' + escapeHtml_(statusLabel) + '</div>';
+
+  var shopBadgeColor = shopStateText === 'OPEN' ? '#065f46' : (shopStateText === 'PAUSED' ? '#92400e' : '#991b1b');
+  var overdueColor = overdueReviews > 0 ? '#991b1b' : '#16181a';
+
+  var alertsHtml = '';
+  if (openAlerts.length === 0) {
+    alertsHtml = '<div style="padding:10px 12px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;color:#065f46;font-size:13px;">✓ None — All Clear</div>';
+  } else {
+    var alertItems = [];
+    for (var ah = 0; ah < openAlerts.length; ah++) {
+      var item = openAlerts[ah];
+      var sev = String(item.severity || 'medium').toUpperCase();
+      var sevBg = sev === 'CRITICAL' ? '#991b1b' : (sev === 'HIGH' ? '#dc2626' : '#d97706');
+      alertItems.push(
+        '<div style="padding:10px 12px;margin-bottom:8px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;">' +
+        '<div style="margin-bottom:4px;">' +
+        '<span style="display:inline-block;padding:2px 7px;border-radius:6px;background:' + sevBg + ';color:#ffffff;font-size:11px;font-weight:700;margin-right:6px;">' + escapeHtml_(sev) + '</span>' +
+        '<span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;font-weight:700;color:#16181a;">' + escapeHtml_(item.alert_key) + '</span>' +
+        (item.target ? (' <span style="font-size:12px;color:#5b5852;">(' + escapeHtml_(item.target) + ')</span>') : '') +
+        '</div>' +
+        '<div style="font-size:12px;line-height:1.45;color:#7f1d1d;">' + escapeHtml_(item.detail) + '</div>' +
+        '</div>'
+      );
+    }
+    alertsHtml = alertItems.join('');
+  }
+
+  var jobRows = [
+    ['Recovery', formatDigestMytTime_(cfg.last_recovery_run_at)],
+    ['Email Reconciler', formatDigestMytTime_(cfg.last_email_reconciler_run_at)],
+    ['Command Sweep', formatDigestMytTime_(cfg.last_sweep_run_at)],
+    ['Expiry Job', formatDigestMytTime_(cfg.last_expiry_run_at)],
+    ['Daily Backup', formatDigestMytTime_(cfg.last_backup_at)],
+    ['Retention Clean', formatDigestMytTime_(cfg.last_retention_run_at)],
+    ['Previous Digest', formatDigestMytTime_(cfg.last_digest_at)]
+  ];
+  var jobsHtmlRows = '';
+  for (var j = 0; j < jobRows.length; j++) {
+    jobsHtmlRows += '<tr>' +
+      '<td style="padding:3px 0;color:#5b5852;font-size:12px;">' + escapeHtml_(jobRows[j][0]) + '</td>' +
+      '<td style="padding:3px 0;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#16181a;">' + escapeHtml_(jobRows[j][1]) + '</td>' +
+      '</tr>';
+  }
+
+  var ctaHtml = sheetUrl
+    ? '<div style="text-align:center;margin:22px 0 14px 0;">' +
+      '<a href="' + escapeHtml_(sheetUrl) + '" style="display:inline-block;background:#1d6e8c;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:12px 28px;border-radius:24px;">打开管理表格 / Open Store Sheet</a>' +
+      '</div>' +
+      '<p style="margin:10px 0 0 0;font-size:12px;line-height:1.5;color:#5b5852;text-align:center;">' +
+      '如果按钮无法点击，请<a href="' + escapeHtml_(sheetUrl) + '" style="color:#1d6e8c;">点击此处打开表格</a> / If the button doesn\'t work, <a href="' + escapeHtml_(sheetUrl) + '" style="color:#1d6e8c;">open the Store Sheet here</a>.' +
+      '</p>'
+    : '';
+
+  var htmlBody = '' +
+    '<div style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Noto Sans SC\',sans-serif;background:#f4f6f7;padding:24px 12px;color:#16181a;">' +
+    '<div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #dde1e3;border-radius:16px;padding:24px;">' +
+    '<div style="font-size:16px;font-weight:700;color:#1d6e8c;margin-bottom:6px;">CSV 音乐社 · CSV Music Club</div>' +
+    '<div style="font-size:18px;font-weight:700;color:#16181a;">每日系统健康报告 · Daily Store Digest</div>' +
+    '<div style="font-size:13px;color:#5b5852;margin-top:2px;">' + escapeHtml_(dayLabel) + '</div>' +
+    statusBannerHtml +
+    '<table style="width:100%;border-collapse:collapse;border-top:1px solid #dde1e3;border-bottom:1px solid #dde1e3;padding:8px 0;">' +
+    '<tr><td style="padding:5px 0;color:#5b5852;font-size:13px;">商店状态 / Shop Status</td><td style="padding:5px 0;text-align:right;font-weight:700;font-size:13px;color:' + shopBadgeColor + ';">' + escapeHtml_(shopStateText) + '</td></tr>' +
+    '<tr><td style="padding:5px 0;color:#5b5852;font-size:13px;">暂停原因 / Pause Reasons</td><td style="padding:5px 0;text-align:right;font-size:13px;">' + escapeHtml_(pauseText) + '</td></tr>' +
+    '<tr><td style="padding:5px 0;color:#5b5852;font-size:13px;">待核对付款 / Pending Reviews</td><td style="padding:5px 0;text-align:right;font-weight:700;font-size:13px;color:' + overdueColor + ';">' + pendingReviews + ' (Overdue 3+d: ' + overdueReviews + ')</td></tr>' +
+    '<tr><td style="padding:5px 0;color:#5b5852;font-size:13px;">待取货订单 / Awaiting Pickup</td><td style="padding:5px 0;text-align:right;font-weight:700;font-size:13px;">' + paidCount + '</td></tr>' +
+    '<tr><td style="padding:5px 0;color:#5b5852;font-size:13px;">今日剩余邮件配额 / Email Quota</td><td style="padding:5px 0;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;">' + escapeHtml_(String(quotaRemaining)) + '</td></tr>' +
+    '</table>' +
+    '<div style="margin:18px 0 8px 0;font-size:13px;font-weight:700;color:#16181a;">系统警报 / Open Health Alerts</div>' +
+    alertsHtml +
+    '<div style="margin:18px 0 8px 0;font-size:13px;font-weight:700;color:#16181a;">定时任务记录 / Last Successful Job Runs</div>' +
+    '<table style="width:100%;border-collapse:collapse;border-top:1px solid #dde1e3;border-bottom:1px solid #dde1e3;padding:6px 0;">' +
+    jobsHtmlRows +
+    '</table>' +
+    ctaHtml +
+    '</div>' +
+    '</div>';
+
+  var subject = isAllClear
+    ? ('【CSV 音乐社】每日健康报告 (' + dayLabel + ') — 一切正常 | Daily Digest — ALL CLEAR')
+    : ('【CSV 音乐社】每日健康报告 (' + dayLabel + ') — 需要处理 | Daily Digest — ACTION REQUIRED (' + openAlerts.length + ' open alert(s))');
+
   return {
-    subject: '[CSV Club] Daily Store Digest (' + dayLabel + ') — ' + statusLabel,
-    body: lines.join('\n')
+    subject: subject,
+    body: lines.join('\n'),
+    htmlBody: htmlBody
   };
 }
 
