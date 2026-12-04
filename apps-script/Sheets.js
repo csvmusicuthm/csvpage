@@ -415,6 +415,8 @@ function readTable_(ctx, tabName) {
       obj[handle.headers[c]] = raw[c] === undefined || raw[c] === null ? '' : raw[c];
     }
     if (tabName === 'Slots') {
+      obj.slot_id = String(obj.slot_id || '').trim();
+      obj.status = String(obj.status || '').trim().toLowerCase();
       obj.date = formatSheetDate_(obj.date);
       obj.start = formatSheetTime_(obj.start);
       obj.end = formatSheetTime_(obj.end);

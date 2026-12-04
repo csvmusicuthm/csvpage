@@ -763,22 +763,8 @@ function sendDailyDigest_(ctx, opts) {
   }
 
   var procRes = null;
-  if (!options.queueOnly) {
+  if (!options.queueOnly && (typeof canCurrentUserSendEmails_ !== 'function' || canCurrentUserSendEmails_(ctx))) {
     procRes = processEmailQueue_(ctx);
-    // Only stamp last_digest_at when THIS digest message_key actually sent (Medium #5).
-    var emailRows = readTable_(ctx, 'EmailLog');
-    var digestRow = null;
-    for (var i = 0; i < emailRows.length; i++) {
-      if (emailRows[i].message_key === enq.message_key) {
-        digestRow = emailRows[i];
-        break;
-      }
-    }
-    if (digestRow && digestRow.status === 'sent') {
-      withScriptLock_({ ctx: ctx }, function (lctx) {
-        setConfigValue_(lctx, 'last_digest_at', lctx.nowIso);
-      });
-    }
   }
 
   return {

@@ -68,7 +68,7 @@ test('AdminUi: Workbook layout, tab colors, hidden raw ledgers, no duplicate Das
   const menus = rt.getUiMenus();
   assert.equal(menus.length, 1);
   assert.equal(menus[0].title, 'CSV Store Admin');
-  assert.deepEqual(menus[0].items.map((x) => x.fn), ['openAdminSidebar', 'menuRefreshDashboard', 'menuOrganizeTabs']);
+  assert.deepEqual(menus[0].items.map((x) => x.fn), ['openAdminSidebar', 'menuRefreshDashboard', 'menuOrganizeTabs', 'applySheetValidationsMenu']);
 
   rt.vm.openAdminSidebar();
   const sidebar = rt.getLastSidebarHtml();
@@ -96,6 +96,9 @@ test('AdminUi: Workbook layout, tab colors, hidden raw ledgers, no duplicate Das
   assert.match(html, /setButtonLoading/);
   assert.match(html, /is-loading/);
   assert.match(html, /aria-busy/);
+  assert.match(html, /Reassign Pickup Slot/);
+  assert.match(html, /Reassign Slot/);
+  assert.match(html, /assign_slot/);
   assert.match(html, /applyActionUpdate[\s\S]*state\.requestSeq\+\+[\s\S]*state\.loadingWorkspace[\s\S]*state\.pendingReload\s*=\s*true/);
   assert.equal(/setButtonsDisabled/.test(html), false, 'AdminSidebar.html must not block entire sidebar with setButtonsDisabled');
 });
@@ -299,7 +302,8 @@ test('AdminUi (Owner): adminGetWorkspaceState & adminExecuteAction (Treasurer, P
   const forbiddenOps = [
     'adminExecuteAction', 'adminGetWorkspaceState', 'adminPollCommandResult',
     'setupAdminWorkbookLayout_', 'refreshDashboard_', 'runDailyBackup_',
-    'runRetentionCleanup_', 'sendDailyDigest_', 'rotateServerSecret_', 'installTriggers_'
+    'runRetentionCleanup_', 'sendDailyDigest_', 'rotateServerSecret_', 'installTriggers_',
+    'applySheetValidationsMenu', 'applySheetValidations_'
   ];
   for (const op of forbiddenOps) {
     const r = rt.callPost({ op });
@@ -534,4 +538,263 @@ test('AdminUi: record_and_confirm_payment compound action (Owner + Editor) and p
   } finally {
     rt.vm.buildAdminActionUpdate_ = origBuildUpdate;
   }
+});
+
+test('AdminUi: assign_slot reassigns pickup slot, clears needs_new_slot, queues slot_changed email, and returns open slots (Owner + Editor)', () => {
+  const rt = createPhase1Runtime({
+    activeUserEmail: 'club-owner@example.com',
+    ownerEmail: 'club-owner@example.com',
+    enforceProtections: true
+  });
+  seedStandardShop(rt, { teeStock: 10 });
+  const ctxOwner = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  rt.vm.setupAdminWorkbookLayout_(ctxOwner);
+  rt.vm.applySheetProtections_(ctxOwner);
+
+  const { order } = createOrder(rt, 'req-assign-ui-1', { email: 'slotui@example.com', whatsapp: '012-7770001', slot_id: 'S1' });
+  rt.vm.recordPayment_(ctxOwner, { dest_id: 'D1', bank_reference: 'ASSIGN-UI-1', amount_sen: 4500, allocations: [{ order_id: order.order_id, amount_sen: 4500 }] });
+  rt.vm.confirmPayment_(ctxOwner, { order_id: order.order_id, actor: 'Treasurer' });
+
+  // Material slot edit on S1 sets needs_new_slot on the order
+  rt.vm.updateSlot_(ctxOwner, { slot_id: 'S1', location: 'Moved Hall' });
+
+  // 1) Blank slot_id rejected before appending to Actions
+  const actionsBefore = rt.dumpTable('Actions').length;
+  const blankRes = rt.vm.adminExecuteAction({ action: 'assign_slot', order_id: order.order_id, slot_id: '', actor: 'President' });
+  assert.equal(blankRes.ok, false);
+  assert.equal(blankRes.code, 'INVALID_INPUT');
+  assert.equal(rt.dumpTable('Actions').length, actionsBefore);
+
+  // 2) Owner assigns S2 -> applied in-place, needs_new_slot cleared, slot_changed queued (not sent inline)
+  const emailCountBefore = rt.dumpTable('EmailLog').filter((e) => e.order_id === order.order_id && e.type === 'slot_changed').length;
+  const ownerRes = rt.vm.adminExecuteAction({
+    action: 'assign_slot',
+    order_id: order.order_id,
+    slot_id: 'S2',
+    reason: 'Buyer requested S2',
+    actor: 'President'
+  });
+  assert.equal(ownerRes.ok, true, JSON.stringify(ownerRes));
+  assert.equal(ownerRes.queued, false);
+  assert.ok(ownerRes.order && ownerRes.order.slot_id === 'S2');
+  assert.equal(ownerRes.order.display_state, 'ready_for_pickup');
+  assert.equal(ownerRes.order.flags.includes('needs_new_slot'), false);
+  assert.ok(Array.isArray(ownerRes.slots) && ownerRes.slots.some((s) => s.slot_id === 'S2'));
+  assert.ok(ownerRes.counts && ownerRes.shop);
+
+  const afterOwnerEmails = rt.dumpTable('EmailLog').filter((e) => e.order_id === order.order_id && e.type === 'slot_changed');
+  assert.equal(afterOwnerEmails.length, emailCountBefore + 1);
+  assert.equal(afterOwnerEmails[afterOwnerEmails.length - 1].status, 'queued');
+  assert.equal(rt.stats.mailSendsInsideLock, 0);
+  assert.equal(rt.getSentEmails().length, 0);
+
+  // 3) Non-owner Editor queues assign_slot back to S1, owner sweeps, Editor polls -> in-place update + slot_changed queued
+  rt.setActiveUserEmail('treasurer@example.com');
+  const edRes = rt.vm.adminExecuteAction({
+    action: 'assign_slot',
+    order_id: order.order_id,
+    slot_id: 'S1',
+    actor: 'Committee'
+  });
+  assert.equal(edRes.ok, true);
+  assert.equal(edRes.queued, true);
+  assert.equal(edRes.tab, 'Actions');
+
+  rt.setActiveUserEmail('club-owner@example.com');
+  rt.vm.sweepCommands_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+
+  rt.setActiveUserEmail('treasurer@example.com');
+  const polled = rt.vm.adminPollCommandResult(edRes.tab, edRes.row_id, edRes.payload_hash, edRes.row_index);
+  assert.equal(polled.done, true);
+  assert.equal(polled.ok, true);
+  assert.ok(polled.order && polled.order.slot_id === 'S1');
+  assert.ok(Array.isArray(polled.slots) && polled.slots.some((s) => s.slot_id === 'S1'));
+
+  const afterEdEmails = rt.dumpTable('EmailLog').filter((e) => e.order_id === order.order_id && e.type === 'slot_changed');
+  assert.equal(afterEdEmails.length, emailCountBefore + 2);
+});
+
+test('Audit M1, M4, M5: Closed-slot placeholder in AdminSidebar.html, assignSlot_ & workspace slot hardening, and plain-text command formatting', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../../apps-script/AdminSidebar.html'), 'utf8');
+  assert.match(html, /-- Select a new open slot --/);
+  assert.match(html, /!hasCurrentSlot/);
+
+  const rt = createPhase1Runtime({
+    activeUserEmail: 'club-owner@example.com',
+    ownerEmail: 'club-owner@example.com',
+    enforceProtections: true
+  });
+  seedStandardShop(rt, { teeStock: 10 });
+  const ctxOwner = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  rt.vm.setupAdminWorkbookLayout_(ctxOwner);
+  rt.vm.applySheetProtections_(ctxOwner);
+
+  // Add a past-end open slot S_PAST (date 2026-12-01, while nowMs is 2026-12-02T08:00Z)
+  rt.seedRows('Slots', [{
+    slot_id: 'S_PAST', date: '2026-12-01', start: '10:00', end: '12:00',
+    location: 'Old Hall', capacity_orders: 10,
+    booking_cutoff: '2026-11-30T18:00:00.000Z', status: 'open', version: 1
+  }]);
+
+  const ws = rt.vm.adminGetWorkspaceState({ queue: 'all' });
+  assert.equal(ws.data.slots.some((s) => s.slot_id === 'S_PAST'), false, 'Past-end open slot must be excluded from workspace slots');
+  const upd = rt.vm.buildAdminActionUpdate_(ctxOwner, '');
+  assert.equal(upd.slots.some((s) => s.slot_id === 'S_PAST'), false, 'Past-end open slot must be excluded from action update slots');
+
+  // M4: assignSlot_ rejects past-end slot, no-op reassignment, and collected/cancelled/expired orders
+  const { order: ordActive } = createOrder(rt, 'req-m4-1', { email: 'm4a@example.com', whatsapp: '012-1010101', slot_id: 'S1' });
+  const pastRes = rt.vm.assignSlot_(ctxOwner, { order_id: ordActive.order_id, slot_id: 'S_PAST', actor: 'Admin' });
+  assert.equal(pastRes.ok, false);
+  assert.equal(pastRes.error.code, 'SLOT_INVALID');
+
+  const emailsBeforeNoop = rt.dumpTable('EmailLog').filter((e) => e.order_id === ordActive.order_id && e.type === 'slot_changed').length;
+  const noopRes = rt.vm.assignSlot_(ctxOwner, { order_id: ordActive.order_id, slot_id: 'S1', actor: 'Admin' });
+  assert.equal(noopRes.ok, false);
+  assert.equal(noopRes.error.code, 'INVALID_INPUT');
+  assert.equal(rt.dumpTable('EmailLog').filter((e) => e.order_id === ordActive.order_id && e.type === 'slot_changed').length, emailsBeforeNoop);
+
+  // Confirming same slot when needs_new_slot is set IS allowed
+  rt.vm.updateSlot_(ctxOwner, { slot_id: 'S1', location: 'Updated Hall' });
+  const confirmSame = rt.vm.assignSlot_(ctxOwner, { order_id: ordActive.order_id, slot_id: 'S1', actor: 'Admin' });
+  assert.equal(confirmSame.ok, true);
+
+  // Cancelled, expired, and collected orders are rejected by assignSlot_
+  const { order: ordCan } = createOrder(rt, 'req-m4-can', { email: 'm4can@example.com', whatsapp: '012-1010102' });
+  rt.vm.committeeCancel_(ctxOwner, { order_id: ordCan.order_id, reason: 'test', actor: 'Admin' });
+  assert.equal(rt.vm.assignSlot_(ctxOwner, { order_id: ordCan.order_id, slot_id: 'S2' }).error.code, 'INVALID_STATE');
+
+  const { order: ordCol } = createOrder(rt, 'req-m4-col', { email: 'm4col@example.com', whatsapp: '012-1010103' });
+  rt.vm.recordPayment_(ctxOwner, { dest_id: 'D1', bank_reference: 'M4-COL-PAY', amount_sen: 4500, allocations: [{ order_id: ordCol.order_id, amount_sen: 4500 }] });
+  rt.vm.confirmPayment_(ctxOwner, { order_id: ordCol.order_id, actor: 'Treasurer' });
+  rt.vm.markCollected_(ctxOwner, { order_id: ordCol.order_id, pickup_code: ordCol.pickup_code, actor: 'Booth' });
+  assert.equal(rt.vm.assignSlot_(ctxOwner, { order_id: ordCol.order_id, slot_id: 'S2' }).error.code, 'INVALID_STATE');
+
+  const { order: ordExp } = createOrder(rt, 'req-m4-exp', { email: 'm4exp@example.com', whatsapp: '012-1010104' });
+  rt.advanceMs(49 * 3600000);
+  const ctxLate = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  assert.equal(rt.vm.assignSlot_(ctxLate, { order_id: ordExp.order_id, slot_id: 'S2' }).error.code, 'INVALID_STATE');
+
+  // M5: Non-owner Editor command row formats text/ID columns as '@' plain text
+  rt.setActiveUserEmail('treasurer@example.com');
+  const qHand = rt.vm.adminExecuteAction({
+    action: 'mark_collected',
+    order_id: ordActive.order_id,
+    pickup_code: '012345',
+    actor: 'Booth Ali'
+  });
+  assert.equal(qHand.ok, true);
+  assert.equal(qHand.queued, true);
+  const handFmts = rt.sheets.Handover._formatting.cellNumberFormats;
+  assert.equal(handFmts[`${qHand.row_index}:4`], '@'); // order_id
+  assert.equal(handFmts[`${qHand.row_index}:5`], '@'); // pickup_code
+
+  const qPay = rt.vm.adminExecuteAction({
+    action: 'record_payment',
+    order_id: ordActive.order_id,
+    dest_id: 'D1',
+    bank_reference: '000999',
+    amount_rm: '45.00',
+    reason: '00123',
+    actor: 'Treasurer'
+  });
+  assert.equal(qPay.ok, true);
+  const payFmts = rt.sheets.PaymentEntries._formatting.cellNumberFormats;
+  assert.equal(payFmts[`${qPay.row_index}:5`], '@');  // bank_reference
+  assert.equal(payFmts[`${qPay.row_index}:8`], '@');  // order_id
+  assert.equal(payFmts[`${qPay.row_index}:11`], '@'); // reason
+});
+
+test('applySheetValidations_ & applySheetValidationsMenu: idempotent dropdowns, FK ranges, plain-text formats, header notes, and owner guard', () => {
+  const rt = createPhase1Runtime({
+    activeUserEmail: 'club-owner@example.com',
+    ownerEmail: 'club-owner@example.com'
+  });
+  seedStandardShop(rt);
+
+  // Non-owner cannot run applySheetValidationsMenu
+  rt.setActiveUserEmail('treasurer@example.com');
+  const nonOwner = rt.vm.applySheetValidationsMenu();
+  assert.equal(nonOwner.ok, false);
+  assert.equal(nonOwner.owner_only, true);
+
+  // Owner runs applySheetValidationsMenu twice -> idempotent counts, alert shown
+  rt.setActiveUserEmail('club-owner@example.com');
+  const r1 = rt.vm.applySheetValidationsMenu();
+  assert.equal(r1.ok, true);
+  assert.equal(r1.data.tabs_configured, 11);
+  assert.equal(r1.data.validations_applied, 23);
+  assert.equal(r1.data.text_formats_applied, 32);
+  assert.equal(r1.data.notes_applied, 47);
+  assert.ok(rt.getUiAlerts().some((a) => /Applied 23 dropdowns, 32 text formats, and 47 header notes across 11 tabs/.test(a)));
+
+  const r2 = rt.vm.applySheetValidations_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
+  assert.equal(r2.ok, true);
+  assert.deepEqual(Array.from([r2.data.validations_applied, r2.data.text_formats_applied, r2.data.notes_applied]), [23, 32, 47]);
+  assert.equal(Object.keys(rt.sheets.Slots._formatting.dataValidations).length, 1);
+  assert.equal(Object.keys(rt.sheets.Actions._formatting.dataValidations).length, 3);
+
+  // Verify strict list dropdowns
+  const slotsStatusDv = rt.sheets.Slots._formatting.dataValidations['2:8:999:1'];
+  assert.equal(slotsStatusDv.type, 'VALUE_IN_LIST');
+  assert.deepEqual(Array.from(slotsStatusDv.values), ['open', 'cancelled']);
+  assert.equal(slotsStatusDv.showDropdown, true);
+  assert.equal(slotsStatusDv.allowInvalid, false);
+
+  const actionsActDv = rt.sheets.Actions._formatting.dataValidations['2:4:999:1'];
+  assert.equal(actionsActDv.type, 'VALUE_IN_LIST');
+  assert.equal(actionsActDv.allowInvalid, false);
+  assert.ok(actionsActDv.values.includes('confirm_payment'));
+  assert.ok(actionsActDv.values.includes('publish_changes'));
+  assert.ok(actionsActDv.values.includes('assign_slot'));
+
+  for (const cmdTab of ['PaymentEntries', 'AdjustmentRequests', 'Handover', 'Actions']) {
+    const subDv = rt.sheets[cmdTab]._formatting.dataValidations['2:2:999:1'];
+    assert.equal(subDv.type, 'VALUE_IN_LIST');
+    assert.deepEqual(Array.from(subDv.values), ['SUBMIT']);
+    assert.equal(subDv.allowInvalid, false);
+  }
+
+  const payTypeDv = rt.sheets.PaymentEntries._formatting.dataValidations['2:10:999:1'];
+  assert.deepEqual(Array.from(payTypeDv.values), ['payment', 'refund']);
+  assert.equal(payTypeDv.allowInvalid, false);
+
+  const photosStatusDv = rt.sheets.Photos._formatting.dataValidations['2:9:999:1'];
+  assert.deepEqual(Array.from(photosStatusDv.values), ['staged', 'approved', 'published', 'failed', 'removed']);
+  assert.equal(photosStatusDv.allowInvalid, false);
+
+  // Verify FK range dropdowns
+  const merchColDv = rt.sheets.Merch._formatting.dataValidations['2:3:999:1'];
+  assert.equal(merchColDv.type, 'VALUE_IN_RANGE');
+  assert.equal(merchColDv.targetRange.sheet, 'Collections');
+  assert.equal(merchColDv.targetRange.col, 1);
+  assert.equal(merchColDv.targetRange.row, 2);
+  assert.equal(merchColDv.allowInvalid, false);
+
+  const merchSgDv = rt.sheets.Merch._formatting.dataValidations['2:11:999:1'];
+  assert.equal(merchSgDv.type, 'VALUE_IN_RANGE');
+  assert.equal(merchSgDv.targetRange.sheet, 'SizeGuides');
+  assert.equal(merchSgDv.allowInvalid, true);
+
+  const handOrdDv = rt.sheets.Handover._formatting.dataValidations['2:4:999:1'];
+  assert.equal(handOrdDv.type, 'VALUE_IN_RANGE');
+  assert.equal(handOrdDv.targetRange.sheet, 'Orders');
+  assert.equal(handOrdDv.allowInvalid, false);
+
+  const adjSkuDv = rt.sheets.AdjustmentRequests._formatting.dataValidations['2:4:999:1'];
+  assert.equal(adjSkuDv.type, 'VALUE_IN_RANGE');
+  assert.equal(adjSkuDv.targetRange.sheet, 'Merch');
+  assert.equal(adjSkuDv.allowInvalid, false);
+
+  // Verify plain-text '@' formats on Slots date/start/end/cutoff & Handover.pickup_code
+  assert.equal(rt.sheets.Slots._formatting.cellNumberFormats['2:2'], '@');
+  assert.equal(rt.sheets.Slots._formatting.cellNumberFormats['2:3'], '@');
+  assert.equal(rt.sheets.Slots._formatting.cellNumberFormats['2:4'], '@');
+  assert.equal(rt.sheets.Slots._formatting.cellNumberFormats['2:7'], '@');
+  assert.equal(rt.sheets.Handover._formatting.cellNumberFormats['2:5'], '@');
+
+  // Verify Row-1 header notes
+  assert.match(rt.sheets.Slots._formatting.notes['1:2'], /YYYY-MM-DD/);
+  assert.match(rt.sheets.Slots._formatting.notes['1:3'], /HH:MM/);
+  assert.match(rt.sheets.Slots._formatting.notes['1:7'], /YYYY-MM-DDTHH:MM:SS\+08:00/);
+  assert.match(rt.sheets.Handover._formatting.notes['1:5'], /6-digit pickup code/);
 });

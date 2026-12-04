@@ -27,6 +27,30 @@ function isEmailQueueOnly_(ctx) {
 }
 
 /**
+ * Determine whether the current effective user is allowed to send emails.
+ * If Script Property EMAIL_WORKER_EMAIL is set, only a matching effective user may send;
+ * if unset, preserves existing behavior.
+ */
+function canCurrentUserSendEmails_(ctx) {
+  var workerEmail = ctx && ctx.props && ctx.props.EMAIL_WORKER_EMAIL !== undefined && ctx.props.EMAIL_WORKER_EMAIL !== null
+    ? String(ctx.props.EMAIL_WORKER_EMAIL).trim().toLowerCase()
+    : '';
+  if (!workerEmail) return true;
+  var effectiveEmail = '';
+  try {
+    if (typeof Session !== 'undefined' && Session && typeof Session.getEffectiveUser === 'function') {
+      var user = Session.getEffectiveUser();
+      effectiveEmail = user && typeof user.getEmail === 'function'
+        ? String(user.getEmail() || '').trim().toLowerCase()
+        : '';
+    }
+  } catch (_) {
+    effectiveEmail = '';
+  }
+  return Boolean(effectiveEmail && effectiveEmail === workerEmail);
+}
+
+/**
  * Send an email using the authenticated trigger owner's default address,
  * keeping `name: 'CSV Music Club'` and omitting `noReply` and custom `from`
  * so SPF/DKIM alignment stays intact. Prefers GmailApp with MailApp fallback.
@@ -437,8 +461,8 @@ function reconcileStaleSendingEmails_(ctx) {
  * and finalizes by message_key under ScriptLock. Never throws or fails the caller.
  */
 function trySendSingleEmailNow_(ctx, messageKey) {
-  if (isEmailQueueOnly_(ctx)) {
-    return { ok: true, queued_only: true, skipped: true, reason: 'QUEUE_ONLY' };
+  if (isEmailQueueOnly_(ctx) || !canCurrentUserSendEmails_(ctx)) {
+    return { ok: true, queued_only: true, skipped: true, reason: isEmailQueueOnly_(ctx) ? 'QUEUE_ONLY' : 'EMAIL_WORKER_MISMATCH' };
   }
   if (!messageKey || (ctx && ctx.lockHeld)) {
     return { ok: false, skipped: true, reason: ctx && ctx.lockHeld ? 'LOCK_HELD' : 'NO_KEY' };
@@ -553,6 +577,9 @@ function trySendSingleEmailNow_(ctx, messageKey) {
  * Uses atomic queued -> sending -> sent claims under ScriptLock, sending outside lock.
  */
 function processEmailQueue_(ctx) {
+  if (!canCurrentUserSendEmails_(ctx)) {
+    return { ok: true, data: { sent: 0, suppressed: 0, deferred: 0, skipped: true, reason: 'EMAIL_WORKER_MISMATCH' } };
+  }
   var quotaRaw = MailApp.getRemainingDailyQuota();
   var initRes = withScriptLock_({ ctx: ctx }, function (lctx) {
     reconcileStaleSendingEmails_(lctx);
@@ -654,6 +681,11 @@ function processEmailQueue_(ctx) {
             token_version: claim.ord ? claim.ord.token_version : fresh.token_version,
             recipient_email: claim.recipient
           });
+          if (fresh.type === 'digest') {
+            try {
+              setConfigValue_(lctx, 'last_digest_at', lctx.nowIso);
+            } catch (_) { /* ignore if Config write is restricted */ }
+          }
         }
         clearHealth_(lctx, 'email_send_error:' + key);
       });

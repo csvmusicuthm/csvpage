@@ -511,3 +511,23 @@ test('Audit Remediation: atomic sending claim, stale-sending reconcile, priority
   const zeroResends = rtCode.dumpTable('EmailLog').filter((e) => e.order_id === ordZero.order_id && e.type === 'link_resend');
   assert.equal(zeroResends.length, 2, 'Explicit 0 cooldown must allow immediate repeat up to daily cap');
 });
+
+test('Audit M2: order.create enqueues order_ack inside ScriptLock', () => {
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+
+  let lockHeldDuringEnqueue = null;
+  const origEnqueue = rt.vm.enqueueEmail_;
+  rt.vm.enqueueEmail_ = (c, params) => {
+    lockHeldDuringEnqueue = c.lockHeld;
+    return origEnqueue(c, params);
+  };
+  try {
+    const { order } = createOrder(rt, 'req-m2-lock');
+    assert.equal(lockHeldDuringEnqueue, true, 'order.create must call enqueueEmail_ inside ScriptLock');
+    const row = rt.dumpTable('EmailLog').find((e) => e.order_id === order.order_id && e.type === 'order_ack');
+    assert.ok(row && row.status === 'queued');
+  } finally {
+    rt.vm.enqueueEmail_ = origEnqueue;
+  }
+});

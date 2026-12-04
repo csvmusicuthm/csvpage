@@ -104,10 +104,14 @@ function triggerSweepAndReconcile() {
   steps.reconcileEmails = emailRecStep.ok;
   if (emailRecStep.ok) setConfigValueLocked_(ctx, 'last_email_reconciler_run_at', ctx.nowIso);
 
-  var emailProcStep = safeTriggerStep_(ctx, 'processEmailQueue', function () {
-    return processEmailQueue_(ctx);
-  });
-  steps.processEmailQueue = emailProcStep.ok;
+  if (typeof canCurrentUserSendEmails_ !== 'function' || canCurrentUserSendEmails_(ctx)) {
+    var emailProcStep = safeTriggerStep_(ctx, 'processEmailQueue', function () {
+      return processEmailQueue_(ctx);
+    });
+    steps.processEmailQueue = emailProcStep.ok;
+  } else {
+    steps.processEmailQueue = 'skipped_non_worker';
+  }
 
   var destStep = safeTriggerStep_(ctx, 'verifyDestinationsIntegrity', function () {
     return withScriptLock_({ ctx: ctx }, function (lctx) {
@@ -192,6 +196,19 @@ function triggerDailyDigest() {
   var compat = checkSchemaCompatibility_(ctx);
   if (!compat.ok) return compat;
   return sendDailyDigest_(ctx);
+}
+
+/**
+ * Optional standalone worker trigger for dedicated EMAIL_WORKER_EMAIL account.
+ */
+function triggerProcessEmailQueue() {
+  var ctx = createExecContext_();
+  if (typeof canCurrentUserSendEmails_ === 'function' && !canCurrentUserSendEmails_(ctx)) {
+    return { ok: true, data: { sent: 0, suppressed: 0, deferred: 0, skipped: true, reason: 'EMAIL_WORKER_MISMATCH' } };
+  }
+  var compat = checkSchemaCompatibility_(ctx);
+  if (!compat.ok) return compat;
+  return processEmailQueue_(ctx);
 }
 
 /**

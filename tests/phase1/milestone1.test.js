@@ -329,3 +329,32 @@ test('Audit #8: markCollected_ crash seams (collect_after_stock_op, collect_afte
     assert.equal(rt.vm.computePhysicalStock_(ctxRec)['SKU-A'], 3);
   }
 });
+
+test('Audit L2: runRecovery_ invalidates 60s catalogue response cache when stock or integrity mutates', () => {
+  const { seedStandardShop } = require('./harness');
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt, { teeStock: 10 });
+
+  // Warm GET ?op=catalogue cache
+  const cat1 = rt.callGet('catalogue');
+  assert.equal(cat1.ok, true);
+  assert.equal(cat1.data.skus.find((s) => s.sku_id === 'SG-TEE-M').available, 10);
+
+  // Seed a complete prepared stock adjustment (-3) older than recovery_age_minutes
+  const oldIso = new Date(rt.getNowMs() - 5 * 60000).toISOString();
+  rt.seedRows('Operations', [
+    { op_id: 'OP-REC-CACHE', type: 'adjust', ref: 'ADJ-CACHE', status: 'prepared', expected_lines: 1, created_at: oldIso, committed_at: '' }
+  ]);
+  rt.seedRows('StockLedger', [
+    { entry_id: 'SL-REC-CACHE', op_id: 'OP-REC-CACHE', time: oldIso, sku_id: 'SG-TEE-M', delta: -3, reason: 'damaged' }
+  ]);
+
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const sum = rt.vm.runRecovery_(ctx);
+  assert.equal(sum.rolled_forward, 1);
+
+  // Subsequent GET ?op=catalogue must see 7 instead of stale cached 10
+  const cat2 = rt.callGet('catalogue');
+  assert.equal(cat2.ok, true);
+  assert.equal(cat2.data.skus.find((s) => s.sku_id === 'SG-TEE-M').available, 7);
+});

@@ -169,6 +169,9 @@
 
         state.workspace.shop = res.shop;
         state.workspace.counts = res.counts;
+        if (Array.isArray(res.slots)) {
+          state.workspace.slots = res.slots;
+        }
 
         var updatedOrder = res.order || null;
         if (updatedOrder && updatedOrder.order_id) {
@@ -579,7 +582,56 @@
           var sec = el('div', null);
           sec.appendChild(el('div', 'section-title', 'Shop Admin Actions'));
           var adminReason = el('input');
-          adminReason.placeholder = 'Required reason (for Reissue Link / Cancel Order)';
+          adminReason.placeholder = 'Reason (optional for Reassign Slot; required for Reissue Link / Cancel Order)';
+          sec.appendChild(adminReason);
+
+          var slotLabel = el('label', 'muted', 'Reassign Pickup Slot');
+          var slotSelect = el('select');
+          var openSlots = (state.workspace && state.workspace.slots) || [];
+          if (openSlots.length === 0) {
+            var emptyOpt = el('option', null, 'No open pickup slots available');
+            emptyOpt.value = '';
+            emptyOpt.disabled = true;
+            emptyOpt.selected = true;
+            slotSelect.appendChild(emptyOpt);
+          } else {
+            var hasCurrentSlot = openSlots.some(function (s) { return s.slot_id === ord.slot_id; });
+            if (!hasCurrentSlot) {
+              var placeholderOpt = el('option', null, '-- Select a new open slot --');
+              placeholderOpt.value = '';
+              placeholderOpt.disabled = true;
+              placeholderOpt.selected = true;
+              slotSelect.appendChild(placeholderOpt);
+            }
+            openSlots.forEach(function (s) {
+              var opt = el('option', null, s.slot_id + ' — ' + s.label);
+              opt.value = s.slot_id;
+              if (hasCurrentSlot && s.slot_id === ord.slot_id) opt.selected = true;
+              slotSelect.appendChild(opt);
+            });
+          }
+          var btnReassignSlot = el('button', null, 'Reassign Slot');
+          btnReassignSlot.type = 'button';
+          btnReassignSlot.disabled = openSlots.length === 0;
+          btnReassignSlot.addEventListener('click', function () {
+            var targetSlotId = (slotSelect.value || '').trim();
+            if (!targetSlotId) {
+              showResult('rejected', 'REJECTED: Select an open pickup slot first.');
+              slotSelect.focus();
+              return;
+            }
+            runAction({
+              action: 'assign_slot',
+              order_id: ord.order_id,
+              slot_id: targetSlotId,
+              reason: adminReason.value
+            }, btnReassignSlot);
+          });
+          sec.appendChild(slotLabel);
+          sec.appendChild(slotSelect);
+          sec.appendChild(btnReassignSlot);
+          sec.appendChild(el('div', 'helper-hint', 'Reassigns pickup slot, clears needs_new_slot, and queues a slot-changed email.'));
+
           var adminRow = el('div', 'row');
           var btnReissue = el('button', null, 'Reissue Link');
           btnReissue.type = 'button';
@@ -594,7 +646,6 @@
           });
           adminRow.appendChild(btnReissue);
           adminRow.appendChild(btnCancel);
-          sec.appendChild(adminReason);
           sec.appendChild(adminRow);
           return sec;
         }

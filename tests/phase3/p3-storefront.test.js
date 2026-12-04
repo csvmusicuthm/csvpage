@@ -747,3 +747,201 @@ test('DuitNow QR enlargement CSS and csv_recent_orders localStorage persistence 
   const afterTtl = State.loadRecentOrders(fakeWin, Date.parse('2026-03-01T00:00:00.000Z'));
   assert.equal(afterTtl.some((x) => x.order_id === 'ORD-OLD'), false, 'Entries older than 30 days must be pruned');
 });
+
+test('Audit M3: render() preserves input focus/selection, loadCatalogue() defers while typing & prunes stale slots, mutations refresh catalogue', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  const docListeners = {};
+  const store = new Map();
+  const domShim = createDomShim();
+
+  function enhanceTreeMethods(node) {
+    if (!node || node.nodeType !== 1) return node;
+    node.contains = (target) => {
+      if (node === target) return true;
+      return node.children.some((ch) => ch.nodeType === 1 && ch.contains && ch.contains(target));
+    };
+    node.querySelector = (sel) => {
+      if (sel.startsWith('#')) {
+        const id = sel.slice(1);
+        return node.findOne((n) => n.attrs.id === id);
+      }
+      const m = sel.match(/^\[data-field="([^"]+)"\]$/);
+      if (m) {
+        return node.findOne((n) => n.attrs['data-field'] === m[1]);
+      }
+      return null;
+    };
+    if (node.tagName === 'input') {
+      node.focus = () => { globalThis.document.activeElement = node; };
+      node.setSelectionRange = (s, e) => { node.selectionStart = s; node.selectionEnd = e; };
+    }
+    for (const ch of node.children) enhanceTreeMethods(ch);
+    return node;
+  }
+
+  const origCreateElement = domShim.createElement;
+  domShim.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    return enhanceTreeMethods(el);
+  };
+  const appEl = domShim.createElement('div');
+  const overlayEl = domShim.createElement('div');
+
+  const validUrl = 'https://script.google.com/macros/s/AKfycbTestM3_123/exec';
+  const opsCalled = [];
+  let cataloguePayload = makeSampleCatalogue({ version: 12 });
+
+  globalThis.document = Object.assign(domShim, {
+    activeElement: null,
+    hidden: false,
+    documentElement: { lang: 'zh' },
+    getElementById: (id) => (id === 'app' ? appEl : (id === 'overlay' ? overlayEl : null)),
+    querySelector: (sel) => (sel === 'meta[name="csv-api-url"]' ? { getAttribute: () => validUrl } : null),
+    querySelectorAll: () => [],
+    addEventListener: (ev, fn) => { docListeners[ev] = fn; }
+  });
+
+  globalThis.window = {
+    location: { pathname: '/checkout', hash: '' },
+    history: {
+      pushState: (_s, _t, u) => {
+        const [p, h] = u.split('#');
+        globalThis.window.location.pathname = p || '/';
+        globalThis.window.location.hash = h ? '#' + h : '';
+      },
+      replaceState: () => {}
+    },
+    localStorage: {
+      setItem: (k, v) => store.set(k, String(v)),
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      removeItem: (k) => store.delete(k)
+    },
+    addEventListener: () => {},
+    scrollTo: () => {},
+    CSVStore: { Config: require('../../web/js/config.js'), I18n, State, Api, Render }
+  };
+
+  globalThis.fetch = async (_url, fetchOpts) => {
+    const body = fetchOpts && fetchOpts.body ? JSON.parse(fetchOpts.body) : { op: 'catalogue' };
+    opsCalled.push(body.op);
+    if (body.op === 'catalogue') {
+      return { text: async () => JSON.stringify({ ok: true, data: cataloguePayload }) };
+    }
+    if (body.op === 'order.create') {
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          data: {
+            order: { order_id: 'ORD-M3-1', display_state: 'awaiting_payment', total_sen: 4500, lines: [], payment: {}, can: {} },
+            token: 'TOK-M3-1'
+          }
+        })
+      };
+    }
+    if (body.op === 'order.reschedule') {
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          data: { order: { order_id: 'ORD-M3-1', display_state: 'ready_for_pickup', total_sen: 4500, lines: [], payment: {}, can: {} } }
+        })
+      };
+    }
+    if (body.op === 'order.cancel') {
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          data: { order: { order_id: 'ORD-M3-1', display_state: 'cancelled', total_sen: 4500, lines: [], payment: {}, can: {} } }
+        })
+      };
+    }
+    return { text: async () => JSON.stringify({ ok: true, data: {} }) };
+  };
+
+  try {
+    delete require.cache[require.resolve('../../web/js/app.js')];
+    const App = require('../../web/js/app.js');
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 1) render() preserves focus & selectionStart/selectionEnd on /checkout
+    App.state.route = { page: 'checkout', itemId: null };
+    App.state.catalogue = makeSampleCatalogue({ version: 12 });
+    App.state.form = { name: 'Alice Tan', whatsapp: '0123456789', email: 'alice@example.com', slot_id: 'S1', consent: true };
+    App.state.rescheduleSlotId = 'S1';
+    App.render();
+
+    const nameInput1 = appEl.querySelector('#chk-name');
+    assert.ok(nameInput1);
+    nameInput1.focus();
+    nameInput1.setSelectionRange(2, 5);
+
+    App.render();
+    const nameInput2 = appEl.querySelector('#chk-name');
+    assert.notEqual(nameInput2, nameInput1);
+    assert.equal(globalThis.document.activeElement, nameInput2);
+    assert.equal(nameInput2.selectionStart, 2);
+    assert.equal(nameInput2.selectionEnd, 5);
+
+    // 2) loadCatalogue() defers DOM replacement while /checkout input has focus, and prunes stale slot_id/rescheduleSlotId
+    cataloguePayload = makeSampleCatalogue({
+      version: 13,
+      slots: [
+        { slot_id: 'S1', date: '2026-12-10', start: '18:00', end: '20:00', location: 'Block A', spaces_left: 0, booking_cutoff: '2026-12-09T18:00:00+08:00' },
+        { slot_id: 'S2', date: '2026-12-11', start: '18:00', end: '20:00', location: 'Block B', spaces_left: 3, booking_cutoff: '2026-12-10T18:00:00+08:00' }
+      ]
+    });
+    await App.loadCatalogue();
+    // Because nameInput2 was focused, DOM node was NOT replaced mid-typing
+    assert.equal(appEl.querySelector('#chk-name'), nameInput2);
+    assert.equal(App.state.form.slot_id, '', 'Stale S1 with spaces_left=0 must be cleared');
+    assert.equal(App.state.rescheduleSlotId, null, 'Stale rescheduleSlotId must be cleared');
+
+    // Blur input -> deferred render flushes
+    globalThis.document.activeElement = null;
+    docListeners.focusout({});
+    await new Promise((r) => setTimeout(r, 10));
+    assert.notEqual(appEl.querySelector('#chk-name'), nameInput2);
+
+    // 3) order.create, order.reschedule, and order.cancel trigger background catalogue refresh
+    App.state.cart = [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }];
+    App.state.form.slot_id = 'S2';
+    opsCalled.length = 0;
+    await App.submitCheckout(false);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(opsCalled.includes('order.create'));
+    assert.ok(opsCalled.includes('catalogue'), 'order.create must trigger background loadCatalogue()');
+
+    // order.reschedule
+    opsCalled.length = 0;
+    App.state.order = { order_id: 'ORD-M3-1', display_state: 'ready_for_pickup', can: {} };
+    App.state.orderToken = 'TOK-M3-1';
+    App.state.rescheduleSlotId = 'S2';
+    const reschedBtn = domShim.createElement('button');
+    reschedBtn.setAttribute('data-action', 'confirm-reschedule');
+    reschedBtn.closest = (sel) => (sel === '[data-action]' ? reschedBtn : null);
+    docListeners.click({ target: reschedBtn });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(opsCalled.includes('order.reschedule'));
+    assert.ok(opsCalled.includes('catalogue'), 'order.reschedule must trigger background loadCatalogue()');
+
+    // order.cancel
+    opsCalled.length = 0;
+    const cancelBtn = domShim.createElement('button');
+    cancelBtn.setAttribute('data-action', 'confirm-cancel');
+    cancelBtn.closest = (sel) => (sel === '[data-action]' ? cancelBtn : null);
+    docListeners.click({ target: cancelBtn });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(opsCalled.includes('order.cancel'));
+    assert.ok(opsCalled.includes('catalogue'), 'order.cancel must trigger background loadCatalogue()');
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = prevFetch;
+    delete require.cache[require.resolve('../../web/js/app.js')];
+  }
+});

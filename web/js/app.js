@@ -48,6 +48,8 @@
   var carouselScrollDebounce = null;
   var carouselResizeDebounce = null;
   var carouselInteracting = false;
+  var isComposing = false;
+  var deferredRender = false;
 
   function prefersReducedMotion() {
     return Boolean(typeof root.matchMedia === 'function' && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -215,11 +217,89 @@
     setTimeout(function () { clearNode(region); }, 1800);
   }
 
+  function isTextEntryElement(el) {
+    if (!el || !el.tagName) return false;
+    var tag = String(el.tagName).toUpperCase();
+    if (tag === 'TEXTAREA') return true;
+    if (tag !== 'INPUT') return false;
+    var t = String((el.getAttribute && el.getAttribute('type')) || el.type || 'text').toLowerCase();
+    return t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit' && t !== 'reset' && t !== 'file' && t !== 'hidden';
+  }
+
+  function isEditableInputFocused() {
+    if (typeof document === 'undefined' || !document.activeElement) return false;
+    var active = document.activeElement;
+    if (!isTextEntryElement(active)) return false;
+    return Boolean(active.getAttribute && active.getAttribute('data-field'));
+  }
+
+  function captureActiveInputState(appEl) {
+    if (typeof document === 'undefined' || !document.activeElement || !appEl) return null;
+    var active = document.activeElement;
+    if (!isTextEntryElement(active)) return null;
+    var insideApp = typeof appEl.contains === 'function' ? appEl.contains(active) : true;
+    if (!insideApp) return null;
+    var id = active.id || (active.getAttribute && active.getAttribute('id')) || '';
+    var dataField = (active.getAttribute && active.getAttribute('data-field')) || '';
+    if (!id && !dataField) return null;
+    var selStart = typeof active.selectionStart === 'number' ? active.selectionStart : null;
+    var selEnd = typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
+    return { id: id, dataField: dataField, selectionStart: selStart, selectionEnd: selEnd };
+  }
+
+  function restoreActiveInputState(appEl, snap) {
+    if (!snap || !appEl || typeof appEl.querySelector !== 'function') return;
+    var target = snap.id ? appEl.querySelector('#' + snap.id) : null;
+    if (!target && snap.dataField) {
+      target = appEl.querySelector('[data-field="' + snap.dataField + '"]');
+    }
+    if (!target) return;
+    if (typeof target.focus === 'function') {
+      try {
+        target.focus({ preventScroll: true });
+      } catch (_) {
+        try { target.focus(); } catch (__) { /* ignore */ }
+      }
+    }
+    if (snap.selectionStart !== null && typeof target.setSelectionRange === 'function') {
+      try {
+        target.setSelectionRange(snap.selectionStart, snap.selectionEnd !== null ? snap.selectionEnd : snap.selectionStart);
+      } catch (_) { /* input types like email may not support setSelectionRange */ }
+    }
+  }
+
+  function hasAvailableSlot(catalogue, slotId) {
+    if (!slotId || !catalogue || !Array.isArray(catalogue.slots)) return false;
+    for (var i = 0; i < catalogue.slots.length; i++) {
+      var sl = catalogue.slots[i];
+      if (sl && sl.slot_id === slotId && (Number(sl.spaces_left) || 0) > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function pruneStaleSelectedSlots(catalogue) {
+    var changed = false;
+    if (state.form && state.form.slot_id && !hasAvailableSlot(catalogue, state.form.slot_id)) {
+      state.form.slot_id = '';
+      changed = true;
+    }
+    if (state.rescheduleSlotId && !hasAvailableSlot(catalogue, state.rescheduleSlotId)) {
+      state.rescheduleSlotId = null;
+      changed = true;
+    }
+    return changed;
+  }
+
   function render() {
+    deferredRender = false;
     document.documentElement.lang = state.lang;
     var appEl = document.getElementById('app');
     var overlayEl = document.getElementById('overlay');
     if (!appEl) return;
+
+    var focusSnap = captureActiveInputState(appEl);
 
     clearNode(appEl);
     var pageNode;
@@ -233,14 +313,22 @@
     else pageNode = Render.renderShopHome(document, state);
     appEl.appendChild(pageNode);
 
+    var overlayTookFocus = false;
     if (overlayEl) {
       clearNode(overlayEl);
       var ov = Render.renderOverlay(document, state);
       if (ov) {
         overlayEl.appendChild(ov);
         var dlg = overlayEl.querySelector('[role="dialog"]');
-        if (dlg && typeof dlg.focus === 'function') dlg.focus();
+        if (dlg && typeof dlg.focus === 'function') {
+          dlg.focus();
+          overlayTookFocus = true;
+        }
       }
+    }
+
+    if (!overlayTookFocus) {
+      restoreActiveInputState(appEl, focusSnap);
     }
 
     bindHeroCarousel();
@@ -291,6 +379,7 @@
       if (cachedCat) {
         state.catalogue = cachedCat;
         state.catalogueLoading = false;
+        pruneStaleSelectedSlots(state.catalogue);
         render();
       } else {
         state.catalogueLoading = true;
@@ -306,9 +395,14 @@
       var nextJson = JSON.stringify(res.data);
       state.catalogue = res.data;
       state.catalogueError = null;
+      var slotsPruned = pruneStaleSelectedSlots(state.catalogue);
       Api.saveCachedCatalogue(res.data, root, apiUrl);
-      if (!hadCatalogue || hadError || nextJson !== prevJson) {
-        render();
+      if (!hadCatalogue || hadError || nextJson !== prevJson || slotsPruned) {
+        if (hadCatalogue && (isComposing || ((state.route.page === 'checkout' || state.route.page === 'find') && isEditableInputFocused()))) {
+          deferredRender = true;
+        } else {
+          render();
+        }
       }
     } else if (!state.catalogue) {
       state.catalogueError = (res.error && res.error.code) || 'INTERNAL';
@@ -434,6 +528,7 @@
       saveCart();
       Api.clearCheckoutRecovery(root);
       Api.clearCachedCatalogue(root);
+      loadCatalogue();
       state.requestId = null;
       navigate('/pay', State.buildOrderFragment(res.data.order.order_id, res.data.token), {
         order: res.data.order,
@@ -641,14 +736,14 @@
     } else if (act === 'confirm-reschedule' && state.order && state.orderToken && state.rescheduleSlotId) {
       Api.rescheduleOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken, state.rescheduleSlotId).then(function (r) {
         state.orderModal = null;
-        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); state.orderActionError = null; }
+        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); loadCatalogue(); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
       });
     } else if (act === 'confirm-cancel' && state.order && state.orderToken) {
       Api.cancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
         state.orderModal = null;
-        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); state.orderActionError = null; }
+        if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); loadCatalogue(); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
       });
@@ -767,6 +862,25 @@
       }
     }, true);
     document.addEventListener('visibilitychange', syncCarouselAutoplay);
+    document.addEventListener('compositionstart', function () {
+      isComposing = true;
+    });
+    document.addEventListener('compositionend', function () {
+      isComposing = false;
+      if (deferredRender && !isEditableInputFocused()) {
+        deferredRender = false;
+        render();
+      }
+    });
+    document.addEventListener('focusout', function () {
+      if (!deferredRender) return;
+      setTimeout(function () {
+        if (deferredRender && !isComposing && !isEditableInputFocused()) {
+          deferredRender = false;
+          render();
+        }
+      }, 0);
+    });
   }
 
   if (typeof root.matchMedia === 'function') {
@@ -791,6 +905,8 @@
       loadCatalogue: loadCatalogue,
       loadOrderFromFragment: loadOrderFromFragment,
       navigate: navigate,
+      render: render,
+      pruneStaleSelectedSlots: pruneStaleSelectedSlots,
       submitCheckout: submitCheckout,
       handleReceiptFileChange: handleReceiptFileChange,
       cancelUploadRedirect: cancelUploadRedirect,

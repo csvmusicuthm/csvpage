@@ -59,6 +59,9 @@ function createMockSheet(name, initialRows = []) {
     fontColors: null,
     fontSizes: null,
     numberFormats: null,
+    cellNumberFormats: {},
+    dataValidations: {},
+    notes: {},
     alignments: null,
     wrapped: false,
     merges: []
@@ -77,8 +80,18 @@ function createMockSheet(name, initialRows = []) {
       _type: type,
       _colRange: colRange,
       setDescription: (d) => { description = d; return p; },
+      getDescription: () => description,
       setWarningOnly: (w) => { warningOnly = w; return p; },
       getEditors: () => editors.slice(),
+      addEditor: (email) => {
+        const norm = String(email || '').trim();
+        if (norm && !editors.includes(norm)) editors.push(norm);
+        return p;
+      },
+      addEditors: (list) => {
+        (list || []).forEach((e) => p.addEditor(e));
+        return p;
+      },
       removeEditors: (list) => { editors = editors.filter((e) => !list.includes(e)); return p; },
       remove: () => {
         const idx = protections.indexOf(p);
@@ -92,7 +105,7 @@ function createMockSheet(name, initialRows = []) {
 
   let enforceCheck = null;
 
-  return {
+  const sheetObj = {
     getName: () => name,
     getLastRow: () => rows.length,
     getMaxRows: () => Math.max(rows.length, 1000),
@@ -127,13 +140,34 @@ function createMockSheet(name, initialRows = []) {
       }
     },
     getRange: (row, col, numRows = 1, numCols = 1) => ({
+      getSheet: () => sheetObj,
+      getRow: () => row,
+      getColumn: () => col,
+      getNumRows: () => numRows,
+      getNumColumns: () => numCols,
       protect: () => makeProtectionMock(`${name}:C${col}`, 'RANGE', { startCol: col, endCol: col + numCols - 1 }),
+      setDataValidation: (rule) => {
+        if (enforceCheck) enforceCheck(name, col, col + numCols - 1);
+        formatting.dataValidations[`${row}:${col}:${numRows}:${numCols}`] = rule;
+      },
+      setNote: (note) => {
+        if (enforceCheck) enforceCheck(name, col, col + numCols - 1);
+        formatting.notes[`${row}:${col}`] = String(note);
+      },
       setFontWeight: () => {},
       setBackgrounds: (m) => { formatting.backgrounds = m; },
       setFontWeights: (m) => { formatting.fontWeights = m; },
       setFontColors: (m) => { formatting.fontColors = m; },
       setFontSizes: (m) => { formatting.fontSizes = m; },
       setNumberFormats: (m) => { formatting.numberFormats = m; },
+      setNumberFormat: (fmt) => {
+        if (enforceCheck) enforceCheck(name, col, col + numCols - 1);
+        for (let r = 0; r < numRows; r++) {
+          for (let c = 0; c < numCols; c++) {
+            formatting.cellNumberFormats[`${row + r}:${col + c}`] = String(fmt);
+          }
+        }
+      },
       setHorizontalAlignments: (m) => { formatting.alignments = m; },
       setWrap: (v) => { formatting.wrapped = Boolean(v); },
       merge: () => { formatting.merges.push({ row, col, numRows, numCols }); },
@@ -168,6 +202,7 @@ function createMockSheet(name, initialRows = []) {
     }),
     _rawRows: rows
   };
+  return sheetObj;
 }
 
 /**
@@ -230,6 +265,7 @@ function createPhase1Runtime(opts = {}) {
   let mailQuota = opts.mailQuota !== undefined ? opts.mailQuota : 90;
   let ownerEmail = opts.ownerEmail || 'club-owner@example.com';
   let activeUserEmail = opts.activeUserEmail || 'editor@example.com';
+  let effectiveUserEmail = opts.effectiveUserEmail !== undefined ? opts.effectiveUserEmail : null;
   const ghRepoFiles = new Map();
   let driveWriteFail = false;
   let driveDeleteFail = false;
@@ -350,6 +386,46 @@ function createPhase1Runtime(opts = {}) {
     __P1_CRASH_HOOK__: null,
     SpreadsheetApp: {
       ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
+      newDataValidation: () => {
+        const rule = {
+          type: null,
+          values: null,
+          showDropdown: true,
+          targetRange: null,
+          allowInvalid: true,
+          helpText: ''
+        };
+        const builder = {
+          requireValueInList: (values, showDropdown = true) => {
+            rule.type = 'VALUE_IN_LIST';
+            rule.values = Array.isArray(values) ? values.slice() : [];
+            rule.showDropdown = Boolean(showDropdown);
+            return builder;
+          },
+          requireValueInRange: (range, showDropdown = true) => {
+            rule.type = 'VALUE_IN_RANGE';
+            rule.targetRange = range ? {
+              sheet: range.getSheet ? range.getSheet().getName() : '',
+              row: range.getRow ? range.getRow() : 1,
+              col: range.getColumn ? range.getColumn() : 1,
+              numRows: range.getNumRows ? range.getNumRows() : 1,
+              numCols: range.getNumColumns ? range.getNumColumns() : 1
+            } : null;
+            rule.showDropdown = Boolean(showDropdown);
+            return builder;
+          },
+          setAllowInvalid: (allow) => {
+            rule.allowInvalid = Boolean(allow);
+            return builder;
+          },
+          setHelpText: (txt) => {
+            rule.helpText = String(txt || '');
+            return builder;
+          },
+          build: () => Object.assign({}, rule)
+        };
+        return builder;
+      },
       openById: () => {
         stats.openByIdCalls++;
         return spreadsheetMock;
@@ -583,7 +659,8 @@ function createPhase1Runtime(opts = {}) {
       }
     },
     Session: {
-      getActiveUser: () => ({ getEmail: () => activeUserEmail })
+      getActiveUser: () => ({ getEmail: () => activeUserEmail }),
+      getEffectiveUser: () => ({ getEmail: () => (effectiveUserEmail !== null ? effectiveUserEmail : activeUserEmail) })
     }
   };
 
@@ -602,6 +679,7 @@ function createPhase1Runtime(opts = {}) {
     for (const p of prots) {
       const m = p._meta();
       if (m.warningOnly) continue;
+      if (m.editors.some((e) => String(e).toLowerCase() === String(activeUserEmail).toLowerCase())) continue;
       if (m.type === 'SHEET') {
         throw new Error(`PROTECTION_DENIED: ${tabName} is protected from editor ${activeUserEmail}`);
       }
@@ -638,6 +716,7 @@ function createPhase1Runtime(opts = {}) {
     setEnforceProtections: (v) => { enforceProtections = Boolean(v); },
     setMailQuota: (n) => { mailQuota = Number(n); },
     setActiveUserEmail: (e) => { activeUserEmail = e; },
+    setEffectiveUserEmail: (e) => { effectiveUserEmail = e; },
     getSentEmails: () => sentEmails.slice(),
     getDriveFolderFiles: (fid = 'TEST_RECEIPT_FOLDER_ID') => (driveFolders.get(fid) || []).slice(),
     getGhRepoFiles: () => ghRepoFiles,

@@ -521,6 +521,23 @@ function handleOrderCreate_(ctx, body) {
     maybeCrash_('after_order_header', { order_id: orderId, op_id: opId });
     invalidateCatalogueResponseCache_();
 
+    var ackMessageKey = '';
+    if (typeof enqueueEmail_ === 'function') {
+      try {
+        var ackEnq = enqueueEmail_(lctx, {
+          order_id: orderId,
+          type: 'order_ack',
+          event_ref: 'initial',
+          instructions_version: orderRow.instructions_version,
+          token_version: orderRow.token_version,
+          recipient_email: orderRow.email_norm
+        });
+        if (ackEnq && ackEnq.ok && !ackEnq.duplicate) {
+          ackMessageKey = ackEnq.message_key;
+        }
+      } catch (_) { /* Email reconciler (5.10) recovers missed order_ack */ }
+    }
+
     return {
       ok: true,
       replay: false,
@@ -538,7 +555,8 @@ function handleOrderCreate_(ctx, body) {
       uploadCount: 0,
       cfg: cfg,
       slot: slot,
-      dest: dest
+      dest: dest,
+      ack_message_key: ackMessageKey
     };
   });
 
@@ -547,23 +565,13 @@ function handleOrderCreate_(ctx, body) {
   }
   if (!lockedResult.ok) return lockedResult;
 
-  // 3. Outside ScriptLock: fetch/cache QR data URL, best-effort order_ack enqueue + instant send, and assemble response.
-  if (!lockedResult.replay && typeof enqueueEmail_ === 'function') {
+  // 3. Outside ScriptLock: fetch/cache QR data URL, opt-in instant send, and assemble response.
+  if (!lockedResult.replay && lockedResult.ack_message_key &&
+      typeof isEmailQueueOnly_ === 'function' && !isEmailQueueOnly_(ctx) &&
+      typeof trySendSingleEmailNow_ === 'function') {
     try {
-      var ackEnq = enqueueEmail_(ctx, {
-        order_id: lockedResult.order.order_id,
-        type: 'order_ack',
-        event_ref: 'initial',
-        instructions_version: lockedResult.order.instructions_version,
-        token_version: lockedResult.order.token_version,
-        recipient_email: lockedResult.order.email_norm
-      });
-      if (ackEnq && ackEnq.ok && !ackEnq.duplicate &&
-          typeof isEmailQueueOnly_ === 'function' && !isEmailQueueOnly_(ctx) &&
-          typeof trySendSingleEmailNow_ === 'function') {
-        trySendSingleEmailNow_(ctx, ackEnq.message_key);
-      }
-    } catch (_) { /* Email reconciler (5.10) recovers missed order_ack */ }
+      trySendSingleEmailNow_(ctx, lockedResult.ack_message_key);
+    } catch (_) { /* Email reconciler / worker (5.10) retries */ }
   }
   var qrDataUrl = getDestinationQrDataUrl_(ctx, lockedResult.dest);
   var token = deriveOrderToken_(lockedResult.order.order_id, lockedResult.order.token_version, ctx.props.server_secret, lockedResult.cfg.secret_epoch);
@@ -858,7 +866,7 @@ function handleOrderFind_(ctx, body) {
       return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };
     }
     if (lockRes && lockRes.ok && Array.isArray(lockRes.queuedKeys) &&
-        (typeof isEmailQueueOnly_ !== 'function' || !isEmailQueueOnly_(ctx)) &&
+        typeof isEmailQueueOnly_ === 'function' && !isEmailQueueOnly_(ctx) &&
         typeof trySendSingleEmailNow_ === 'function') {
       for (var qk = 0; qk < lockRes.queuedKeys.length; qk++) {
         try {
@@ -889,7 +897,7 @@ function confirmPayment_(ctx, params) {
       return confirmPayment_(lockedCtx, params);
     });
     if (res && res.ok && res.data && res.data.email_message_key &&
-        (typeof isEmailQueueOnly_ !== 'function' || !isEmailQueueOnly_(ctx)) &&
+        typeof isEmailQueueOnly_ === 'function' && !isEmailQueueOnly_(ctx) &&
         typeof trySendSingleEmailNow_ === 'function') {
       try {
         trySendSingleEmailNow_(ctx, res.data.email_message_key);

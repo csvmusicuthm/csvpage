@@ -264,3 +264,122 @@ test('Stage 1 Audit: publishSnapshot_ validation, persistExpiredOrders_, sorting
   const resync = rt.vm.syncPhotos_(expCtx);
   assert.equal(resync.data.published, 1);
 });
+
+test('Audit C2, C3, L3: Idempotent protections + EMAIL_WORKER_EMAIL whitelist, Slots validation, and trimmed sku_id', () => {
+  // 1) C2: applySheetProtections_ is idempotent (no stacked duplicates) and whitelists EMAIL_WORKER_EMAIL on worker tabs only
+  const rtProt = createPhase1Runtime({
+    activeUserEmail: 'club-owner@example.com',
+    ownerEmail: 'club-owner@example.com',
+    effectiveUserEmail: 'club-owner@example.com',
+    enforceProtections: true,
+    properties: { EMAIL_WORKER_EMAIL: 'support@club.org' }
+  });
+  seedStandardShop(rtProt);
+  rtProt.vm.setupAdminWorkbookLayout_();
+
+  const ctxOwner = rtProt.vm.createExecContext_({ nowMs: rtProt.getNowMs() });
+  rtProt.vm.applySheetProtections_(ctxOwner);
+  rtProt.vm.applySheetProtections_(ctxOwner);
+  rtProt.vm.applySheetProtections_(ctxOwner);
+
+  assert.equal(rtProt.sheets.Orders._protections.length, 1);
+  assert.equal(rtProt.sheets.EmailLog._protections.length, 1);
+  assert.equal(rtProt.sheets.Health._protections.length, 1);
+  assert.equal(rtProt.sheets.Config._protections.length, 1);
+  assert.equal(rtProt.sheets.Dashboard._protections.length, 1);
+  assert.equal(rtProt.sheets.AdjustmentRequests._protections.length, 4);
+
+  assert.deepEqual(rtProt.sheets.EmailLog._protections[0]._meta().editors, ['support@club.org']);
+  assert.deepEqual(rtProt.sheets.Health._protections[0]._meta().editors, ['support@club.org']);
+  assert.deepEqual(rtProt.sheets.Config._protections[0]._meta().editors, ['support@club.org']);
+  assert.deepEqual(rtProt.sheets.Dashboard._protections[0]._meta().editors, ['support@club.org']);
+  assert.deepEqual(rtProt.sheets.Orders._protections[0]._meta().editors, []);
+  assert.deepEqual(rtProt.sheets.BankTransactions._protections[0]._meta().editors, []);
+  assert.deepEqual(rtProt.sheets.StockLedger._protections[0]._meta().editors, []);
+
+  // refreshDashboard_ preserves EMAIL_WORKER_EMAIL on Dashboard
+  rtProt.vm.refreshDashboard_(ctxOwner);
+  assert.deepEqual(rtProt.sheets.Dashboard._protections[0]._meta().editors, ['support@club.org']);
+
+  // Under enforced protections, support@club.org can run triggerProcessEmailQueue() (writes EmailLog/Health/Config)
+  rtProt.setConfig('committee_email', 'committee@example.com');
+  rtProt.vm.sendDailyDigest_(ctxOwner, { queueOnly: true, event_ref: 'c2-digest' });
+  rtProt.setActiveUserEmail('support@club.org');
+  rtProt.setEffectiveUserEmail('support@club.org');
+  const workerRun = rtProt.vm.triggerProcessEmailQueue();
+  assert.equal(workerRun.ok, true);
+  assert.equal(workerRun.data.sent, 1);
+
+  // Random editor cannot write to EmailLog
+  rtProt.setActiveUserEmail('random@example.com');
+  assert.throws(() => {
+    rtProt.vm.updateRowCell_(rtProt.vm.createExecContext_({ nowMs: rtProt.getNowMs() }), 'EmailLog', 2, 'status', 'hacked');
+  }, /PROTECTION_DENIED/);
+
+  // 2) C3 & L3: Slots validation, checkSystemTabIntegrity_, readTable_ trimming, and trimmed sku_id
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+  rt.sheets.Merch._rawRows[4][12] = false; // deactivate NO-PRICE-SKU
+
+  // Trimmed readTable_ on Slots: whitespace around slot_id and uppercase/spaces on status
+  rt.seedRows('Slots', [{
+    slot_id: '  S3  ',
+    date: '2026-12-12',
+    start: '10:00',
+    end: '12:00',
+    location: 'Hall C',
+    capacity_orders: 5,
+    booking_cutoff: '2026-12-11T18:00:00.000Z',
+    status: '  CANCELLED  ',
+    version: 1
+  }]);
+  const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  const slotsRead = rt.vm.readTable_(ctx, 'Slots');
+  const s3 = slotsRead.find((s) => s.slot_id === 'S3');
+  assert.ok(s3);
+  assert.equal(s3.status, 'cancelled');
+
+  // Valid Slots (open & cancelled) publish cleanly
+  assert.equal(rt.vm.publishSnapshot_(ctx).ok, true);
+
+  // Invalid status 'closed' rejected with clear message
+  rt.sheets.Slots._rawRows[3][7] = 'closed';
+  const badStatus = rt.vm.publishSnapshot_(ctx);
+  assert.equal(badStatus.ok, false);
+  assert.match(badStatus.error.detail.errors.join(' '), /use "open" or "cancelled"/);
+  rt.sheets.Slots._rawRows[3][7] = 'cancelled';
+
+  // Duplicate slot_id rejected by both publishSnapshot_ and checkSystemTabIntegrity_
+  rt.sheets.Slots._rawRows[3][0] = ' S1 ';
+  const dupSlot = rt.vm.publishSnapshot_(ctx);
+  assert.equal(dupSlot.ok, false);
+  assert.match(dupSlot.error.detail.errors.join(' '), /duplicate slot_id S1/);
+  const sysInt = rt.vm.checkSystemTabIntegrity_(ctx);
+  assert.equal(sysInt.ok, false);
+  assert.ok(sysInt.issues.some((i) => i.includes('Slots:duplicate_slot_id:S1')));
+  rt.sheets.Slots._rawRows[3][0] = 'S3';
+
+  // Non-positive capacity_orders and unparseable date/cutoff rejected
+  rt.sheets.Slots._rawRows[3][5] = 0;
+  rt.sheets.Slots._rawRows[3][1] = 'bad-date';
+  rt.sheets.Slots._rawRows[3][6] = 'not-a-date';
+  const badFields = rt.vm.publishSnapshot_(ctx);
+  assert.equal(badFields.ok, false);
+  const errJoined = badFields.error.detail.errors.join(' ');
+  assert.match(errJoined, /capacity_orders/);
+  assert.match(errJoined, /date/);
+  assert.match(errJoined, /booking_cutoff/);
+  rt.sheets.Slots._rawRows[3][5] = 5;
+  rt.sheets.Slots._rawRows[3][1] = '2026-12-12';
+  rt.sheets.Slots._rawRows[3][6] = '2026-12-11T18:00:00.000Z';
+
+  // L3: Trimmed sku_id duplicate rejected
+  rt.seedRows('Merch', [{
+    sku_id: ' SG-TEE-M ', item_id: 'DUP', collection_id: 'shiguang',
+    name_zh: 'x', name_en: 'x', variant_label: 'M', price_rm: 10,
+    is_public: false, active: false
+  }]);
+  const dupTrimSku = rt.vm.publishSnapshot_(ctx);
+  assert.equal(dupTrimSku.ok, false);
+  assert.match(dupTrimSku.error.detail.errors.join(' '), /duplicate sku_id SG-TEE-M/);
+});

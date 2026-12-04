@@ -198,9 +198,17 @@ function updateSlot_(ctx, params) {
  */
 function assignSlot_(ctx, params) {
   if (!ctx.lockHeld) {
-    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
+    var res = withScriptLock_({ ctx: ctx }, function (lockedCtx) {
       return assignSlot_(lockedCtx, params);
     });
+    if (res && res.ok && res.data && res.data.email_message_key &&
+        typeof isEmailQueueOnly_ === 'function' && !isEmailQueueOnly_(ctx) &&
+        typeof trySendSingleEmailNow_ === 'function') {
+      try {
+        trySendSingleEmailNow_(ctx, res.data.email_message_key);
+      } catch (_) { /* best-effort instant send; 5-min worker retries */ }
+    }
+    return res;
   }
   var orders = readTable_(ctx, 'Orders');
   var ord = orders.find(function (o) { return o.order_id === params.order_id; });
@@ -211,8 +219,12 @@ function assignSlot_(ctx, params) {
   }
 
   var targetSlot = findSlot_(ctx, params.slot_id);
-  if (!targetSlot || targetSlot.status !== 'open') {
-    return { ok: false, error: { code: 'SLOT_INVALID', message: 'Target slot not open', detail: {} } };
+  var targetEndMs = parseSlotEndMs_(targetSlot);
+  if (!targetSlot || targetSlot.status !== 'open' || targetEndMs === null || targetEndMs <= ctx.nowMs) {
+    return { ok: false, error: { code: 'SLOT_INVALID', message: 'Target slot not open or has already ended', detail: {} } };
+  }
+  if (ord.slot_id === targetSlot.slot_id && !orderNeedsNewSlot_(ord, targetSlot)) {
+    return { ok: false, error: { code: 'INVALID_INPUT', message: 'Order is already assigned to this slot', detail: { slot_id: targetSlot.slot_id } } };
   }
   var occ = computeSlotOccupancy_(orders, ctx.nowMs);
   if (ord.slot_id !== targetSlot.slot_id && (occ[targetSlot.slot_id] || 0) >= (Number(targetSlot.capacity_orders) || 0)) {
@@ -238,7 +250,22 @@ function assignSlot_(ctx, params) {
     reason: 'assign_slot:' + targetSlot.slot_id
   });
   invalidateCatalogueResponseCache_();
-  return { ok: true, data: { order_id: ord.order_id, slot_id: targetSlot.slot_id } };
+
+  var emailMessageKey = '';
+  if (typeof enqueueEmail_ === 'function' && ord.email_norm && ord.email_norm !== '[REDACTED]') {
+    var slotEnq = enqueueEmail_(ctx, {
+      order_id: ord.order_id,
+      type: 'slot_changed',
+      event_ref: 'assign_' + targetSlot.slot_id + '_' + generateId_('SL'),
+      instructions_version: ord.instructions_version,
+      token_version: ord.token_version,
+      recipient_email: ord.email_norm
+    });
+    if (slotEnq && slotEnq.ok && !slotEnq.duplicate) {
+      emailMessageKey = slotEnq.message_key;
+    }
+  }
+  return { ok: true, data: { order_id: ord.order_id, slot_id: targetSlot.slot_id, email_message_key: emailMessageKey } };
 }
 
 /**
@@ -257,6 +284,7 @@ function publishSnapshot_(ctx) {
   var sgRows = readTable_(ctx, 'SizeGuides');
   var annRows = readTable_(ctx, 'Announcements');
   var photos = readTable_(ctx, 'Photos');
+  var slots = readTable_(ctx, 'Slots');
   var errors = [];
 
   var seenCollections = {};
@@ -278,12 +306,13 @@ function publishSnapshot_(ctx) {
   var seenSkus = {};
   for (var m = 0; m < merch.length; m++) {
     var sku = merch[m];
-    if (!sku.sku_id) {
+    var skuId = String(sku.sku_id || '').trim();
+    if (!skuId) {
       errors.push('Merch row ' + sku._rowIndex + ': missing sku_id');
-    } else if (seenSkus[sku.sku_id]) {
-      errors.push('Merch row ' + sku._rowIndex + ': duplicate sku_id ' + sku.sku_id);
+    } else if (seenSkus[skuId]) {
+      errors.push('Merch row ' + sku._rowIndex + ': duplicate sku_id ' + skuId);
     } else {
-      seenSkus[sku.sku_id] = true;
+      seenSkus[skuId] = true;
     }
     if (isTruthyBool_(sku.is_public) && isTruthyBool_(sku.active)) {
       if (parsePriceSen_(sku.price_rm) === null) {
@@ -295,6 +324,57 @@ function publishSnapshot_(ctx) {
       if (!sku.collection_id || !seenCollections[String(sku.collection_id).trim()]) {
         errors.push('Merch row ' + sku._rowIndex + ': unknown collection_id ' + sku.collection_id);
       }
+    }
+  }
+
+  var seenSlots = {};
+  for (var slIdx = 0; slIdx < slots.length; slIdx++) {
+    var sl = slots[slIdx];
+    var sid = String(sl.slot_id || '').trim();
+    if (!sid) {
+      errors.push('Slots row ' + sl._rowIndex + ': missing slot_id');
+    } else if (seenSlots[sid]) {
+      errors.push('Slots row ' + sl._rowIndex + ': duplicate slot_id ' + sid);
+    } else {
+      seenSlots[sid] = true;
+    }
+
+    var slStatus = String(sl.status || '').trim().toLowerCase();
+    if (slStatus !== 'open' && slStatus !== 'cancelled') {
+      if (slStatus === 'close' || slStatus === 'closed') {
+        errors.push('Slots row ' + sl._rowIndex + ': invalid status "' + slStatus + '" (use "open" or "cancelled", not "close"/"closed")');
+      } else {
+        errors.push('Slots row ' + sl._rowIndex + ': invalid status "' + slStatus + '" (must be "open" or "cancelled")');
+      }
+    }
+
+    var capVal = sl.capacity_orders === '' || sl.capacity_orders === null || sl.capacity_orders === undefined
+      ? NaN
+      : Number(sl.capacity_orders);
+    if (!Number.isFinite(capVal) || capVal <= 0) {
+      errors.push('Slots row ' + sl._rowIndex + ': capacity_orders must be a positive number');
+    }
+
+    var dateStr = formatSheetDate_(sl.date);
+    var dateValid = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) && Number.isFinite(Date.parse(dateStr + 'T00:00:00+08:00'));
+    if (!dateValid) {
+      errors.push('Slots row ' + sl._rowIndex + ': invalid or unparseable date');
+    }
+
+    var startStr = formatSheetTime_(sl.start);
+    var startValid = /^\d{2}:\d{2}(:\d{2})?$/.test(startStr) &&
+      (!dateValid || Number.isFinite(Date.parse(dateStr + 'T' + (startStr.length === 5 ? startStr + ':00' : startStr) + '+08:00')));
+    if (!startValid) {
+      errors.push('Slots row ' + sl._rowIndex + ': invalid or unparseable start');
+    }
+
+    if (parseSlotEndMs_(sl) === null) {
+      errors.push('Slots row ' + sl._rowIndex + ': invalid or unparseable end');
+    }
+
+    var cutoffStr = String(sl.booking_cutoff || '').trim();
+    if (!cutoffStr || !Number.isFinite(Date.parse(cutoffStr))) {
+      errors.push('Slots row ' + sl._rowIndex + ': invalid or unparseable booking_cutoff');
     }
   }
 
@@ -348,7 +428,8 @@ function publishSnapshot_(ctx) {
   }
   var merchOut = merch.map(function (row) {
     var copy = Object.assign({}, row);
-    var imgs = photosBySku[row.sku_id] || [];
+    var rowSkuId = String(row.sku_id || '').trim();
+    var imgs = photosBySku[rowSkuId] || [];
     imgs.sort(function (a, b) { return a.sort - b.sort; });
     copy.images = imgs.map(function (im) { return { url: im.url, alt_zh: im.alt_zh, alt_en: im.alt_en }; });
     return copy;

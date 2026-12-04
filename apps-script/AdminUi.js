@@ -40,6 +40,23 @@ var ADMIN_HIDDEN_TABS_ = [
 
 var OWNER_ONLY_MENU_MSG_ = 'Dashboard auto-refreshes every 5 minutes via the club owner account; only the owner can reorganize protected tabs.';
 
+var TEXT_COMMAND_COLS_ = {
+  pickup_code: true,
+  bank_reference: true,
+  target_value: true,
+  order_id: true,
+  reason: true
+};
+
+/**
+ * Return true if a pickup slot is open and has not yet ended.
+ */
+function isAssignableOpenSlot_(slot, nowMs) {
+  if (!slot || slot.status !== 'open') return false;
+  var endMs = parseSlotEndMs_(slot);
+  return endMs !== null && endMs > nowMs;
+}
+
 /**
  * Return true if the current active user is the spreadsheet owner.
  */
@@ -64,6 +81,7 @@ function onOpen() {
       .addItem('Open Control Panel', 'openAdminSidebar')
       .addItem('Refresh Dashboard', 'menuRefreshDashboard')
       .addItem('Organize Tabs (Hide Raw Ledgers)', 'menuOrganizeTabs')
+      .addItem('Apply Sheet Dropdowns & Formats', 'applySheetValidationsMenu')
       .addToUi();
   } catch (_) {
     // Non-UI execution context
@@ -105,9 +123,33 @@ function menuOrganizeTabs() {
 }
 
 /**
+ * Menu action: apply idempotent DataValidation dropdowns, plain-text formats,
+ * and header notes across Blue/Amber tabs (owner only).
+ */
+function applySheetValidationsMenu() {
+  var ctx = createExecContext_();
+  if (!isSpreadsheetOwner_(ctx)) {
+    try { SpreadsheetApp.getUi().alert(OWNER_ONLY_MENU_MSG_); } catch (_) { }
+    return { ok: false, owner_only: true, message: OWNER_ONLY_MENU_MSG_ };
+  }
+  var res = applySheetValidations_(ctx);
+  if (res && res.ok && res.data) {
+    try {
+      SpreadsheetApp.getUi().alert(
+        'Applied ' + res.data.validations_applied + ' dropdowns, ' +
+        res.data.text_formats_applied + ' text formats, and ' +
+        res.data.notes_applied + ' header notes across ' +
+        res.data.tabs_configured + ' tabs.'
+      );
+    } catch (_) { }
+  }
+  return res;
+}
+
+/**
  * Apply read-only protection to the Dashboard tab idempotently (no duplicates).
  */
-function protectDashboardSheet_(sheet) {
+function protectDashboardSheet_(sheet, ctx) {
   if (!sheet || typeof sheet.protect !== 'function') return;
   var existing = (typeof sheet.getProtections === 'function' &&
     typeof SpreadsheetApp !== 'undefined' &&
@@ -130,6 +172,12 @@ function protectDashboardSheet_(sheet) {
   if (typeof prot.getEditors === 'function' && typeof prot.removeEditors === 'function') {
     prot.removeEditors(prot.getEditors());
   }
+  var workerEmail = ctx && ctx.props && ctx.props.EMAIL_WORKER_EMAIL
+    ? String(ctx.props.EMAIL_WORKER_EMAIL).trim()
+    : '';
+  if (workerEmail && typeof prot.addEditor === 'function') {
+    prot.addEditor(workerEmail);
+  }
 }
 
 /**
@@ -151,7 +199,7 @@ function setupAdminWorkbookLayout_(ctx) {
     book.setActiveSheet(dash);
     book.moveActiveSheet(1);
   }
-  protectDashboardSheet_(dash);
+  protectDashboardSheet_(dash, c);
 
   var colored = 0;
   var colorTabs = Object.keys(ADMIN_TAB_COLORS_);
@@ -675,7 +723,7 @@ function refreshDashboard_(ctx) {
   if (typeof dash.setHiddenGridlines === 'function') dash.setHiddenGridlines(true);
   if (typeof dash.setFrozenRows === 'function') dash.setFrozenRows(2);
 
-  protectDashboardSheet_(dash);
+  protectDashboardSheet_(dash, c);
 
   return { ok: true, data: summary };
 }
@@ -821,7 +869,10 @@ function buildAdminActionUpdate_(ctx, orderId) {
       open_health_alerts: healthOpen
     },
     counts: counts,
-    order: updatedCard
+    order: updatedCard,
+    slots: slots.filter(function (s) { return isAssignableOpenSlot_(s, ctx.nowMs); }).map(function (s) {
+      return { slot_id: s.slot_id, label: s.date + ' ' + s.start + '-' + s.end + ' (' + s.location + ')' };
+    })
   };
 }
 
@@ -914,7 +965,7 @@ function adminGetWorkspaceState(filter) {
       counts: counts,
       orders: cards,
       destinations: dests.map(function (d) { return { dest_id: d.dest_id, recipient_name: d.recipient_name, status: d.status }; }),
-      slots: slots.filter(function (s) { return s.status === 'open'; }).map(function (s) {
+      slots: slots.filter(function (s) { return isAssignableOpenSlot_(s, ctx.nowMs); }).map(function (s) {
         return { slot_id: s.slot_id, label: s.date + ' ' + s.start + '-' + s.end + ' (' + s.location + ')' };
       })
     }
@@ -1024,14 +1075,17 @@ function buildSidebarCommandSpec_(ctx, req) {
     case 'assign_slot':
     case 'override_flag':
     case 'void_entry': {
-      var targetVal = req.target_value || req.slot_id || req.flag || req.target_status || req.entry_id || '';
+      var targetVal = String(req.target_value || req.slot_id || req.flag || req.target_status || req.entry_id || '').trim();
+      if (action === 'assign_slot' && !targetVal) {
+        return { ok: false, code: 'INVALID_INPUT', message: 'Target pickup slot (slot_id) is required' };
+      }
       return {
         ok: true,
         tab: 'Actions',
         row: {
           action: action,
           order_id: orderId,
-          target_value: String(targetVal),
+          target_value: targetVal,
           reason: reason || req.note || '',
           self_reported_by: actor
         }
@@ -1069,6 +1123,12 @@ function appendUnprotectedCommandRow_(ctx, tabName, rowObj, writeRowId) {
   var inputVals = [];
   for (var c = inputStartCol - 1; c < inputEndCol; c++) {
     var colName = handle.headers[c];
+    if (TEXT_COMMAND_COLS_[colName]) {
+      var cellRange = handle.sheet.getRange(startRow, c + 1, 1, 1);
+      if (cellRange && typeof cellRange.setNumberFormat === 'function') {
+        cellRange.setNumberFormat('@');
+      }
+    }
     var v = Object.prototype.hasOwnProperty.call(rowObj, colName) && rowObj[colName] !== undefined && rowObj[colName] !== null
       ? rowObj[colName]
       : '';
@@ -1219,6 +1279,7 @@ function adminPollCommandResult(tabName, rowId, payloadHash, rowIndex, companion
       combinedPoll.order = pollUpd.order;
       combinedPoll.counts = pollUpd.counts;
       combinedPoll.shop = pollUpd.shop;
+      combinedPoll.slots = pollUpd.slots;
     }
     return combinedPoll;
   }
@@ -1228,6 +1289,7 @@ function adminPollCommandResult(tabName, rowId, payloadHash, rowIndex, companion
     out.order = upd.order;
     out.counts = upd.counts;
     out.shop = upd.shop;
+    out.slots = upd.slots;
   }
   if (out && Object.prototype.hasOwnProperty.call(out, 'order_id')) {
     delete out.order_id;
@@ -1360,7 +1422,7 @@ function adminExecuteAction(request) {
     var combined = combineRecordAndConfirmPoll_(payPolled, confirmPolled, rcOrderId);
     var rcUpdate = (combined.ok || combined.payment_applied)
       ? buildAdminActionUpdate_(rcPostCtx, rcOrderId)
-      : { order: null, counts: null, shop: null };
+      : { order: null, counts: null, shop: null, slots: null };
     return {
       ok: combined.ok,
       queued: false,
@@ -1375,6 +1437,7 @@ function adminExecuteAction(request) {
       order: rcUpdate.order,
       counts: rcUpdate.counts,
       shop: rcUpdate.shop,
+      slots: rcUpdate.slots,
       data: {}
     };
   }
@@ -1441,7 +1504,7 @@ function adminExecuteAction(request) {
   }
   var actUpdate = polled.ok
     ? buildAdminActionUpdate_(postCtx, targetOrderId)
-    : { order: null, counts: null, shop: null };
+    : { order: null, counts: null, shop: null, slots: null };
 
   return {
     ok: polled.ok,
@@ -1457,6 +1520,7 @@ function adminExecuteAction(request) {
     order: actUpdate.order,
     counts: actUpdate.counts,
     shop: actUpdate.shop,
+    slots: actUpdate.slots,
     data: dataOut
   };
 }

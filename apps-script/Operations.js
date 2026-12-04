@@ -416,6 +416,7 @@ function runRecovery_(ctx, opts) {
     upsertHealth_(ctx, 'integrity:' + sku, 'integrity', 'critical', sku,
       'Unresolved operation ' + unresolvedSkus[sku]);
   }
+  var integrityCleared = false;
   var healthRows = readTable_(ctx, 'Health');
   for (var h = 0; h < healthRows.length; h++) {
     var hr = healthRows[h];
@@ -423,6 +424,7 @@ function runRecovery_(ctx, opts) {
       var targetSku = hr.target;
       if (targetSku && !unresolvedSkus[targetSku] && hr.alert_key === 'integrity:' + targetSku) {
         clearHealth_(ctx, hr.alert_key);
+        integrityCleared = true;
       }
     }
   }
@@ -525,6 +527,13 @@ function runRecovery_(ctx, opts) {
       actor: 'recovery',
       reason: 'cleaned_' + orphanIndices.length + '_orphan_lines'
     });
+  }
+
+  if (summary.rolled_forward > 0 || summary.voided > 0 || summary.unresolved > 0 ||
+      summary.order_repairs > 0 || summary.orphan_lines_cleaned > 0 || integrityCleared) {
+    if (typeof invalidateCatalogueResponseCache_ === 'function') {
+      invalidateCatalogueResponseCache_();
+    }
   }
 
   return summary;

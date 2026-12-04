@@ -532,3 +532,52 @@ test('Audit Regressions: Per-step isolation, scheduled syncPhotos_, deferred dig
   assert.ok(healthAll.find((h) => h.alert_key === `order_flag:late_receipt:${ordFlag.order_id}` && h.status === 'open'));
   assert.ok(healthAll.find((h) => h.alert_key === 'photos_stuck_unpublished' && h.status === 'open'));
 });
+
+test('Audit C1: EMAIL_WORKER_EMAIL gates owner triggers, triggerProcessEmailQueue sends & stamps last_digest_at, and is blocked on doPost', () => {
+  const rt = createPhase1Runtime({
+    activeUserEmail: 'owner@club.org',
+    ownerEmail: 'owner@club.org',
+    effectiveUserEmail: 'owner@club.org',
+    properties: { EMAIL_WORKER_EMAIL: '  Support@Club.Org  ' }
+  });
+  seedStandardShop(rt);
+  rt.sheets.PaymentDestinations._rawRows[1][6] = '';
+  rt.setConfig('committee_email', 'committee@example.com');
+
+  const { order } = createOrder(rt, 'req-c1-1', { email: 'c1@example.com' });
+  assert.equal(rt.getSentEmails().length, 0);
+
+  // Owner trigger sweep skips processEmailQueue
+  const sw = rt.vm.triggerSweepAndReconcile();
+  assert.equal(sw.ok, true);
+  assert.equal(sw.steps.processEmailQueue, 'skipped_non_worker');
+  assert.equal(rt.getSentEmails().length, 0);
+
+  // Owner sendDailyDigest_ queues digest without sending or stamping last_digest_at
+  const digRes = rt.vm.sendDailyDigest_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }), { event_ref: 'c1-day' });
+  assert.equal(digRes.ok, true);
+  assert.equal(digRes.data.queue_result, null);
+  assert.equal(rt.getSentEmails().length, 0);
+  assert.equal(rt.vm.readConfig_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() })).last_digest_at, '');
+
+  // Mismatched worker calling triggerProcessEmailQueue skips cleanly
+  const mismatch = rt.vm.triggerProcessEmailQueue();
+  assert.equal(mismatch.ok, true);
+  assert.equal(mismatch.data.skipped, true);
+  assert.equal(mismatch.data.reason, 'EMAIL_WORKER_MISMATCH');
+
+  // Matching worker calling triggerProcessEmailQueue sends both order_ack & digest and stamps last_digest_at
+  rt.setEffectiveUserEmail('support@club.org');
+  const proc = rt.vm.triggerProcessEmailQueue();
+  assert.equal(proc.ok, true);
+  assert.equal(proc.data.sent, 2);
+  assert.ok(rt.getSentEmails().some((e) => e.to === 'c1@example.com'));
+  assert.ok(rt.getSentEmails().some((e) => e.to === 'committee@example.com'));
+  assert.ok(rt.vm.readConfig_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() })).last_digest_at);
+  assert.equal(rt.dumpTable('EmailLog').find((e) => e.order_id === order.order_id).status, 'sent');
+
+  // triggerProcessEmailQueue is NOT exposed on doPost
+  const forbidden = rt.callPost({ op: 'triggerProcessEmailQueue' });
+  assert.equal(forbidden.ok, false);
+  assert.equal(forbidden.error.code, 'UNKNOWN_OP');
+});
