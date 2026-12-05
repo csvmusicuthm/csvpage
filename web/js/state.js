@@ -197,6 +197,7 @@
     if (clean === '/order') return { page: 'order', itemId: null };
     if (clean === '/find') return { page: 'find', itemId: null };
     if (clean === '/policy') return { page: 'policy', itemId: null };
+    if (clean === '/faq') return { page: 'faq', itemId: null };
     return { page: 'not_found', itemId: null };
   }
 

@@ -1406,60 +1406,83 @@ summary {
 
 /* Footer & Toast */
 footer.ft {
-  background: var(--ink);
-  color: var(--bg);
+  background: #F4F4F4;
+  color: var(--ink);
+  border-top: 1px solid var(--border);
   padding: 32px 0 28px;
   font-size: 14px;
   margin-top: 40px;
 }
 
-.ft-logo {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: url("/img/csv-logo.png") center / 34px 34px no-repeat, rgba(255, 255, 255, 0.94);
+footer.ft .muted {
+  color: var(--muted);
 }
 
-.ft-brand {
-  font: 600 18px var(--font-head);
-}
-
-.ft-section-title {
-  color: var(--ink-muted);
-  font-size: 12px;
-  margin-top: 14px;
-}
-
-.ft-box {
-  border: 1px solid var(--ink-border);
-  border-radius: 14px;
-  padding: 12px 14px;
-  margin: 16px 0;
-}
-
-.ft-links {
+.ft-groups {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 18px;
 }
 
-footer.ft a {
-  color: var(--bg);
+.ft-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ft-group-title {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ft-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+}
+
+footer.ft a,
+.ft-link-btn {
+  color: var(--ink);
   min-height: 44px;
   display: inline-flex;
   align-items: center;
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: 14px;
+}
+
+footer.ft a:hover,
+.ft-link-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ft-sep {
+  color: var(--border);
+  user-select: none;
+}
+
+.ft-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  margin-top: 20px;
 }
 
 .ft-meta {
-  color: var(--ink-muted);
+  color: var(--muted);
   font-size: 12px;
-  border-top: 1px solid var(--ink-border);
-  padding-top: 12px;
-  margin-top: 8px;
-}
-
-footer.ft .muted {
-  color: var(--ink-muted);
 }
 
 .toast {
@@ -1686,9 +1709,29 @@ footer.ft .muted {
   }
 }
 
-/* Storefront FAQ & Contact Section */
-.store-info {
-  padding: 36px 0 8px;
+/* Dedicated /faq Page & Contact Card */
+.faq-page {
+  padding: 24px 0 16px;
+}
+
+.faq-page-back {
+  display: flex;
+  align-items: center;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--accent-text);
+  text-decoration: none;
+}
+
+.back-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .store-info-grid {
@@ -1779,24 +1822,24 @@ details[open] .faq-q::after {
 .ft-socials {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 12px;
+  align-items: center;
+  gap: 4px;
 }
 
 .ft-social-link {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  border: 1px solid var(--ink-border);
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
   justify-content: center;
   text-decoration: none;
-  transition: background-color .15s ease, border-color .15s ease;
+  transition: background-color .15s ease, color .15s ease;
 }
 
 .ft-social-link:hover {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: var(--bg);
+  background: rgba(22, 24, 26, 0.08);
+  color: var(--accent-text);
+  text-decoration: none;
 }
 
 .ft-social-link svg {

@@ -24,6 +24,9 @@
 /policy
   Cache-Control: no-store
 
+/faq
+  Cache-Control: no-store
+
 /shop/*
   Cache-Control: no-store
 

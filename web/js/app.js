@@ -309,6 +309,7 @@
     else if (p === 'order') pageNode = Render.renderOrder(document, state);
     else if (p === 'find') pageNode = Render.renderFindOrder(document, state);
     else if (p === 'policy') pageNode = Render.renderPolicy(document, state);
+    else if (p === 'faq') pageNode = Render.renderFaqPage(document, state);
     else if (p === 'not_found') pageNode = Render.renderNotFound(document, state);
     else pageNode = Render.renderShopHome(document, state);
     appEl.appendChild(pageNode);
@@ -334,6 +335,17 @@
     bindHeroCarousel();
   }
 
+  function scrollToHashAnchor(fragment) {
+    if (!fragment || !/^#[A-Za-z][A-Za-z0-9_-]*$/.test(fragment)) return false;
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return false;
+    var targetEl = document.getElementById(fragment.slice(1));
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+      return true;
+    }
+    return false;
+  }
+
   function navigate(path, fragment, opts) {
     cancelUploadRedirect();
     if (opts && opts.order) state.order = opts.order;
@@ -350,14 +362,9 @@
     state.route = State.parseRoute(path);
     syncRouteState();
     render();
-    if (fragment && /^#[A-Za-z][A-Za-z0-9_-]*$/.test(fragment) && typeof document !== 'undefined' && typeof document.getElementById === 'function') {
-      var targetEl = document.getElementById(fragment.slice(1));
-      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
-        targetEl.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
-        return;
-      }
+    if (!scrollToHashAnchor(fragment) && typeof root.scrollTo === 'function') {
+      root.scrollTo(0, 0);
     }
-    if (typeof root.scrollTo === 'function') root.scrollTo(0, 0);
   }
 
   function closeOverlays() {
@@ -840,6 +847,7 @@
     state.route = State.parseRoute(root.location ? root.location.pathname : '/');
     syncRouteState();
     render();
+    if (root.location && root.location.hash) scrollToHashAnchor(root.location.hash);
   });
 
   if (typeof root.addEventListener === 'function') {
@@ -900,6 +908,7 @@
     loadInitialPrefs();
     syncRouteState();
     render();
+    if (root.location && root.location.hash) scrollToHashAnchor(root.location.hash);
     loadCatalogue();
   }
 

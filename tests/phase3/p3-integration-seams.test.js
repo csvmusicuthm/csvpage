@@ -173,17 +173,18 @@ test('Seam 2 (Cloudflare Pages SPA & Headers): dist has no 404.html, root-relati
 
     // _headers covers all SPA HTML routes with no-store and /photos/* immutable
     const headers = await fsp.readFile(path.join(outDir, '_headers'), 'utf8');
-    for (const route of ['/', '/*.html', '/order', '/pay', '/checkout', '/find', '/policy', '/shop/*']) {
+    for (const route of ['/', '/*.html', '/order', '/pay', '/checkout', '/find', '/policy', '/faq', '/shop/*']) {
       const escaped = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       assert.match(headers, new RegExp(`^${escaped}\\r?\\n\\s+Cache-Control:\\s*no-store`, 'm'), `Missing no-store for ${route}`);
     }
 
-    // All 6 SPA routes parse cleanly in state.js
+    // All 7 SPA routes parse cleanly in state.js
     assert.deepEqual(State.parseRoute('/order'), { page: 'order', itemId: null });
     assert.deepEqual(State.parseRoute('/checkout'), { page: 'checkout', itemId: null });
     assert.deepEqual(State.parseRoute('/pay'), { page: 'pay', itemId: null });
     assert.deepEqual(State.parseRoute('/find'), { page: 'find', itemId: null });
     assert.deepEqual(State.parseRoute('/policy'), { page: 'policy', itemId: null });
+    assert.deepEqual(State.parseRoute('/faq'), { page: 'faq', itemId: null });
     assert.deepEqual(State.parseRoute('/shop/SG-TEE'), { page: 'shop', itemId: 'SG-TEE' });
 
     // Invalid apiUrl fails build loudly

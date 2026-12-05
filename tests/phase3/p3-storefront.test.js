@@ -403,7 +403,7 @@ test('Compact layered Erasound room, logo + decorative bg, plain #16402c fallbac
     assert.ok(fs.readdirSync(dir).includes(base), `Missing exact-case asset ${rel}`);
   }
 
-  // 4. CSS check: plain #16402c fallback, no --room-bg, no erasound-bg.jpg, broken-img fallback, full-bleed Uniqlo cards, min-height:500px + 4-col@900, footer muted uses --ink-muted
+  // 4. CSS check: plain #16402c fallback, no --room-bg, no erasound-bg.jpg, broken-img fallback, full-bleed Uniqlo cards, min-height:500px + 4-col@900, light UNIQLO-style footer muted uses --muted
   const css = fs.readFileSync(path.resolve(__dirname, '../../web/css/styles.css'), 'utf8');
   assert.equal(/erasound-bg\.jpg/i.test(css), false);
   assert.equal(/--room-bg/i.test(css), false);
@@ -412,7 +412,8 @@ test('Compact layered Erasound room, logo + decorative bg, plain #16402c fallbac
   assert.match(css, /\.room\.has-banner\s+\.tile\s*\{[\s\S]*padding:\s*0;[\s\S]*overflow:\s*hidden;[\s\S]*box-shadow:\s*0 8px 24px rgba\(0,\s*0,\s*0,\s*0\.14\)/);
   assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s*\{[\s\S]*min-height:\s*500px/);
   assert.match(css, /@media\s*\(min-width:\s*900px\)[\s\S]*\.room\.has-banner\s+\.grid\s*\{\s*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css, /footer\.ft\s+\.muted\s*\{\s*color:\s*var\(--ink-muted\)/);
+  assert.match(css, /footer\.ft\s*\{[\s\S]*background:\s*#F4F4F4;/);
+  assert.match(css, /footer\.ft\s+\.muted\s*\{\s*color:\s*var\(--muted\)/);
 });
 
 test('Uniqlo-style full-bleed hero slider: HERO_SLIDES override, <picture> mobile source, Sheet fallback, circular SVG pause button, wrap-around, and autoplay timer', () => {
@@ -980,19 +981,30 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
   ]);
   assert.deepEqual(Render.parseFaqItems('Plain paragraph without Q/A markers'), []);
 
-  // Default built-in FAQs render as <details>/<summary> in both zh and en when Text.faq is blank
+  // Dedicated /faq route + homepage stays focused on merch (no inline #faq or #contact)
+  assert.deepEqual(State.parseRoute('/faq'), { page: 'faq', itemId: null });
   const blankCat = makeSampleCatalogue({ text: {} });
   const zhHome = Render.renderShopHome(doc, { lang: 'zh', catalogue: blankCat, cart: [] });
   const enHome = Render.renderShopHome(doc, { lang: 'en', catalogue: blankCat, cart: [] });
-  const zhFaqSec = zhHome.findOne((n) => n.attrs.id === 'faq');
-  const enFaqSec = enHome.findOne((n) => n.attrs.id === 'faq');
+  assert.equal(zhHome.findOne((n) => n.attrs.id === 'faq'), null);
+  assert.equal(zhHome.findOne((n) => n.attrs.id === 'contact'), null);
+  assert.equal(enHome.findOne((n) => n.attrs.id === 'faq'), null);
+  assert.equal(enHome.findOne((n) => n.attrs.id === 'contact'), null);
+
+  // /faq page renders Back to Shop link + collapsible <details>/<summary> FAQs in both zh and en
+  const zhFaqPage = Render.renderFaqPage(doc, { lang: 'zh', catalogue: blankCat, cart: [] });
+  const enFaqPage = Render.renderFaqPage(doc, { lang: 'en', catalogue: blankCat, cart: [] });
+  assert.ok(zhFaqPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/' && n.className === 'back-link'));
+  assert.ok(enFaqPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/' && n.className === 'back-link'));
+  const zhFaqSec = zhFaqPage.findOne((n) => n.attrs.id === 'faq');
+  const enFaqSec = enFaqPage.findOne((n) => n.attrs.id === 'faq');
   assert.ok(zhFaqSec && enFaqSec);
   assert.equal(zhFaqSec.findAll((n) => n.tagName === 'details').length, 4);
   assert.equal(enFaqSec.findAll((n) => n.tagName === 'details').length, 4);
   assert.ok(zhFaqSec.textContent.includes('48 小时'));
   assert.ok(enFaqSec.textContent.includes('48 hours'));
 
-  // Structured Text.faq overrides defaults and stays XSS-safe
+  // Structured Text.faq overrides defaults and stays XSS-safe on /faq
   const xss = '<img src=x onerror=alert(1)>';
   const structuredCat = makeSampleCatalogue({
     text: {
@@ -1003,18 +1015,22 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
       contact: {
         zh: '自定义联系说明',
         en: 'Custom contact note'
+      },
+      footer_note: {
+        zh: '自定义页脚版权',
+        en: 'Custom Footer Note'
       }
     }
   });
-  const structEn = Render.renderShopHome(doc, { lang: 'en', catalogue: structuredCat, cart: [] });
+  const structEn = Render.renderFaqPage(doc, { lang: 'en', catalogue: structuredCat, cart: [] });
   assert.equal(structEn.findOne((n) => n.attrs.id === 'faq').findAll((n) => n.tagName === 'details').length, 1);
   assert.ok(structEn.findOne((n) => n.attrs.id === 'faq').textContent.includes('Custom Q?'));
-  const structZh = Render.renderShopHome(doc, { lang: 'zh', catalogue: structuredCat, cart: [] });
+  const structZh = Render.renderFaqPage(doc, { lang: 'zh', catalogue: structuredCat, cart: [] });
   assert.equal(structZh.findAll((n) => n.tagName === 'script').length, 0);
   assert.ok(structZh.findOne((n) => n.attrs.id === 'faq').textContent.includes(xss));
 
-  // 3) Contact Us block (#contact): mailto:support.csvmusic@gmail.com, /find link, WhatsApp/IG note, Text.contact override vs fallback
-  const enContact = enHome.findOne((n) => n.attrs.id === 'contact');
+  // 3) Contact Us block (#contact) on /faq: mailto:support.csvmusic@gmail.com, /find link, WhatsApp/IG note, Text.contact override vs fallback
+  const enContact = enFaqPage.findOne((n) => n.attrs.id === 'contact');
   assert.ok(enContact);
   assert.ok(enContact.findOne((n) => n.tagName === 'a' && n.attrs.href === 'mailto:support.csvmusic@gmail.com'));
   assert.ok(enContact.findOne((n) => n.tagName === 'a' && n.attrs.href === '/find' && n.attrs['data-nav'] === '/find'));
@@ -1022,12 +1038,27 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
   assert.ok(enContact.textContent.includes(I18n.t('en', 'contact_fallback')));
   assert.ok(structEn.findOne((n) => n.attrs.id === 'contact').textContent.includes('Custom contact note'));
 
-  // 4) Footer socials: Config.SOCIAL_LINKS rendering, empty-URL hiding, full 5-icon rendering, target/rel, XSS rejection, zero <img> in footer
+  // Menu drawer links to /faq and /faq#contact
+  const menuTree = Render.renderMenuDrawer(doc, { lang: 'en', catalogue: blankCat });
+  assert.ok(menuTree.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq' && n.attrs['data-nav'] === '/faq'));
+  assert.ok(menuTree.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq#contact' && n.attrs['data-nav'] === '/faq#contact'));
+
+  // 4) UNIQLO-style Footer: 3 groups, pipe separators, /faq & /faq#contact & /policy & /find links, footer_note, and social icons
   assert.equal(Config.SUPPORT_EMAIL, 'support.csvmusic@gmail.com');
   assert.equal(Config.SOCIAL_LINKS.email, 'support.csvmusic@gmail.com');
   const expectedConfigCount = ['instagram', 'youtube', 'facebook', 'tiktok', 'email']
     .filter((k) => Boolean(Render.normalizeSocialHref(k, Config.SOCIAL_LINKS[k]))).length;
   const defaultFt = Render.renderFooter(doc, { lang: 'en', catalogue: blankCat });
+  assert.equal(defaultFt.findAll((n) => n.className === 'ft-group').length, 3);
+  assert.ok(defaultFt.findAll((n) => n.className === 'ft-sep').length >= 5);
+  assert.equal(defaultFt.findOne((n) => n.className === 'ft-box'), null);
+  assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq' && n.attrs['data-nav'] === '/faq'));
+  assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq#contact' && n.attrs['data-nav'] === '/faq#contact'));
+  assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/policy' && n.attrs['data-nav'] === '/policy'));
+  assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/policy#privacy' && n.attrs['data-nav'] === '/policy#privacy'));
+  assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/find' && n.attrs['data-nav'] === '/find'));
+  assert.equal(defaultFt.findOne((n) => n.className === 'ft-meta').textContent, '© UTHM CSV Music Club');
+  assert.equal(structEn.findOne((n) => n.className === 'ft-meta').textContent, 'Custom Footer Note');
   const defaultSocials = defaultFt.findAll((n) => n.className === 'ft-social-link');
   assert.equal(defaultSocials.length, expectedConfigCount);
   const defaultEmailLink = defaultSocials.find((n) => n.attrs['data-social'] === 'email');

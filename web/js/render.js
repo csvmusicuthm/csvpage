@@ -362,13 +362,22 @@
     );
   }
 
-  function renderStoreInfoSection(doc, state) {
+  function renderFaqPage(doc, state) {
     var d = createDomHelper(doc);
-    return d.el('section', { className: 'store-info' },
-      d.el('div', { className: 'wrap store-info-grid' },
-        renderFaqBlock(doc, state, { id: 'faq', headingTag: 'h2' }),
-        renderContactCard(doc, state)
-      )
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'wrap faq-page stack' },
+        d.el('div', { className: 'faq-page-back' },
+          d.el('a', { className: 'back-link', href: '/', 'data-nav': '/' }, '← ' + I18n.t(lang, 'home', null, text))
+        ),
+        d.el('div', { className: 'store-info-grid' },
+          renderFaqBlock(doc, state, { id: 'faq', headingTag: 'h1' }),
+          renderContactCard(doc, state)
+        )
+      ),
+      renderFooter(doc, state)
     );
   }
 
@@ -428,9 +437,8 @@
     var d = createDomHelper(doc);
     var lang = state.lang;
     var text = (state.catalogue && state.catalogue.text) || {};
-    var pickupText = (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'pickup_bar', null, text);
-    var contactText = (text.contact && text.contact[lang]) || '';
-    var footerNote = (text.footer_note && text.footer_note[lang]) || 'UTHM CSV Music Club';
+    var pickupText = (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'ft_pickup_payment', null, text);
+    var footerNote = (text.footer_note && text.footer_note[lang]) || '© UTHM CSV Music Club';
     var socialLinks = state.socialLinks || (Config && Config.SOCIAL_LINKS) || {};
     var platforms = [
       { key: 'instagram', icon: 'instagram', label: 'Instagram' },
@@ -461,29 +469,51 @@
       socialNodes.push(d.el('a', attrs, d.svgIcon(p.icon)));
     }
 
+    function pipeRow(items) {
+      var children = [];
+      for (var idx = 0; idx < items.length; idx++) {
+        if (!items[idx]) continue;
+        if (children.length > 0) {
+          children.push(d.el('span', { className: 'ft-sep', 'aria-hidden': 'true', text: '|' }));
+        }
+        children.push(items[idx]);
+      }
+      return d.el('div', { className: 'ft-link-row' }, children);
+    }
+
     return d.el('footer', { className: 'ft' },
       d.el('div', { className: 'wrap' },
-        d.el('div', { className: 'row' },
-          d.el('span', { className: 'logo ft-logo', 'aria-hidden': 'true' }),
-          d.el('span', { className: 'ft-brand', text: I18n.t(lang, 'brand', null, text) })
+        d.el('div', { className: 'ft-groups' },
+          d.el('div', { className: 'ft-group' },
+            d.el('div', { className: 'ft-group-title', text: I18n.t(lang, 'ft_about_heading', null, text) }),
+            pipeRow([
+              d.el('a', { href: '/', 'data-nav': '/' }, I18n.t(lang, 'shop', null, text)),
+              d.el('a', { href: '/faq', 'data-nav': '/faq' }, pickupText)
+            ])
+          ),
+          d.el('div', { className: 'ft-group' },
+            d.el('div', { className: 'ft-group-title', text: I18n.t(lang, 'ft_help_heading', null, text) }),
+            pipeRow([
+              d.el('a', { href: '/faq', 'data-nav': '/faq' }, I18n.t(lang, 'faq_title', null, text)),
+              d.el('a', { href: '/faq#contact', 'data-nav': '/faq#contact' }, I18n.t(lang, 'contact_title', null, text)),
+              d.el('a', { href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
+              d.el('a', { href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text))
+            ])
+          ),
+          d.el('div', { className: 'ft-group' },
+            d.el('div', { className: 'ft-group-title', text: I18n.t(lang, 'ft_orders_heading', null, text) }),
+            pipeRow([
+              d.el('a', { href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text)),
+              d.el('button', { type: 'button', className: 'ft-link-btn', 'data-action': 'open-cart' }, I18n.t(lang, 'cart', null, text))
+            ])
+          )
         ),
-        d.el('div', { className: 'ft-section-title', text: I18n.t(lang, 'contact_heading', null, text) }),
-        contactText ? d.el('div', { text: contactText }) : null,
-        socialNodes.length > 0
-          ? d.el('nav', { className: 'ft-socials', 'aria-label': I18n.t(lang, 'social_nav_label', null, text) }, socialNodes)
-          : null,
-        d.el('div', { className: 'ft-box' },
-          d.el('div', { text: pickupText }),
-          d.el('div', { className: 'small muted', text: 'DuitNow QR · 48h' })
-        ),
-        d.el('div', { className: 'ft-links' },
-          d.el('a', { href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
-          d.el('a', { href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text)),
-          d.el('a', { href: '/#faq', 'data-nav': '/#faq' }, I18n.t(lang, 'faq_title', null, text)),
-          d.el('a', { href: '/#contact', 'data-nav': '/#contact' }, I18n.t(lang, 'contact_title', null, text)),
-          d.el('a', { href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text))
-        ),
-        d.el('div', { className: 'ft-meta', text: footerNote })
+        d.el('div', { className: 'ft-bottom' },
+          d.el('div', { className: 'ft-meta', text: footerNote }),
+          socialNodes.length > 0
+            ? d.el('nav', { className: 'ft-socials', 'aria-label': I18n.t(lang, 'social_nav_label', null, text) }, socialNodes)
+            : null
+        )
       )
     );
   }
@@ -502,8 +532,8 @@
         ),
         d.el('a', { className: 'menu-item', href: '/', 'data-nav': '/' }, I18n.t(lang, 'shop', null, text)),
         d.el('a', { className: 'menu-item', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text)),
-        d.el('a', { className: 'menu-item', href: '/#faq', 'data-nav': '/#faq' }, I18n.t(lang, 'faq_title', null, text)),
-        d.el('a', { className: 'menu-item', href: '/#contact', 'data-nav': '/#contact' }, I18n.t(lang, 'contact_title', null, text)),
+        d.el('a', { className: 'menu-item', href: '/faq', 'data-nav': '/faq' }, I18n.t(lang, 'faq_title', null, text)),
+        d.el('a', { className: 'menu-item', href: '/faq#contact', 'data-nav': '/faq#contact' }, I18n.t(lang, 'contact_title', null, text)),
         d.el('a', { className: 'menu-item', href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
         d.el('a', { className: 'menu-item', href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text))
       )
@@ -789,7 +819,6 @@
       shopBanner,
       carouselSection,
       rooms.length > 0 ? rooms : d.el('div', { className: 'wrap muted', text: I18n.t(lang, 'no_items', null, text) }),
-      renderStoreInfoSection(doc, state),
       stickyBar,
       renderFooter(doc, state)
     );
@@ -1509,6 +1538,7 @@
     normalizeSocialHref: normalizeSocialHref,
     renderFaqBlock: renderFaqBlock,
     renderContactCard: renderContactCard,
+    renderFaqPage: renderFaqPage,
     renderErrorBanner: renderErrorBanner,
     renderHeader: renderHeader,
     renderFooter: renderFooter,
