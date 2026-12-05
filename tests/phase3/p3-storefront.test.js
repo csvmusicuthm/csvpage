@@ -945,3 +945,133 @@ test('Audit M3: render() preserves input focus/selection, loadCatalogue() defers
     delete require.cache[require.resolve('../../web/js/app.js')];
   }
 });
+
+test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, Contact Us card, Footer socials, and i18n key parity', () => {
+  const Config = require('../../web/js/config.js');
+  const doc = createDomShim();
+  const webRoot = path.resolve(__dirname, '../../web');
+
+  // 1) web/index.html favicon, apple-touch-icon, OG & Twitter meta tags with https://csv-store.pages.dev/...
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /<link\s+rel="icon"\s+type="image\/png"\s+href="\/img\/csv-logo\.png">/);
+  assert.match(html, /<link\s+rel="apple-touch-icon"\s+href="\/img\/csv-logo\.png">/);
+  assert.match(html, /<meta\s+property="og:type"\s+content="website">/);
+  assert.match(html, /<meta\s+property="og:url"\s+content="https:\/\/csv-store\.pages\.dev\/">/);
+  assert.match(html, /<meta\s+property="og:title"\s+content="[^"]+">/);
+  assert.match(html, /<meta\s+property="og:description"\s+content="[^"]+">/);
+  const ogImgMatch = html.match(/<meta\s+property="og:image"\s+content="(https:\/\/csv-store\.pages\.dev\/([^"]+))">/);
+  assert.ok(ogImgMatch, 'og:image must use https://csv-store.pages.dev/...');
+  assert.ok(fs.existsSync(path.join(webRoot, ogImgMatch[2])), `og:image asset must exist at web/${ogImgMatch[2]}`);
+  assert.match(html, /<meta\s+name="twitter:card"\s+content="summary_large_image">/);
+  assert.match(html, /<meta\s+name="twitter:title"\s+content="[^"]+">/);
+  assert.match(html, /<meta\s+name="twitter:description"\s+content="[^"]+">/);
+  assert.match(html, /<meta\s+name="twitter:image"\s+content="https:\/\/csv-store\.pages\.dev\/img\/herobanner\/SGHeroBanner_1\.png">/);
+
+  // 2) Render.parseFaqItems (EN Q:/A:, ZH 问：/答：, multi-line answers, plain text -> [])
+  const enFaq = Render.parseFaqItems('Q: First?\nA: Line 1\nLine 2\nQ: Second?\nA: Yes');
+  assert.deepEqual(enFaq, [
+    { q: 'First?', a: 'Line 1\nLine 2' },
+    { q: 'Second?', a: 'Yes' }
+  ]);
+  const zhFaq = Render.parseFaqItems('问：怎么付款？\n答：使用 DuitNow QR。\n问：何时取货？\n答：校内时段取货。');
+  assert.deepEqual(zhFaq, [
+    { q: '怎么付款？', a: '使用 DuitNow QR。' },
+    { q: '何时取货？', a: '校内时段取货。' }
+  ]);
+  assert.deepEqual(Render.parseFaqItems('Plain paragraph without Q/A markers'), []);
+
+  // Default built-in FAQs render as <details>/<summary> in both zh and en when Text.faq is blank
+  const blankCat = makeSampleCatalogue({ text: {} });
+  const zhHome = Render.renderShopHome(doc, { lang: 'zh', catalogue: blankCat, cart: [] });
+  const enHome = Render.renderShopHome(doc, { lang: 'en', catalogue: blankCat, cart: [] });
+  const zhFaqSec = zhHome.findOne((n) => n.attrs.id === 'faq');
+  const enFaqSec = enHome.findOne((n) => n.attrs.id === 'faq');
+  assert.ok(zhFaqSec && enFaqSec);
+  assert.equal(zhFaqSec.findAll((n) => n.tagName === 'details').length, 4);
+  assert.equal(enFaqSec.findAll((n) => n.tagName === 'details').length, 4);
+  assert.ok(zhFaqSec.textContent.includes('48 小时'));
+  assert.ok(enFaqSec.textContent.includes('48 hours'));
+
+  // Structured Text.faq overrides defaults and stays XSS-safe
+  const xss = '<img src=x onerror=alert(1)>';
+  const structuredCat = makeSampleCatalogue({
+    text: {
+      faq: {
+        zh: '问：自定义问题 ' + xss + '\n答：自定义回答',
+        en: 'Q: Custom Q?\nA: Custom A'
+      },
+      contact: {
+        zh: '自定义联系说明',
+        en: 'Custom contact note'
+      }
+    }
+  });
+  const structEn = Render.renderShopHome(doc, { lang: 'en', catalogue: structuredCat, cart: [] });
+  assert.equal(structEn.findOne((n) => n.attrs.id === 'faq').findAll((n) => n.tagName === 'details').length, 1);
+  assert.ok(structEn.findOne((n) => n.attrs.id === 'faq').textContent.includes('Custom Q?'));
+  const structZh = Render.renderShopHome(doc, { lang: 'zh', catalogue: structuredCat, cart: [] });
+  assert.equal(structZh.findAll((n) => n.tagName === 'script').length, 0);
+  assert.ok(structZh.findOne((n) => n.attrs.id === 'faq').textContent.includes(xss));
+
+  // 3) Contact Us block (#contact): mailto:support.csvmusic@gmail.com, /find link, WhatsApp/IG note, Text.contact override vs fallback
+  const enContact = enHome.findOne((n) => n.attrs.id === 'contact');
+  assert.ok(enContact);
+  assert.ok(enContact.findOne((n) => n.tagName === 'a' && n.attrs.href === 'mailto:support.csvmusic@gmail.com'));
+  assert.ok(enContact.findOne((n) => n.tagName === 'a' && n.attrs.href === '/find' && n.attrs['data-nav'] === '/find'));
+  assert.ok(enContact.textContent.includes('Instagram') && enContact.textContent.includes('WhatsApp'));
+  assert.ok(enContact.textContent.includes(I18n.t('en', 'contact_fallback')));
+  assert.ok(structEn.findOne((n) => n.attrs.id === 'contact').textContent.includes('Custom contact note'));
+
+  // 4) Footer socials: Config.SOCIAL_LINKS rendering, empty-URL hiding, full 5-icon rendering, target/rel, XSS rejection, zero <img> in footer
+  assert.equal(Config.SUPPORT_EMAIL, 'support.csvmusic@gmail.com');
+  assert.equal(Config.SOCIAL_LINKS.email, 'support.csvmusic@gmail.com');
+  const expectedConfigCount = ['instagram', 'youtube', 'facebook', 'tiktok', 'email']
+    .filter((k) => Boolean(Render.normalizeSocialHref(k, Config.SOCIAL_LINKS[k]))).length;
+  const defaultFt = Render.renderFooter(doc, { lang: 'en', catalogue: blankCat });
+  const defaultSocials = defaultFt.findAll((n) => n.className === 'ft-social-link');
+  assert.equal(defaultSocials.length, expectedConfigCount);
+  const defaultEmailLink = defaultSocials.find((n) => n.attrs['data-social'] === 'email');
+  assert.ok(defaultEmailLink);
+  assert.equal(defaultEmailLink.attrs.href, 'mailto:support.csvmusic@gmail.com');
+  assert.equal(defaultFt.findAll((n) => n.tagName === 'img').length, 0);
+
+  const emailOnlyFt = Render.renderFooter(doc, {
+    lang: 'en',
+    catalogue: blankCat,
+    socialLinks: { instagram: '', youtube: '', facebook: '', tiktok: '', email: 'support.csvmusic@gmail.com' }
+  });
+  const emailOnlySocials = emailOnlyFt.findAll((n) => n.className === 'ft-social-link');
+  assert.equal(emailOnlySocials.length, 1);
+  assert.equal(emailOnlySocials[0].attrs['data-social'], 'email');
+  assert.equal(emailOnlySocials[0].attrs.href, 'mailto:support.csvmusic@gmail.com');
+
+  const fullFt = Render.renderFooter(doc, {
+    lang: 'zh',
+    catalogue: blankCat,
+    socialLinks: {
+      instagram: 'https://instagram.com/csvmusic',
+      youtube: 'https://youtube.com/@csvmusic',
+      facebook: 'https://facebook.com/csvmusic',
+      tiktok: 'javascript:alert(1)',
+      email: 'support.csvmusic@gmail.com'
+    }
+  });
+  const fullSocials = fullFt.findAll((n) => n.className === 'ft-social-link');
+  assert.equal(fullSocials.length, 4); // tiktok rejected due to javascript: scheme
+  const igLink = fullSocials.find((n) => n.attrs['data-social'] === 'instagram');
+  assert.equal(igLink.attrs.target, '_blank');
+  assert.equal(igLink.attrs.rel, 'noopener noreferrer');
+  assert.ok(igLink.findOne((n) => n.tagName === 'svg' && n.attrs['data-icon'] === 'instagram'));
+  assert.equal(fullFt.findAll((n) => n.tagName === 'img').length, 0);
+
+  // 5) Bilingual i18n key parity
+  const zhKeys = Object.keys(I18n.I18N.zh).sort();
+  const enKeys = Object.keys(I18n.I18N.en).sort();
+  assert.deepEqual(zhKeys, enKeys);
+  for (const k of zhKeys) {
+    assert.equal(typeof I18n.I18N.zh[k], 'string');
+    assert.equal(typeof I18n.I18N.en[k], 'string');
+    assert.ok(I18n.I18N.zh[k].length > 0, `Empty zh key: ${k}`);
+    assert.ok(I18n.I18N.en[k].length > 0, `Empty en key: ${k}`);
+  }
+});

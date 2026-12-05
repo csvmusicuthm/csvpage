@@ -8,6 +8,18 @@
   var BUSY_RETRY_DELAY_MS = 1500;
   var EXEC_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
 
+  var SUPPORT_EMAIL = 'support.csvmusic@gmail.com';
+
+  // Paste your exact club social media URLs below (e.g. 'https://instagram.com/yourhandle').
+  // Leave any unused platform as '' to hide its icon in the footer.
+  var SOCIAL_LINKS = {
+    instagram: 'https://www.instagram.com/csvmusicuthm/',
+    youtube: '',
+    facebook: 'https://www.facebook.com/csvmusicuthm',
+    tiktok: '',
+    email: SUPPORT_EMAIL
+  };
+
   var COLLECTION_BANNERS = {
     erasound: {
       mobile: '/img/banners/erasound-mobile.png',
@@ -83,6 +95,8 @@
     TIMEOUTS: TIMEOUTS,
     BUSY_RETRY_DELAY_MS: BUSY_RETRY_DELAY_MS,
     EXEC_URL_RE: EXEC_URL_RE,
+    SUPPORT_EMAIL: SUPPORT_EMAIL,
+    SOCIAL_LINKS: SOCIAL_LINKS,
     COLLECTION_BANNERS: COLLECTION_BANNERS,
     HERO_SLIDES: HERO_SLIDES,
     isValidExecUrl: isValidExecUrl,

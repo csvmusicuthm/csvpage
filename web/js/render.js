@@ -100,6 +100,60 @@
         var tri = doc.createElementNS(SVG_NS, 'polygon');
         tri.setAttribute('points', '8,5 19,12 8,19');
         svg.appendChild(tri);
+      } else if (name === 'instagram') {
+        svg.setAttribute('width', '20');
+        svg.setAttribute('height', '20');
+        svg.setAttribute('focusable', 'false');
+        svg.setAttribute('data-icon', 'instagram');
+        var igRect = doc.createElementNS(SVG_NS, 'rect');
+        igRect.setAttribute('x', '3'); igRect.setAttribute('y', '3'); igRect.setAttribute('width', '18'); igRect.setAttribute('height', '18'); igRect.setAttribute('rx', '5');
+        var igCirc = doc.createElementNS(SVG_NS, 'circle');
+        igCirc.setAttribute('cx', '12'); igCirc.setAttribute('cy', '12'); igCirc.setAttribute('r', '4');
+        var igDot = doc.createElementNS(SVG_NS, 'circle');
+        igDot.setAttribute('cx', '17.5'); igDot.setAttribute('cy', '6.5'); igDot.setAttribute('r', '1.2');
+        igDot.setAttribute('fill', 'currentColor'); igDot.setAttribute('stroke', 'none');
+        svg.appendChild(igRect); svg.appendChild(igCirc); svg.appendChild(igDot);
+      } else if (name === 'youtube') {
+        svg.setAttribute('width', '20');
+        svg.setAttribute('height', '20');
+        svg.setAttribute('focusable', 'false');
+        svg.setAttribute('data-icon', 'youtube');
+        var ytRect = doc.createElementNS(SVG_NS, 'rect');
+        ytRect.setAttribute('x', '2.5'); ytRect.setAttribute('y', '5.5'); ytRect.setAttribute('width', '19'); ytRect.setAttribute('height', '13'); ytRect.setAttribute('rx', '4');
+        var ytPlay = doc.createElementNS(SVG_NS, 'polygon');
+        ytPlay.setAttribute('points', '10,9.5 15.5,12 10,14.5');
+        ytPlay.setAttribute('fill', 'currentColor'); ytPlay.setAttribute('stroke', 'none');
+        svg.appendChild(ytRect); svg.appendChild(ytPlay);
+      } else if (name === 'facebook') {
+        svg.setAttribute('width', '20');
+        svg.setAttribute('height', '20');
+        svg.setAttribute('fill', 'currentColor');
+        svg.setAttribute('stroke', 'none');
+        svg.setAttribute('focusable', 'false');
+        svg.setAttribute('data-icon', 'facebook');
+        var fbPath = doc.createElementNS(SVG_NS, 'path');
+        fbPath.setAttribute('d', 'M14.5 21v-8h2.6l.4-3h-3V8.2c0-.9.3-1.5 1.6-1.5H17.6V4c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2V10H8.5v3H11v8h3.5z');
+        svg.appendChild(fbPath);
+      } else if (name === 'tiktok') {
+        svg.setAttribute('width', '20');
+        svg.setAttribute('height', '20');
+        svg.setAttribute('fill', 'currentColor');
+        svg.setAttribute('stroke', 'none');
+        svg.setAttribute('focusable', 'false');
+        svg.setAttribute('data-icon', 'tiktok');
+        var ttPath = doc.createElementNS(SVG_NS, 'path');
+        ttPath.setAttribute('d', 'M16.6 5.8A4.2 4.2 0 0 1 15 3h-2.6v11.6a2.4 2.4 0 1 1-1.7-2.3V9.6a5 5 0 1 0 4.3 5V8.7a6.6 6.6 0 0 0 3.8 1.2V7.3a4.1 4.1 0 0 1-2.2-1.5z');
+        svg.appendChild(ttPath);
+      } else if (name === 'mail') {
+        svg.setAttribute('width', '20');
+        svg.setAttribute('height', '20');
+        svg.setAttribute('focusable', 'false');
+        svg.setAttribute('data-icon', 'mail');
+        var mRect = doc.createElementNS(SVG_NS, 'rect');
+        mRect.setAttribute('x', '3'); mRect.setAttribute('y', '5'); mRect.setAttribute('width', '18'); mRect.setAttribute('height', '14'); mRect.setAttribute('rx', '2');
+        var mFlap = doc.createElementNS(SVG_NS, 'path');
+        mFlap.setAttribute('d', 'M3 7l9 6 9-6');
+        svg.appendChild(mRect); svg.appendChild(mFlap);
       } else {
         svg.setAttribute('width', '22');
         svg.setAttribute('height', '22');
@@ -161,6 +215,163 @@
     return ' (' + s + ')';
   }
 
+  function parseFaqItems(rawText) {
+    if (typeof rawText !== 'string' || !rawText.trim()) return [];
+    var lines = rawText.split(/\r?\n/);
+    var items = [];
+    var current = null;
+    var inAnswer = false;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) continue;
+      var qMatch = line.match(/^(?:Q|问)\s*[:：]\s*(.+)$/i);
+      if (qMatch) {
+        if (current && current.q && current.a) items.push(current);
+        current = { q: qMatch[1].trim(), a: '' };
+        inAnswer = false;
+        continue;
+      }
+      var aMatch = line.match(/^(?:A|答)\s*[:：]\s*(.*)$/i);
+      if (aMatch && current) {
+        var ansPart = aMatch[1].trim();
+        current.a = current.a ? (ansPart ? current.a + '\n' + ansPart : current.a) : ansPart;
+        inAnswer = true;
+        continue;
+      }
+      if (current && inAnswer) {
+        current.a = current.a ? current.a + '\n' + line : line;
+      }
+    }
+    if (current && current.q && current.a) items.push(current);
+    return items;
+  }
+
+  function getDefaultFaqItems(lang, sheetText) {
+    return [
+      { q: I18n.t(lang, 'faq_q_payment', null, sheetText), a: I18n.t(lang, 'faq_a_payment', null, sheetText) },
+      { q: I18n.t(lang, 'faq_q_hold', null, sheetText), a: I18n.t(lang, 'faq_a_hold', null, sheetText) },
+      { q: I18n.t(lang, 'faq_q_pickup', null, sheetText), a: I18n.t(lang, 'faq_a_pickup', null, sheetText) },
+      { q: I18n.t(lang, 'faq_q_lost_link', null, sheetText), a: I18n.t(lang, 'faq_a_lost_link', null, sheetText) }
+    ];
+  }
+
+  function normalizeSocialHref(platform, raw) {
+    if (typeof raw !== 'string') return '';
+    var val = raw.trim();
+    if (!val) return '';
+    if (platform === 'email') {
+      var addr = val.indexOf('mailto:') === 0 ? val.slice(7).trim() : val;
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr) ? ('mailto:' + addr) : '';
+    }
+    if (platform === 'instagram' || platform === 'youtube' || platform === 'facebook' || platform === 'tiktok') {
+      return /^https?:\/\/\S+$/i.test(val) ? val : '';
+    }
+    return '';
+  }
+
+  function renderFaqBlock(doc, state, opts) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    var o = opts || {};
+    var headingTag = o.headingTag || 'h2';
+    var faqEntry = text.faq && typeof text.faq === 'object' ? text.faq : null;
+    var raw = '';
+    if (faqEntry) {
+      if (typeof faqEntry[lang] === 'string' && faqEntry[lang].trim()) {
+        raw = faqEntry[lang].trim();
+      } else {
+        var altLang = lang === 'zh' ? 'en' : 'zh';
+        if (typeof faqEntry[altLang] === 'string' && faqEntry[altLang].trim()) {
+          raw = faqEntry[altLang].trim();
+        }
+      }
+    }
+
+    var bodyNode;
+    if (raw) {
+      var parsed = parseFaqItems(raw);
+      if (parsed.length > 0) {
+        bodyNode = d.el('div', { className: 'faq-list' },
+          parsed.map(function (item) {
+            return d.el('details', { className: 'faq-item' },
+              d.el('summary', { className: 'faq-q', text: item.q }),
+              d.el('div', { className: 'details-body faq-a', text: item.a })
+            );
+          })
+        );
+      } else if (o.includeTrilingualFallback && faqEntry) {
+        var zh = (faqEntry.zh && String(faqEntry.zh).trim()) || '';
+        var en = (faqEntry.en && String(faqEntry.en).trim()) || '';
+        var ms = (faqEntry.ms && String(faqEntry.ms).trim()) || '';
+        bodyNode = d.el('div', { className: 'card stack-sm' },
+          zh ? d.el('p', { text: zh }) : null,
+          en ? d.el('p', { text: en }) : null,
+          ms ? d.el('p', { className: 'muted', text: ms }) : null
+        );
+      } else {
+        var paragraphs = raw.split(/\r?\n/).filter(function (ln) { return Boolean(ln.trim()); });
+        bodyNode = d.el('div', { className: 'card stack-sm' },
+          paragraphs.map(function (ln) { return d.el('p', { text: ln.trim() }); })
+        );
+      }
+    } else {
+      var defaults = getDefaultFaqItems(lang, text);
+      bodyNode = d.el('div', { className: 'faq-list' },
+        defaults.map(function (item) {
+          return d.el('details', { className: 'faq-item' },
+            d.el('summary', { className: 'faq-q', text: item.q }),
+            d.el('div', { className: 'details-body faq-a', text: item.a })
+          );
+        })
+      );
+    }
+
+    return d.el('section', { id: o.id || 'faq', className: 'stack-sm faq-section', 'data-section': 'faq' },
+      d.el(headingTag, { text: I18n.t(lang, 'faq_title', null, text) }),
+      d.el('p', { className: 'muted small', text: I18n.t(lang, 'faq_subtitle', null, text) }),
+      bodyNode
+    );
+  }
+
+  function renderContactCard(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    var supportEmail = (Config && Config.SUPPORT_EMAIL) || 'support.csvmusic@gmail.com';
+    var contactBody = (text.contact && typeof text.contact[lang] === 'string' && text.contact[lang].trim())
+      ? text.contact[lang].trim()
+      : I18n.t(lang, 'contact_fallback', null, text);
+
+    return d.el('section', { id: 'contact', className: 'card stack contact-card', 'data-section': 'contact' },
+      d.el('h2', { text: I18n.t(lang, 'contact_title', null, text) }),
+      d.el('p', { className: 'muted', text: contactBody }),
+      d.el('div', { className: 'contact-actions' },
+        d.el('a', {
+          className: 'btn alt contact-email-btn',
+          href: 'mailto:' + supportEmail,
+          'aria-label': I18n.t(lang, 'social_email_label', { email: supportEmail }, text)
+        }, d.svgIcon('mail'), d.el('span', { text: supportEmail })),
+        d.el('a', {
+          className: 'contact-find-link',
+          href: '/find',
+          'data-nav': '/find'
+        }, I18n.t(lang, 'contact_lost_link', null, text))
+      ),
+      d.el('p', { className: 'small muted contact-note', text: I18n.t(lang, 'contact_social_note', null, text) })
+    );
+  }
+
+  function renderStoreInfoSection(doc, state) {
+    var d = createDomHelper(doc);
+    return d.el('section', { className: 'store-info' },
+      d.el('div', { className: 'wrap store-info-grid' },
+        renderFaqBlock(doc, state, { id: 'faq', headingTag: 'h2' }),
+        renderContactCard(doc, state)
+      )
+    );
+  }
+
   function renderErrorBanner(doc, lang, code, customMessage, sheetText) {
     var d = createDomHelper(doc);
     var msg = customMessage || I18n.t(lang, 'e_' + (code || 'INTERNAL'), null, sheetText);
@@ -220,6 +431,35 @@
     var pickupText = (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'pickup_bar', null, text);
     var contactText = (text.contact && text.contact[lang]) || '';
     var footerNote = (text.footer_note && text.footer_note[lang]) || 'UTHM CSV Music Club';
+    var socialLinks = state.socialLinks || (Config && Config.SOCIAL_LINKS) || {};
+    var platforms = [
+      { key: 'instagram', icon: 'instagram', label: 'Instagram' },
+      { key: 'youtube', icon: 'youtube', label: 'YouTube' },
+      { key: 'facebook', icon: 'facebook', label: 'Facebook' },
+      { key: 'tiktok', icon: 'tiktok', label: 'TikTok' },
+      { key: 'email', icon: 'mail', label: null }
+    ];
+    var socialNodes = [];
+    for (var i = 0; i < platforms.length; i++) {
+      var p = platforms[i];
+      var href = normalizeSocialHref(p.key, socialLinks[p.key]);
+      if (!href) continue;
+      var isEmail = p.key === 'email';
+      var ariaLabel = isEmail
+        ? I18n.t(lang, 'social_email_label', { email: href.slice(7) }, text)
+        : p.label;
+      var attrs = {
+        className: 'ft-social-link',
+        href: href,
+        'data-social': p.key,
+        'aria-label': ariaLabel
+      };
+      if (!isEmail) {
+        attrs.target = '_blank';
+        attrs.rel = 'noopener noreferrer';
+      }
+      socialNodes.push(d.el('a', attrs, d.svgIcon(p.icon)));
+    }
 
     return d.el('footer', { className: 'ft' },
       d.el('div', { className: 'wrap' },
@@ -229,6 +469,9 @@
         ),
         d.el('div', { className: 'ft-section-title', text: I18n.t(lang, 'contact_heading', null, text) }),
         contactText ? d.el('div', { text: contactText }) : null,
+        socialNodes.length > 0
+          ? d.el('nav', { className: 'ft-socials', 'aria-label': I18n.t(lang, 'social_nav_label', null, text) }, socialNodes)
+          : null,
         d.el('div', { className: 'ft-box' },
           d.el('div', { text: pickupText }),
           d.el('div', { className: 'small muted', text: 'DuitNow QR · 48h' })
@@ -236,6 +479,8 @@
         d.el('div', { className: 'ft-links' },
           d.el('a', { href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
           d.el('a', { href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text)),
+          d.el('a', { href: '/#faq', 'data-nav': '/#faq' }, I18n.t(lang, 'faq_title', null, text)),
+          d.el('a', { href: '/#contact', 'data-nav': '/#contact' }, I18n.t(lang, 'contact_title', null, text)),
           d.el('a', { href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text))
         ),
         d.el('div', { className: 'ft-meta', text: footerNote })
@@ -247,7 +492,6 @@
     var d = createDomHelper(doc);
     var lang = state.lang;
     var text = (state.catalogue && state.catalogue.text) || {};
-    var hasFaq = Boolean(text.faq && (text.faq.zh || text.faq.en));
 
     return d.el('div', null,
       d.el('div', { className: 'scrim', 'data-action': 'close-overlay' }),
@@ -258,9 +502,10 @@
         ),
         d.el('a', { className: 'menu-item', href: '/', 'data-nav': '/' }, I18n.t(lang, 'shop', null, text)),
         d.el('a', { className: 'menu-item', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text)),
+        d.el('a', { className: 'menu-item', href: '/#faq', 'data-nav': '/#faq' }, I18n.t(lang, 'faq_title', null, text)),
+        d.el('a', { className: 'menu-item', href: '/#contact', 'data-nav': '/#contact' }, I18n.t(lang, 'contact_title', null, text)),
         d.el('a', { className: 'menu-item', href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
-        d.el('a', { className: 'menu-item', href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text)),
-        hasFaq ? d.el('a', { className: 'menu-item', href: '/policy#faq', 'data-nav': '/policy#faq' }, I18n.t(lang, 'faq_title', null, text)) : null
+        d.el('a', { className: 'menu-item', href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text))
       )
     );
   }
@@ -544,6 +789,7 @@
       shopBanner,
       carouselSection,
       rooms.length > 0 ? rooms : d.el('div', { className: 'wrap muted', text: I18n.t(lang, 'no_items', null, text) }),
+      renderStoreInfoSection(doc, state),
       stickyBar,
       renderFooter(doc, state)
     );
@@ -1215,8 +1461,6 @@
       );
     }
 
-    var hasFaq = Boolean(text.faq && (text.faq.zh || text.faq.en || text.faq.ms));
-
     return d.el('div', null,
       renderHeader(doc, state),
       d.el('main', { className: 'flow-wrap stack' },
@@ -1224,12 +1468,7 @@
         trilingualCard(text.policy, I18n.t(lang, 'refund_text', null, text)),
         d.el('h2', { id: 'privacy', text: I18n.t(lang, 'privacy_title', null, text) + (cat.policy_version ? ' (' + cat.policy_version + ')' : '') }),
         trilingualCard(text.privacy_notice, I18n.t(lang, 'privacy', null, text)),
-        hasFaq
-          ? d.el('section', { id: 'faq', className: 'stack-sm' },
-              d.el('h2', { text: I18n.t(lang, 'faq_title', null, text) }),
-              trilingualCard(text.faq, '')
-            )
-          : null
+        renderFaqBlock(doc, state, { id: 'faq', headingTag: 'h2', includeTrilingualFallback: true })
       ),
       renderFooter(doc, state)
     );
@@ -1266,6 +1505,10 @@
     createDomHelper: createDomHelper,
     getCollectionBanner: getCollectionBanner,
     resolveShopStatusMessage: resolveShopStatusMessage,
+    parseFaqItems: parseFaqItems,
+    normalizeSocialHref: normalizeSocialHref,
+    renderFaqBlock: renderFaqBlock,
+    renderContactCard: renderContactCard,
     renderErrorBanner: renderErrorBanner,
     renderHeader: renderHeader,
     renderFooter: renderFooter,

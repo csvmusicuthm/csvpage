@@ -350,6 +350,13 @@
     state.route = State.parseRoute(path);
     syncRouteState();
     render();
+    if (fragment && /^#[A-Za-z][A-Za-z0-9_-]*$/.test(fragment) && typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      var targetEl = document.getElementById(fragment.slice(1));
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        targetEl.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+        return;
+      }
+    }
     if (typeof root.scrollTo === 'function') root.scrollTo(0, 0);
   }
 

@@ -1685,3 +1685,120 @@ footer.ft .muted {
     font-size: 16px;
   }
 }
+
+/* Storefront FAQ & Contact Section */
+.store-info {
+  padding: 36px 0 8px;
+}
+
+.store-info-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+
+@media (min-width: 900px) {
+  .store-info-grid {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 28px;
+  }
+}
+
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.faq-item {
+  border-radius: 16px;
+}
+
+.faq-q {
+  list-style: none;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.faq-q::-webkit-details-marker {
+  display: none;
+}
+
+.faq-q::after {
+  content: '+';
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--accent-text);
+  flex: 0 0 auto;
+  line-height: 1;
+}
+
+details[open] .faq-q::after {
+  content: '−';
+}
+
+.faq-a {
+  color: var(--muted);
+  white-space: pre-line;
+  line-height: 1.55;
+}
+
+.contact-card {
+  gap: 12px;
+}
+
+.contact-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.contact-email-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.contact-find-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 700;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.contact-note {
+  margin: 0;
+}
+
+/* Footer Socials */
+.ft-socials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.ft-social-link {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--ink-border);
+  background: rgba(255, 255, 255, 0.06);
+  justify-content: center;
+  text-decoration: none;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+
+.ft-social-link:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: var(--bg);
+}
+
+.ft-social-link svg {
+  display: block;
+}
