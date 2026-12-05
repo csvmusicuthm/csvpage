@@ -962,11 +962,12 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
   assert.match(html, /<meta\s+property="og:description"\s+content="[^"]+">/);
   const ogImgMatch = html.match(/<meta\s+property="og:image"\s+content="(https:\/\/csv-store\.pages\.dev\/([^"]+))">/);
   assert.ok(ogImgMatch, 'og:image must use https://csv-store.pages.dev/...');
+  assert.equal(ogImgMatch[1], 'https://csv-store.pages.dev/img/csv-logo.png');
   assert.ok(fs.existsSync(path.join(webRoot, ogImgMatch[2])), `og:image asset must exist at web/${ogImgMatch[2]}`);
-  assert.match(html, /<meta\s+name="twitter:card"\s+content="summary_large_image">/);
+  assert.match(html, /<meta\s+name="twitter:card"\s+content="summary">/);
   assert.match(html, /<meta\s+name="twitter:title"\s+content="[^"]+">/);
   assert.match(html, /<meta\s+name="twitter:description"\s+content="[^"]+">/);
-  assert.match(html, /<meta\s+name="twitter:image"\s+content="https:\/\/csv-store\.pages\.dev\/img\/herobanner\/SGHeroBanner_1\.png">/);
+  assert.match(html, /<meta\s+name="twitter:image"\s+content="https:\/\/csv-store\.pages\.dev\/img\/csv-logo\.png">/);
 
   // 2) Render.parseFaqItems (EN Q:/A:, ZH 问：/答：, multi-line answers, plain text -> [])
   const enFaq = Render.parseFaqItems('Q: First?\nA: Line 1\nLine 2\nQ: Second?\nA: Yes');
