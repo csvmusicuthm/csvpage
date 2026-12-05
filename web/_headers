@@ -27,6 +27,9 @@
 /faq
   Cache-Control: no-store
 
+/contact
+  Cache-Control: no-store
+
 /shop/*
   Cache-Control: no-store
 

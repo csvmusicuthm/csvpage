@@ -334,17 +334,18 @@
     );
   }
 
-  function renderContactCard(doc, state) {
+  function renderContactCard(doc, state, opts) {
     var d = createDomHelper(doc);
     var lang = state.lang;
     var text = (state.catalogue && state.catalogue.text) || {};
+    var headingTag = (opts && opts.headingTag) || 'h2';
     var supportEmail = (Config && Config.SUPPORT_EMAIL) || 'support.csvmusic@gmail.com';
     var contactBody = (text.contact && typeof text.contact[lang] === 'string' && text.contact[lang].trim())
       ? text.contact[lang].trim()
       : I18n.t(lang, 'contact_fallback', null, text);
 
     return d.el('section', { id: 'contact', className: 'card stack contact-card', 'data-section': 'contact' },
-      d.el('h2', { text: I18n.t(lang, 'contact_title', null, text) }),
+      d.el(headingTag, { text: I18n.t(lang, 'contact_title', null, text) }),
       d.el('p', { className: 'muted', text: contactBody }),
       d.el('div', { className: 'contact-actions' },
         d.el('a', {
@@ -368,14 +369,31 @@
     var text = (state.catalogue && state.catalogue.text) || {};
     return d.el('div', null,
       renderHeader(doc, state),
-      d.el('main', { className: 'wrap faq-page stack' },
+      d.el('main', { className: 'faq-page-wrap stack' },
         d.el('div', { className: 'faq-page-back' },
           d.el('a', { className: 'back-link', href: '/', 'data-nav': '/' }, '← ' + I18n.t(lang, 'home', null, text))
         ),
-        d.el('div', { className: 'store-info-grid' },
-          renderFaqBlock(doc, state, { id: 'faq', headingTag: 'h1' }),
-          renderContactCard(doc, state)
+        renderFaqBlock(doc, state, { id: 'faq', headingTag: 'h1' }),
+        d.el('p', { className: 'faq-contact-cta muted small' },
+          I18n.t(lang, 'faq_still_questions', null, text) + ' ',
+          d.el('a', { className: 'faq-contact-link', href: '/contact', 'data-nav': '/contact' }, I18n.t(lang, 'contact_title', null, text))
         )
+      ),
+      renderFooter(doc, state)
+    );
+  }
+
+  function renderContactPage(doc, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    return d.el('div', null,
+      renderHeader(doc, state),
+      d.el('main', { className: 'contact-page-wrap stack' },
+        d.el('div', { className: 'faq-page-back' },
+          d.el('a', { className: 'back-link', href: '/', 'data-nav': '/' }, '← ' + I18n.t(lang, 'home', null, text))
+        ),
+        renderContactCard(doc, state, { headingTag: 'h1' })
       ),
       renderFooter(doc, state)
     );
@@ -495,7 +513,7 @@
             d.el('div', { className: 'ft-group-title', text: I18n.t(lang, 'ft_help_heading', null, text) }),
             pipeRow([
               d.el('a', { href: '/faq', 'data-nav': '/faq' }, I18n.t(lang, 'faq_title', null, text)),
-              d.el('a', { href: '/faq#contact', 'data-nav': '/faq#contact' }, I18n.t(lang, 'contact_title', null, text)),
+              d.el('a', { href: '/contact', 'data-nav': '/contact' }, I18n.t(lang, 'contact_title', null, text)),
               d.el('a', { href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
               d.el('a', { href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text))
             ])
@@ -533,7 +551,7 @@
         d.el('a', { className: 'menu-item', href: '/', 'data-nav': '/' }, I18n.t(lang, 'shop', null, text)),
         d.el('a', { className: 'menu-item', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text)),
         d.el('a', { className: 'menu-item', href: '/faq', 'data-nav': '/faq' }, I18n.t(lang, 'faq_title', null, text)),
-        d.el('a', { className: 'menu-item', href: '/faq#contact', 'data-nav': '/faq#contact' }, I18n.t(lang, 'contact_title', null, text)),
+        d.el('a', { className: 'menu-item', href: '/contact', 'data-nav': '/contact' }, I18n.t(lang, 'contact_title', null, text)),
         d.el('a', { className: 'menu-item', href: '/policy', 'data-nav': '/policy' }, I18n.t(lang, 'refund_policy', null, text)),
         d.el('a', { className: 'menu-item', href: '/policy#privacy', 'data-nav': '/policy#privacy' }, I18n.t(lang, 'privacy', null, text))
       )
@@ -1539,6 +1557,7 @@
     renderFaqBlock: renderFaqBlock,
     renderContactCard: renderContactCard,
     renderFaqPage: renderFaqPage,
+    renderContactPage: renderContactPage,
     renderErrorBanner: renderErrorBanner,
     renderHeader: renderHeader,
     renderFooter: renderFooter,

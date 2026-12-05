@@ -310,6 +310,7 @@
     else if (p === 'find') pageNode = Render.renderFindOrder(document, state);
     else if (p === 'policy') pageNode = Render.renderPolicy(document, state);
     else if (p === 'faq') pageNode = Render.renderFaqPage(document, state);
+    else if (p === 'contact') pageNode = Render.renderContactPage(document, state);
     else if (p === 'not_found') pageNode = Render.renderNotFound(document, state);
     else pageNode = Render.renderShopHome(document, state);
     appEl.appendChild(pageNode);

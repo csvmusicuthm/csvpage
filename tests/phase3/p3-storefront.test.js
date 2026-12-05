@@ -981,8 +981,9 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
   ]);
   assert.deepEqual(Render.parseFaqItems('Plain paragraph without Q/A markers'), []);
 
-  // Dedicated /faq route + homepage stays focused on merch (no inline #faq or #contact)
+  // Dedicated /faq and /contact routes + homepage stays focused on merch (no inline #faq or #contact)
   assert.deepEqual(State.parseRoute('/faq'), { page: 'faq', itemId: null });
+  assert.deepEqual(State.parseRoute('/contact'), { page: 'contact', itemId: null });
   const blankCat = makeSampleCatalogue({ text: {} });
   const zhHome = Render.renderShopHome(doc, { lang: 'zh', catalogue: blankCat, cart: [] });
   const enHome = Render.renderShopHome(doc, { lang: 'en', catalogue: blankCat, cart: [] });
@@ -991,11 +992,15 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
   assert.equal(enHome.findOne((n) => n.attrs.id === 'faq'), null);
   assert.equal(enHome.findOne((n) => n.attrs.id === 'contact'), null);
 
-  // /faq page renders Back to Shop link + collapsible <details>/<summary> FAQs in both zh and en
+  // /faq page renders Back to Shop link, collapsible <details>/<summary> FAQs, and 1-line link to /contact (no inline #contact card)
   const zhFaqPage = Render.renderFaqPage(doc, { lang: 'zh', catalogue: blankCat, cart: [] });
   const enFaqPage = Render.renderFaqPage(doc, { lang: 'en', catalogue: blankCat, cart: [] });
   assert.ok(zhFaqPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/' && n.className === 'back-link'));
   assert.ok(enFaqPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/' && n.className === 'back-link'));
+  assert.equal(zhFaqPage.findOne((n) => n.attrs.id === 'contact'), null);
+  assert.equal(enFaqPage.findOne((n) => n.attrs.id === 'contact'), null);
+  assert.ok(zhFaqPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/contact' && n.attrs['data-nav'] === '/contact'));
+  assert.ok(enFaqPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/contact' && n.attrs['data-nav'] === '/contact'));
   const zhFaqSec = zhFaqPage.findOne((n) => n.attrs.id === 'faq');
   const enFaqSec = enFaqPage.findOne((n) => n.attrs.id === 'faq');
   assert.ok(zhFaqSec && enFaqSec);
@@ -1029,21 +1034,25 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
   assert.equal(structZh.findAll((n) => n.tagName === 'script').length, 0);
   assert.ok(structZh.findOne((n) => n.attrs.id === 'faq').textContent.includes(xss));
 
-  // 3) Contact Us block (#contact) on /faq: mailto:support.csvmusic@gmail.com, /find link, WhatsApp/IG note, Text.contact override vs fallback
-  const enContact = enFaqPage.findOne((n) => n.attrs.id === 'contact');
+  // 3) Dedicated /contact page: Back to Shop link + Contact Us block (#contact) with mailto, /find, IG/WA note, and Text.contact override (no inline #faq)
+  const enContactPage = Render.renderContactPage(doc, { lang: 'en', catalogue: blankCat, cart: [] });
+  const structContactEn = Render.renderContactPage(doc, { lang: 'en', catalogue: structuredCat, cart: [] });
+  assert.ok(enContactPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/' && n.className === 'back-link'));
+  assert.equal(enContactPage.findOne((n) => n.attrs.id === 'faq'), null);
+  const enContact = enContactPage.findOne((n) => n.attrs.id === 'contact');
   assert.ok(enContact);
   assert.ok(enContact.findOne((n) => n.tagName === 'a' && n.attrs.href === 'mailto:support.csvmusic@gmail.com'));
   assert.ok(enContact.findOne((n) => n.tagName === 'a' && n.attrs.href === '/find' && n.attrs['data-nav'] === '/find'));
   assert.ok(enContact.textContent.includes('Instagram') && enContact.textContent.includes('WhatsApp'));
   assert.ok(enContact.textContent.includes(I18n.t('en', 'contact_fallback')));
-  assert.ok(structEn.findOne((n) => n.attrs.id === 'contact').textContent.includes('Custom contact note'));
+  assert.ok(structContactEn.findOne((n) => n.attrs.id === 'contact').textContent.includes('Custom contact note'));
 
-  // Menu drawer links to /faq and /faq#contact
+  // Menu drawer links to /faq and /contact
   const menuTree = Render.renderMenuDrawer(doc, { lang: 'en', catalogue: blankCat });
   assert.ok(menuTree.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq' && n.attrs['data-nav'] === '/faq'));
-  assert.ok(menuTree.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq#contact' && n.attrs['data-nav'] === '/faq#contact'));
+  assert.ok(menuTree.findOne((n) => n.tagName === 'a' && n.attrs.href === '/contact' && n.attrs['data-nav'] === '/contact'));
 
-  // 4) UNIQLO-style Footer: 3 groups, pipe separators, /faq & /faq#contact & /policy & /find links, footer_note, and social icons
+  // 4) UNIQLO-style Footer: 3 groups, pipe separators, /faq & /contact & /policy & /find links, footer_note, and social icons
   assert.equal(Config.SUPPORT_EMAIL, 'support.csvmusic@gmail.com');
   assert.equal(Config.SOCIAL_LINKS.email, 'support.csvmusic@gmail.com');
   const expectedConfigCount = ['instagram', 'youtube', 'facebook', 'tiktok', 'email']
@@ -1053,7 +1062,7 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
   assert.ok(defaultFt.findAll((n) => n.className === 'ft-sep').length >= 5);
   assert.equal(defaultFt.findOne((n) => n.className === 'ft-box'), null);
   assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq' && n.attrs['data-nav'] === '/faq'));
-  assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq#contact' && n.attrs['data-nav'] === '/faq#contact'));
+  assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/contact' && n.attrs['data-nav'] === '/contact'));
   assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/policy' && n.attrs['data-nav'] === '/policy'));
   assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/policy#privacy' && n.attrs['data-nav'] === '/policy#privacy'));
   assert.ok(defaultFt.findOne((n) => n.tagName === 'a' && n.attrs.href === '/find' && n.attrs['data-nav'] === '/find'));
