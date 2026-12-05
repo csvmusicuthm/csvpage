@@ -701,7 +701,7 @@ function buildDailyDigestEmail_(ctx, dateStr) {
   var htmlBody = '' +
     '<div style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Noto Sans SC\',sans-serif;background:#f4f6f7;padding:24px 12px;color:#16181a;">' +
     '<div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #dde1e3;border-radius:16px;padding:24px;">' +
-    '<div style="font-size:16px;font-weight:700;color:#1d6e8c;margin-bottom:6px;">CSV 音乐社 · CSV Music Club</div>' +
+    '<div style="font-size:16px;font-weight:700;color:#1d6e8c;margin-bottom:6px;">敦大心语轩音乐坊 · CSV Music Club</div>' +
     '<div style="font-size:18px;font-weight:700;color:#16181a;">每日系统健康报告 · Daily Store Digest</div>' +
     '<div style="font-size:13px;color:#5b5852;margin-top:2px;">' + escapeHtml_(dayLabel) + '</div>' +
     statusBannerHtml +
@@ -723,8 +723,8 @@ function buildDailyDigestEmail_(ctx, dateStr) {
     '</div>';
 
   var subject = isAllClear
-    ? ('【CSV 音乐社】每日健康报告 (' + dayLabel + ') — 一切正常 | Daily Digest — ALL CLEAR')
-    : ('【CSV 音乐社】每日健康报告 (' + dayLabel + ') — 需要处理 | Daily Digest — ACTION REQUIRED (' + openAlerts.length + ' open alert(s))');
+    ? ('【敦大心语轩音乐坊】每日健康报告 (' + dayLabel + ') — 一切正常 | Daily Digest — ALL CLEAR')
+    : ('【敦大心语轩音乐坊】每日健康报告 (' + dayLabel + ') — 需要处理 | Daily Digest — ACTION REQUIRED (' + openAlerts.length + ' open alert(s))');
 
   return {
     subject: subject,

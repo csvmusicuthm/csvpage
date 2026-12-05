@@ -238,7 +238,7 @@ test('T41 & Daily Digest: Stale worker detection, inline recovery isolation, All
   assert.match(sent1.subject, /ALL CLEAR/);
   assert.match(sent1.body, /None — All Clear/);
   assert.ok(sent1.htmlBody);
-  assert.match(sent1.htmlBody, /CSV 音乐社 · CSV Music Club/);
+  assert.match(sent1.htmlBody, /敦大心语轩音乐坊 · CSV Music Club/);
   assert.match(sent1.htmlBody, /ALL CLEAR/);
   assert.match(sent1.htmlBody, /None — All Clear/);
   assert.match(sent1.htmlBody, /https:\/\/docs\.google\.com\/spreadsheets\/d\/TEST_SHEET_ID\/edit/);

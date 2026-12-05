@@ -314,7 +314,7 @@ test('Bilingual HTML emails, default queue-only mode, clean sender headers (Gmai
   assert.equal(emails1[0].name, 'CSV Music Club');
   assert.equal(emails1[0].noReply, undefined);
   assert.equal(emails1[0].from, undefined);
-  assert.equal(emails1[0].subject, `【CSV 音乐社】订单已收到 ${ord1.order_id} | Order Received`);
+  assert.equal(emails1[0].subject, `【敦大心语轩音乐坊】订单已收到 ${ord1.order_id} | Order Received`);
   assert.match(emails1[0].htmlBody, /查看订单 \/ View Order/);
   assert.match(emails1[0].htmlBody, /Alice &lt;Test&gt;/);
   assert.match(emails1[0].htmlBody, new RegExp(ord1.pickup_code));
@@ -340,7 +340,7 @@ test('Bilingual HTML emails, default queue-only mode, clean sender headers (Gmai
   assert.equal(proc2.data.sent, 1);
   assert.equal(gmailCalls.length, 1);
   assert.equal(gmailCalls[0].to, 'bilingual@example.com');
-  assert.equal(gmailCalls[0].subject, `【CSV 音乐社】付款已确认，可准备取货 ${ord1.order_id} | Payment Confirmed`);
+  assert.equal(gmailCalls[0].subject, `【敦大心语轩音乐坊】付款已确认，可准备取货 ${ord1.order_id} | Payment Confirmed`);
   assert.equal(gmailCalls[0].opts.name, 'CSV Music Club');
   assert.equal(gmailCalls[0].opts.noReply, undefined);
   assert.equal(gmailCalls[0].opts.from, undefined);
@@ -367,7 +367,7 @@ test('Bilingual HTML emails, default queue-only mode, clean sender headers (Gmai
 
   const proc3 = rt.vm.processEmailQueue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }));
   assert.equal(proc3.data.sent, 5); // ord2 order_ack + 2 link_resends (f1) + 2 link_resends (fAfter)
-  assert.ok(rt.getSentEmails().some((m) => m.subject === `【CSV 音乐社】您的订单链接 ${ord2.order_id} | Your Order Link`));
+  assert.ok(rt.getSentEmails().some((m) => m.subject === `【敦大心语轩音乐坊】您的订单链接 ${ord2.order_id} | Your Order Link`));
 
   // Part B: Opt-in instant send (EMAIL_QUEUE_ONLY = 'false') + safe failure fallback
   const rtInst = createPhase1Runtime({ properties: { EMAIL_QUEUE_ONLY: 'false' } });

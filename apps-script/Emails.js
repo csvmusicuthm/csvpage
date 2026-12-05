@@ -215,19 +215,19 @@ function getEmailSubject_(row) {
   var type = row && row.type ? String(row.type).trim() : '';
   switch (type) {
     case 'order_ack':
-      return '【CSV 音乐社】订单已收到 ' + orderId + ' | Order Received';
+      return '【敦大心语轩音乐坊】订单已收到 ' + orderId + ' | Order Received';
     case 'payment_confirmed':
-      return '【CSV 音乐社】付款已确认，可准备取货 ' + orderId + ' | Payment Confirmed';
+      return '【敦大心语轩音乐坊】付款已确认，可准备取货 ' + orderId + ' | Payment Confirmed';
     case 'link_resend':
-      return '【CSV 音乐社】您的订单链接 ' + orderId + ' | Your Order Link';
+      return '【敦大心语轩音乐坊】您的订单链接 ' + orderId + ' | Your Order Link';
     case 'refund_notice':
-      return '【CSV 音乐社】退款通知 ' + orderId + ' | Refund Notice';
+      return '【敦大心语轩音乐坊】退款通知 ' + orderId + ' | Refund Notice';
     case 'slot_changed':
-      return '【CSV 音乐社】取货时段更新 ' + orderId + ' | Pickup Slot Updated';
+      return '【敦大心语轩音乐坊】取货时段更新 ' + orderId + ' | Pickup Slot Updated';
     case 'reminder':
-      return '【CSV 音乐社】订单状态更新 ' + orderId + ' | Order Status Update';
+      return '【敦大心语轩音乐坊】订单状态更新 ' + orderId + ' | Order Status Update';
     default:
-      return '【CSV 音乐社】订单通知 ' + orderId + ' | Order Update';
+      return '【敦大心语轩音乐坊】订单通知 ' + orderId + ' | Order Update';
   }
 }
 
@@ -377,7 +377,7 @@ function buildEmailContent_(ctx, row, ord, cfg) {
   var htmlBody = '' +
     '<div style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'Noto Sans SC\',sans-serif;background:#f4f6f7;padding:24px 12px;color:#16181a;">' +
     '<div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #dde1e3;border-radius:16px;padding:24px;">' +
-    '<div style="font-size:16px;font-weight:700;color:#1d6e8c;margin-bottom:14px;">CSV 音乐社 · CSV Music Club</div>' +
+    '<div style="font-size:16px;font-weight:700;color:#1d6e8c;margin-bottom:14px;">敦大心语轩音乐坊 · CSV Music Club</div>' +
     '<p style="margin:0 0 8px 0;font-size:15px;font-weight:600;">' + escapeHtml_(greetingZh) + '</p>' +
     '<p style="margin:0 0 12px 0;font-size:14px;line-height:1.5;color:#16181a;">' + escapeHtml_(introZh) + '</p>' +
     '<p style="margin:0 0 6px 0;font-size:14px;font-weight:600;color:#5b5852;">' + escapeHtml_(greetingEn) + '</p>' +

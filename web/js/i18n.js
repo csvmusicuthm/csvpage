@@ -22,7 +22,7 @@
 
   var I18N = {
     zh: {
-      brand: 'CSV 音乐社',
+      brand: '敦大心语轩音乐坊',
       shop: '周边',
       cart: '购物袋',
       menu: '菜单',
@@ -65,13 +65,13 @@
       faq_q_lost_link: '如何更改取货时段，或找回遗失的订单链接？',
       faq_a_lost_link: '在预约时段截止前，您可直接在订单页点击“更改时段”。若遗失了订单链接，请前往“查找订单”页面输入下单时使用的电邮或马来西亚 WhatsApp 号码，系统会将订单链接重新发至您的电邮。',
       contact_title: '联系我们',
-      contact_fallback: '对订单、付款核对或校内取货有疑问？欢迎联系 CSV 音乐社理事会，我们会尽快回复。',
+      contact_fallback: '对订单、付款核对或校内取货有疑问？欢迎联系敦大心语轩音乐坊理事会，我们会尽快回复。',
       contact_email_label: '发送电邮',
       contact_lost_link: '找不到订单链接？前往查找订单',
       contact_social_note: '也可通过社团官方 Instagram 私信，或联系校内理事 WhatsApp 咨询取货事宜。',
       social_nav_label: '社交媒体与联系方式',
       social_email_label: '发送电邮至 {email}',
-      ft_about_heading: '关于 CSV 音乐社',
+      ft_about_heading: '关于敦大心语轩音乐坊',
       ft_help_heading: '帮助',
       ft_orders_heading: '订单',
       ft_pickup_payment: '仅限校内取货 · DuitNow QR · 48h',
