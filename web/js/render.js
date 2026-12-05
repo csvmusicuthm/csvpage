@@ -1538,11 +1538,17 @@
     return d.el('div', null,
       renderHeader(doc, state),
       d.el('main', { className: 'flow-wrap stack' },
+        d.el('div', { className: 'faq-page-back' },
+          d.el('a', { className: 'back-link', href: '/', 'data-nav': '/' }, '← ' + I18n.t(lang, 'home', null, text))
+        ),
         d.el('h1', { text: I18n.t(lang, 'refund_title', null, text) }),
         trilingualCard(text.policy, I18n.t(lang, 'refund_text', null, text)),
         d.el('h2', { id: 'privacy', text: I18n.t(lang, 'privacy_title', null, text) + (cat.policy_version ? ' (' + cat.policy_version + ')' : '') }),
         trilingualCard(text.privacy_notice, I18n.t(lang, 'privacy', null, text)),
-        renderFaqBlock(doc, state, { id: 'faq', headingTag: 'h2', includeTrilingualFallback: true })
+        d.el('p', { className: 'faq-contact-cta muted small' },
+          I18n.t(lang, 'policy_faq_prompt', null, text) + ' ',
+          d.el('a', { className: 'faq-contact-link', href: '/faq', 'data-nav': '/faq' }, I18n.t(lang, 'policy_faq_link', null, text))
+        )
       ),
       renderFooter(doc, state)
     );

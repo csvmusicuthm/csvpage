@@ -113,10 +113,15 @@ test('T39: New collection, announcement (text & photo), SKU photo, trilingual te
   const singleTree = Render.renderShopHome(doc, { lang: 'en', catalogue: singleCat, cart: [], heroSlides: [] });
   assert.equal(singleTree.findOne((n) => n.attrs.id === 'hero-carousel'), null);
 
-  // Policies page renders zh, en, ms and FAQ
+  // Policies page renders zh, en, ms, Back to shop link, and 1-line link to /faq (no duplicate inline #faq)
   const polTree = Render.renderPolicy(doc, { lang: 'en', catalogue: cat, cart: [] });
   assert.ok(polTree.textContent.includes('Dasar'));
-  assert.ok(polTree.textContent.includes('FAQ Content'));
+  assert.ok(polTree.findOne((n) => n.tagName === 'a' && n.attrs.href === '/' && n.attrs['data-nav'] === '/' && n.className === 'back-link'));
+  assert.equal(polTree.findOne((n) => n.attrs.id === 'faq'), null);
+  const polFaqLink = polTree.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq' && n.attrs['data-nav'] === '/faq');
+  assert.ok(polFaqLink);
+  assert.equal(polFaqLink.textContent, 'View FAQ');
+  assert.ok(Render.renderFaqPage(doc, { lang: 'en', catalogue: cat, cart: [] }).textContent.includes('FAQ Content'));
 });
 
 test('T64: api.js transport headers, timeouts, BUSY backoff retry, unknown-outcome request_id preservation, no blind upload retry', async () => {
@@ -1047,6 +1052,16 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
   assert.ok(enContact.textContent.includes('Instagram') && enContact.textContent.includes('WhatsApp'));
   assert.ok(enContact.textContent.includes(I18n.t('en', 'contact_fallback')));
   assert.ok(structContactEn.findOne((n) => n.attrs.id === 'contact').textContent.includes('Custom contact note'));
+
+  // /policy page renders Back to Shop link and 1-line /faq link in both zh and en (no inline #faq)
+  const zhPolicyPage = Render.renderPolicy(doc, { lang: 'zh', catalogue: blankCat, cart: [] });
+  const enPolicyPage = Render.renderPolicy(doc, { lang: 'en', catalogue: blankCat, cart: [] });
+  assert.ok(zhPolicyPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/' && n.className === 'back-link' && n.textContent.includes('返回商店')));
+  assert.ok(enPolicyPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/' && n.className === 'back-link' && n.textContent.includes('Back to shop')));
+  assert.equal(zhPolicyPage.findOne((n) => n.attrs.id === 'faq'), null);
+  assert.equal(enPolicyPage.findOne((n) => n.attrs.id === 'faq'), null);
+  assert.ok(zhPolicyPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq' && n.attrs['data-nav'] === '/faq' && n.textContent === '查看常见问题'));
+  assert.ok(enPolicyPage.findOne((n) => n.tagName === 'a' && n.attrs.href === '/faq' && n.attrs['data-nav'] === '/faq' && n.textContent === 'View FAQ'));
 
   // Menu drawer links to /faq and /contact
   const menuTree = Render.renderMenuDrawer(doc, { lang: 'en', catalogue: blankCat });
