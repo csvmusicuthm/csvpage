@@ -37,8 +37,8 @@
   // Non-empty HERO_SLIDES overrides Sheet Announcements photo slides; set to [] to restore Sheet-managed hero banners.
   var HERO_SLIDES = [
     {
-      img: '/img/herobanner/SGHeroBanner_1.png',
-      img_mobile: '/img/herobanner/SGHeroBannerM_1.png',
+      img: '/img/herobanner/SGHeroBanner_1.webp',
+      img_mobile: '/img/herobanner/SGHeroBannerM_1.webp',
       alt_zh: '时光音乐节周边 T 恤正反面穿搭展示',
       alt_en: 'Era Sound merch tee front and back lookbook',
       title_zh: '',
@@ -48,8 +48,8 @@
       item_id: ''
     },
     {
-      img: '/img/herobanner/SGHeroBanner_2.png',
-      img_mobile: '/img/herobanner/SGHeroBannerM_3.png',
+      img: '/img/herobanner/SGHeroBanner_2.webp',
+      img_mobile: '/img/herobanner/SGHeroBannerM_3.webp',
       alt_zh: '时光音乐节周边 T 恤楼梯街拍展示',
       alt_en: 'Era Sound merch tee editorial look on stairs',
       title_zh: '',
@@ -59,8 +59,8 @@
       item_id: ''
     },
     {
-      img: '/img/herobanner/SGHeroBanner_3.png',
-      img_mobile: '/img/herobanner/SGHeroBannerM_4.png',
+      img: '/img/herobanner/SGHeroBanner_3.webp',
+      img_mobile: '/img/herobanner/SGHeroBannerM_4.webp',
       alt_zh: '时光音乐节周边 T 恤黑白路牌街拍展示',
       alt_en: 'Era Sound merch tee monochrome signpost lookbook',
       title_zh: '',

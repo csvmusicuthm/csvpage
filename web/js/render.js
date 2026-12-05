@@ -430,7 +430,7 @@
       d.el('div', { className: 'wrap' },
         d.el('a', { className: 'brand', href: '/', 'data-nav': '/' },
           d.el('span', { className: 'logo', 'aria-hidden': 'true' }),
-          I18n.t(lang, 'brand', null, sheetText)
+          d.el('span', { className: 'brand-name', text: I18n.t(lang, 'brand', null, sheetText) })
         ),
         d.el('div', { className: 'hdr-actions' },
           d.el('a', { className: 'hdr-link', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, sheetText)),
@@ -944,35 +944,62 @@
 
     var desc = lang === 'zh' ? (item.description_zh || item.description_en) : (item.description_en || item.description_zh);
 
+    var shopState = cat.shop && cat.shop.state;
+    var addBtnLabel;
+    if (item.isSoldOut) {
+      addBtnLabel = I18n.t(lang, 'sold_out', null, text);
+    } else if (shopState === 'closed') {
+      addBtnLabel = I18n.t(lang, 'shop_closed_btn', null, text);
+    } else if (shopState === 'paused') {
+      addBtnLabel = I18n.t(lang, 'shop_paused_btn', null, text);
+    } else if (!selectedSku) {
+      addBtnLabel = I18n.t(lang, 'select_size', null, text);
+    } else if (!selectedSku.sellable || maxQty <= 0) {
+      addBtnLabel = I18n.t(lang, 'sold_out', null, text);
+    } else {
+      addBtnLabel = I18n.t(lang, 'add', null, text);
+    }
+
+    var priceMeta = qty > 1 ? (I18n.formatRM(unitPrice) + ' × ' + qty) : '';
+
     return d.el('div', null,
       d.el('div', { className: 'scrim', 'data-action': 'close-overlay' }),
-      d.el('div', { className: 'sheet stack', role: 'dialog', 'aria-modal': 'true', 'aria-label': localizedName(item, lang), tabindex: '-1', id: 'product-dialog' },
-        d.el('div', { className: 'grab' }),
-        d.el('div', { className: 'row between' },
-          d.el('h2', { text: localizedName(item, lang) }),
-          d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
-        ),
-        d.el('div', { className: 'gallery-track', id: 'product-gallery', tabindex: '0', 'aria-label': localizedName(item, lang) }, slides),
-        gDots,
-        d.el('b', { text: I18n.formatRM(unitPrice) }),
-        desc ? d.el('p', { className: 'muted', text: desc }) : null,
-        item.materials ? d.el('div', { className: 'small muted', text: I18n.t(lang, 'materials', null, text) + ': ' + item.materials }) : null,
-        sizeSection,
-        d.el('div', { className: 'row between' },
-          d.el('b', { text: I18n.t(lang, 'qty', null, text) }),
-          d.el('div', { className: 'step' },
-            d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '-1', 'aria-label': 'Decrease quantity' }, '−'),
-            d.el('b', { text: String(qty) }),
-            d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '1', 'aria-label': 'Increase quantity' }, '+')
+      d.el('div', { className: 'sheet sheet-product', role: 'dialog', 'aria-modal': 'true', 'aria-label': localizedName(item, lang), tabindex: '-1', id: 'product-dialog' },
+        d.el('div', { className: 'sheet-head' },
+          d.el('div', { className: 'grab' }),
+          d.el('div', { className: 'row between' },
+            d.el('h2', { text: localizedName(item, lang) }),
+            d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
           )
         ),
-        sheet.msg ? d.el('div', { className: 'notice warn', role: 'status', text: sheet.msg }) : null,
-        d.el('button', {
-          type: 'button',
-          className: 'btn block',
-          disabled: !canAdd,
-          'data-action': 'add-to-cart'
-        }, item.isSoldOut ? I18n.t(lang, 'sold_out', null, text) : (I18n.t(lang, 'add', null, text) + ' · ' + I18n.formatRM(unitPrice * qty)))
+        d.el('div', { className: 'sheet-body stack' },
+          d.el('div', { className: 'gallery-track', id: 'product-gallery', tabindex: '0', 'aria-label': localizedName(item, lang) }, slides),
+          gDots,
+          desc ? d.el('p', { className: 'muted', text: desc }) : null,
+          item.materials ? d.el('div', { className: 'small muted', text: I18n.t(lang, 'materials', null, text) + ': ' + item.materials }) : null,
+          sizeSection,
+          d.el('div', { className: 'row between' },
+            d.el('b', { text: I18n.t(lang, 'qty', null, text) }),
+            d.el('div', { className: 'step' },
+              d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '-1', 'aria-label': 'Decrease quantity' }, '−'),
+              d.el('b', { text: String(qty) }),
+              d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '1', 'aria-label': 'Increase quantity' }, '+')
+            )
+          ),
+          sheet.msg ? d.el('div', { className: 'notice warn', role: 'status', text: sheet.msg }) : null
+        ),
+        d.el('div', { className: 'sheet-foot' },
+          d.el('div', { className: 'sheet-foot-price' },
+            d.el('b', { className: 'sheet-price', text: I18n.formatRM(unitPrice * qty) }),
+            priceMeta ? d.el('span', { className: 'small muted', text: priceMeta }) : null
+          ),
+          d.el('button', {
+            type: 'button',
+            className: 'btn sheet-add-btn',
+            disabled: !canAdd,
+            'data-action': 'add-to-cart'
+          }, addBtnLabel)
+        )
       )
     );
   }

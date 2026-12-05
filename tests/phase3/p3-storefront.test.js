@@ -1116,3 +1116,169 @@ test('Storefront upgrades: Link preview/favicon meta, bilingual FAQ accordion, C
     assert.ok(I18n.I18N.en[k].length > 0, `Empty en key: ${k}`);
   }
 });
+
+test('Product popup preserves .sheet-body scrollTop and tapped control focus, and shows state-specific add button labels', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  const docListeners = {};
+  const store = new Map();
+  const domShim = createDomShim();
+
+  function matchesSelector(node, sel) {
+    if (!node || node.nodeType !== 1) return false;
+    if (sel.startsWith('#')) return node.attrs.id === sel.slice(1);
+    if (sel.startsWith('.')) return String(node.className || '').split(/\s+/).includes(sel.slice(1));
+    if (sel === '[role="dialog"]') return node.attrs.role === 'dialog';
+    if (sel === '[data-action]') return Boolean(node.attrs['data-action']);
+    return false;
+  }
+
+  function enhanceTreeMethods(node) {
+    if (!node || node.nodeType !== 1) return node;
+    node.contains = (target) => {
+      if (node === target) return true;
+      return node.children.some((ch) => ch.nodeType === 1 && ch.contains && ch.contains(target));
+    };
+    node.querySelector = (sel) => node.findOne((n) => matchesSelector(n, sel));
+    node.querySelectorAll = (sel) => node.findAll((n) => matchesSelector(n, sel));
+    node.closest = (sel) => {
+      let cur = node;
+      while (cur) {
+        if (matchesSelector(cur, sel)) return cur;
+        cur = cur.parentNode || null;
+      }
+      return null;
+    };
+    node.focus = () => { globalThis.document.activeElement = node; };
+    if (String(node.className || '').split(/\s+/).includes('sheet-body')) {
+      node.scrollTop = 0;
+    }
+    for (const ch of node.children) enhanceTreeMethods(ch);
+    return node;
+  }
+
+  const origCreateElement = domShim.createElement;
+  domShim.createElement = (tag) => enhanceTreeMethods(origCreateElement(tag));
+
+  const appEl = domShim.createElement('div');
+  const overlayEl = domShim.createElement('div');
+  const validUrl = 'https://script.google.com/macros/s/AKfycbTestSheet_123/exec';
+  const cat = makeSampleCatalogue({ version: 12 });
+
+  globalThis.document = Object.assign(domShim, {
+    activeElement: null,
+    hidden: false,
+    documentElement: { lang: 'zh' },
+    getElementById: (id) => (id === 'app' ? appEl : (id === 'overlay' ? overlayEl : null)),
+    querySelector: (sel) => (sel === 'meta[name="csv-api-url"]' ? { getAttribute: () => validUrl } : null),
+    querySelectorAll: () => [],
+    addEventListener: (ev, fn) => { docListeners[ev] = fn; }
+  });
+
+  globalThis.window = {
+    location: { pathname: '/', hash: '' },
+    history: {
+      pushState: (_s, _t, u) => {
+        const [p, h] = String(u).split('#');
+        globalThis.window.location.pathname = p || '/';
+        globalThis.window.location.hash = h ? '#' + h : '';
+      },
+      replaceState: () => {}
+    },
+    localStorage: {
+      setItem: (k, v) => store.set(k, String(v)),
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      removeItem: (k) => store.delete(k)
+    },
+    addEventListener: () => {},
+    scrollTo: () => {},
+    CSVStore: { Config: require('../../web/js/config.js'), I18n, State, Api, Render }
+  };
+
+  globalThis.fetch = async () => ({
+    text: async () => JSON.stringify({ ok: true, data: cat })
+  });
+
+  try {
+    const appPath = require.resolve('../../web/js/app.js');
+    delete require.cache[appPath];
+    require(appPath);
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Open multi-size item SG-TEE
+    const openBtn = appEl.findOne((n) => n.attrs['data-action'] === 'open-product' && n.attrs['data-item-id'] === 'SG-TEE');
+    assert.ok(openBtn);
+    await docListeners.click({ target: openBtn });
+
+    let sheetBody = overlayEl.findOne((n) => String(n.className || '').split(/\s+/).includes('sheet-body'));
+    assert.ok(sheetBody);
+    let addBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'add-to-cart');
+    assert.equal(Boolean(addBtn.disabled), true);
+    assert.equal(addBtn.textContent, '请选择尺码');
+
+    // Scroll down in .sheet-body, then select size M
+    sheetBody.scrollTop = 240;
+    const sizeMBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'select-sku' && n.attrs['data-sku-id'] === 'SG-TEE-M');
+    assert.ok(sizeMBtn);
+    await docListeners.click({ target: sizeMBtn });
+
+    sheetBody = overlayEl.findOne((n) => String(n.className || '').split(/\s+/).includes('sheet-body'));
+    assert.equal(sheetBody.scrollTop, 240);
+    assert.equal(globalThis.document.activeElement.attrs['data-action'], 'select-sku');
+    assert.equal(globalThis.document.activeElement.attrs['data-sku-id'], 'SG-TEE-M');
+    assert.equal(globalThis.document.activeElement.attrs['aria-pressed'], 'true');
+
+    addBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'add-to-cart');
+    assert.equal(Boolean(addBtn.disabled), false);
+    assert.equal(addBtn.textContent, '加入购物袋');
+
+    // Increase quantity while scrolled down
+    sheetBody.scrollTop = 240;
+    const qtyPlusBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'product-qty' && n.attrs['data-delta'] === '1');
+    assert.ok(qtyPlusBtn);
+    await docListeners.click({ target: qtyPlusBtn });
+
+    sheetBody = overlayEl.findOne((n) => String(n.className || '').split(/\s+/).includes('sheet-body'));
+    assert.equal(sheetBody.scrollTop, 240);
+    assert.equal(globalThis.document.activeElement.attrs['data-action'], 'product-qty');
+    assert.equal(globalThis.document.activeElement.attrs['data-delta'], '1');
+    const pinnedPrice = overlayEl.findOne((n) => n.className === 'sheet-price');
+    assert.equal(pinnedPrice.textContent, 'RM 90.00');
+
+    // Render-level checks for EN + sold-out + shop-closed + shop-paused button labels
+    const doc = createDomShim();
+    const teeItem = State.groupCatalogueItems(cat).find((it) => it.item_id === 'SG-TEE');
+
+    const enNoSize = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, teeItem);
+    assert.equal(Boolean(enNoSize.findOne((n) => n.attrs['data-action'] === 'add-to-cart').disabled), true);
+    assert.equal(enNoSize.findOne((n) => n.attrs['data-action'] === 'add-to-cart').textContent, 'Select a size');
+
+    const enWithSize = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: 'SG-TEE-M', qty: 1 } }, teeItem);
+    assert.equal(Boolean(enWithSize.findOne((n) => n.attrs['data-action'] === 'add-to-cart').disabled), false);
+    assert.equal(enWithSize.findOne((n) => n.attrs['data-action'] === 'add-to-cart').textContent, 'Add to cart');
+
+    const soldItem = Object.assign({}, teeItem, { isSoldOut: true, totalAvailable: 0 });
+    const zhSold = Render.renderProductSheet(doc, { lang: 'zh', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, soldItem);
+    assert.equal(zhSold.findOne((n) => n.attrs['data-action'] === 'add-to-cart').textContent, '售罄');
+    const enSold = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, soldItem);
+    assert.equal(enSold.findOne((n) => n.attrs['data-action'] === 'add-to-cart').textContent, 'Sold out');
+
+    const closedCat = makeSampleCatalogue({ shop: { state: 'closed', message: null } });
+    const zhClosed = Render.renderProductSheet(doc, { lang: 'zh', catalogue: closedCat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, teeItem);
+    assert.equal(zhClosed.findOne((n) => n.attrs['data-action'] === 'add-to-cart').textContent, '暂不开放');
+    const enClosed = Render.renderProductSheet(doc, { lang: 'en', catalogue: closedCat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, teeItem);
+    assert.equal(enClosed.findOne((n) => n.attrs['data-action'] === 'add-to-cart').textContent, 'Shop closed');
+
+    const pausedCat = makeSampleCatalogue({ shop: { state: 'paused', message: null } });
+    const zhPaused = Render.renderProductSheet(doc, { lang: 'zh', catalogue: pausedCat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, teeItem);
+    assert.equal(zhPaused.findOne((n) => n.attrs['data-action'] === 'add-to-cart').textContent, '暂停接单');
+    const enPaused = Render.renderProductSheet(doc, { lang: 'en', catalogue: pausedCat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, teeItem);
+    assert.equal(enPaused.findOne((n) => n.attrs['data-action'] === 'add-to-cart').textContent, 'Shop paused');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
