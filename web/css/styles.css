@@ -321,10 +321,7 @@ h3 {
 @media (prefers-reduced-transparency: reduce) {
 
   .hdr,
-  .sheet,
-  .sheet-foot,
-  .cartbar,
-  dialog.modal-sheet {
+  .cartbar {
     background: var(--bg) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -334,10 +331,7 @@ h3 {
 @supports not (backdrop-filter: blur(1px)) {
 
   .hdr,
-  .sheet,
-  .sheet-foot,
-  .cartbar,
-  dialog.modal-sheet {
+  .cartbar {
     background: var(--bg) !important;
   }
 }
@@ -926,9 +920,9 @@ h3 {
   max-height: 85dvh;
   overflow: auto;
   overscroll-behavior: contain;
-  background: var(--glass-sheet);
-  backdrop-filter: blur(30px);
-  -webkit-backdrop-filter: blur(30px);
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -8px 32px rgba(22, 24, 26, .12);
   border-radius: 28px 28px 0 0;
   padding: 12px 16px calc(24px + env(safe-area-inset-bottom));
 }
@@ -942,6 +936,8 @@ h3 {
     transform: translate(-50%, -50%);
     width: 560px;
     max-height: 92vh;
+    border: 1px solid var(--border);
+    box-shadow: 0 20px 56px rgba(22, 24, 26, .18);
     border-radius: 28px;
     padding: 20px 24px 24px;
   }
@@ -974,8 +970,8 @@ h3 {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
-  border-top: 1px solid rgba(22, 24, 26, .10);
-  background: var(--glass-sheet);
+  border-top: 1px solid var(--border);
+  background: var(--card);
 }
 
 .sheet-foot-price {
@@ -1030,11 +1026,11 @@ dialog.modal-sheet {
   overflow: auto;
   overscroll-behavior: contain;
   border: 0;
+  border-top: 1px solid var(--border);
   border-radius: 28px 28px 0 0;
   padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
-  background: var(--glass-sheet);
-  backdrop-filter: blur(30px);
-  -webkit-backdrop-filter: blur(30px);
+  background: var(--card);
+  box-shadow: 0 -8px 32px rgba(22, 24, 26, .12);
   color: var(--ink);
 }
 
@@ -1048,6 +1044,8 @@ dialog.modal-sheet::backdrop {
     width: 560px;
     max-width: calc(100vw - 32px);
     max-height: 92vh;
+    border: 1px solid var(--border);
+    box-shadow: 0 20px 56px rgba(22, 24, 26, .18);
     border-radius: 28px;
     padding: 20px 24px 24px;
   }
@@ -1137,6 +1135,15 @@ dialog.modal-sheet::backdrop {
   justify-content: center;
   gap: 6px;
   margin-top: 8px;
+}
+
+.gallery-dots .dot-pip {
+  background: rgba(22, 24, 26, .24);
+}
+
+.gallery-dots .dot-btn[aria-current="true"] .dot-pip {
+  width: 20px;
+  background: var(--ink);
 }
 
 .sizes {
@@ -1799,36 +1806,37 @@ footer.ft a:hover,
   }
 
   .room-layout {
-    position: relative;
-    display: block;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 20px 24px;
   }
 
   .room-logo-col {
-    position: absolute;
-    top: 50%;
-    right: 0;
-    transform: translateY(-50%);
-    width: 28%;
-    max-width: 300px;
-    z-index: 0;
-    pointer-events: none;
+    justify-content: flex-start;
+    width: auto;
+    max-width: 148px;
   }
 
   .room-logo-img {
-    width: 100%;
-    max-width: 280px;
-    max-height: 320px;
+    width: 140px;
+    max-width: 100%;
+    max-height: 148px;
   }
 
   .room-main {
-    position: relative;
-    z-index: 1;
-    width: 100%;
+    display: contents;
+  }
+
+  .room.has-banner .banner {
+    justify-self: start;
+    margin-bottom: 0;
   }
 
   .room.has-banner .grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 20px 16px;
+    grid-column: 1 / -1;
   }
 
   .room.has-banner .pname {
