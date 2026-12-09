@@ -627,13 +627,23 @@ h3 {
   display: block;
 }
 
+.slide-1 .slide-img {
+  object-position: center 6%;
+}
+
+.slide-2 .slide-img {
+  object-position: center 18%;
+}
+
 .slide-scrim {
   display: block;
   position: relative;
   z-index: 1;
   width: 100%;
-  background: linear-gradient(180deg, rgba(16, 20, 18, 0) 0%, rgba(16, 20, 18, .28) 42%, rgba(16, 20, 18, .8) 100%);
-  padding: 72px 0 80px;
+  background:
+    radial-gradient(ellipse 85% 95% at 15% 100%, rgba(12, 16, 14, .76) 0%, rgba(12, 16, 14, .42) 52%, rgba(12, 16, 14, 0) 100%),
+    linear-gradient(180deg, rgba(12, 16, 14, 0) 0%, rgba(12, 16, 14, .28) 38%, rgba(12, 16, 14, .82) 100%);
+  padding: 52px 0 60px;
 }
 
 .slide-inner {
@@ -657,21 +667,21 @@ h3 {
   letter-spacing: .12em;
   text-transform: uppercase;
   color: #F5C35A;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, .45);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .65), 0 2px 10px rgba(0, 0, 0, .45);
 }
 
 .slide-title {
   font: 600 clamp(26px, 4.4vw, 46px)/1.08 var(--font-head);
   letter-spacing: -.015em;
   color: #fff;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, .4);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .55), 0 3px 16px rgba(0, 0, 0, .45);
 }
 
 .slide-subtitle {
   font-size: 15px;
   line-height: 1.4;
   color: rgba(255, 255, 255, 0.92);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .6), 0 2px 10px rgba(0, 0, 0, .4);
 }
 
 .hero-cta {
@@ -722,6 +732,40 @@ h3 {
     aspect-ratio: 1 / 1;
     max-height: 520px;
   }
+
+  .slide-0 .slide-img {
+    object-position: center 12%;
+  }
+
+  .slide-1 .slide-img {
+    object-position: center 10%;
+  }
+
+  .slide-2 .slide-img {
+    object-position: center 38%;
+  }
+
+  .slide-scrim {
+    padding: 40px 0 56px;
+  }
+
+  .slide-content {
+    gap: 4px;
+  }
+
+  .slide-title {
+    font-size: 24px;
+  }
+
+  .slide-subtitle {
+    font-size: 13px;
+  }
+
+  .hero-cta {
+    margin-top: 4px;
+    padding: 0 18px;
+    font-size: 13px;
+  }
 }
 
 @media (min-width: 900px) {
@@ -731,6 +775,10 @@ h3 {
 
   .skel-hero {
     height: clamp(420px, 42vw, 560px);
+  }
+
+  .slide-scrim {
+    padding: 64px 0 64px;
   }
 
   .slide-inner {
