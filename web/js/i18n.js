@@ -187,7 +187,11 @@
       retry: '重试',
       home: '返回商店',
       back: '返回',
-      refresh: '刷新'
+      refresh: '刷新',
+      browse_merch: '浏览周边',
+      remove_item: '移除商品',
+      qty_dec: '减少数量',
+      qty_inc: '增加数量'
     },
     en: {
       brand: 'CSV Music',
@@ -355,7 +359,11 @@
       retry: 'Retry',
       home: 'Back to shop',
       back: 'Back',
-      refresh: 'Refresh'
+      refresh: 'Refresh',
+      browse_merch: 'Browse merch',
+      remove_item: 'Remove item',
+      qty_dec: 'Decrease quantity',
+      qty_inc: 'Increase quantity'
     }
   };
 

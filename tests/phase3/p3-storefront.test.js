@@ -1297,3 +1297,184 @@ test('Product popup preserves .sheet-body scrollTop and tapped control focus, an
     globalThis.fetch = prevFetch;
   }
 });
+
+test('Polish pass: Cart stepper/thumbnail/browse CTA, semantic status chips, danger-zone separation, and icon-btn/text-link-btn', async () => {
+  const doc = createDomShim();
+  const cat = makeSampleCatalogue({
+    skus: [
+      {
+        sku_id: 'SG-TEE-M',
+        item_id: 'SG-TEE',
+        collection_id: 'shiguang',
+        name_zh: '时光 T 恤',
+        name_en: 'Time Tee',
+        variant_label: 'M',
+        price_sen: 4500,
+        available: 2,
+        sellable: true,
+        images: [{ url: '/photos/TEE-1200.jpg', alt_zh: 'T恤', alt_en: 'Tee' }],
+        size_guide_key: 'tee_unisex'
+      }
+    ],
+    size_guides: {
+      tee_unisex: [{ size: 'M', chest_cm: '104', length_cm: '70', notes_zh: '', notes_en: '' }]
+    }
+  });
+
+  // 1) Cart sheet renders thumbnail, .step.step-sm stepper, .icon-btn close/remove, and empty-cart Browse merch CTA
+  const cartTree = Render.renderCartSheet(doc, {
+    lang: 'en',
+    catalogue: cat,
+    cart: [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }]
+  });
+  assert.ok(cartTree.findOne((n) => n.className === 'cart-thumb' && n.findOne((p) => p.tagName === 'picture')));
+  assert.ok(cartTree.findOne((n) => n.className === 'step step-sm'));
+  assert.ok(cartTree.findOne((n) => n.attrs['data-action'] === 'cart-qty' && n.attrs['data-delta'] === '-1'));
+  assert.ok(cartTree.findOne((n) => n.attrs['data-action'] === 'cart-qty' && n.attrs['data-delta'] === '1' && !n.disabled));
+  assert.ok(cartTree.findOne((n) => n.attrs['data-action'] === 'remove-cart-line' && n.className.includes('icon-btn')));
+  assert.ok(cartTree.findOne((n) => n.attrs['data-action'] === 'close-overlay' && n.className === 'icon-btn'));
+
+  const emptyCartTree = Render.renderCartSheet(doc, { lang: 'en', catalogue: cat, cart: [] });
+  const browseBtn = emptyCartTree.findOne((n) => n.className.split(/\s+/).includes('btn') && n.attrs['data-action'] === 'close-overlay');
+  assert.ok(browseBtn);
+  assert.equal(browseBtn.textContent, 'Browse merch');
+
+  // 2) Product sheet uses .icon-btn for close and .text-link-btn for Size guide (no .copy-btn overload)
+  const teeItem = State.groupCatalogueItems(cat)[0];
+  const prodTree = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: 'SG-TEE-M', qty: 1 } }, teeItem);
+  assert.ok(prodTree.findOne((n) => n.attrs['data-action'] === 'toggle-size-guide' && n.className === 'text-link-btn'));
+  assert.ok(prodTree.findOne((n) => n.attrs['data-action'] === 'close-overlay' && n.className === 'icon-btn'));
+  assert.equal(prodTree.findOne((n) => n.className.includes('copy-btn')), null);
+
+  // 3) Semantic .status-chip variants + .order-danger-zone separation across all 10 display states
+  const expectedVariants = {
+    paid: 'ok',
+    ready_for_pickup: 'ok',
+    collected: 'ok',
+    refunded: 'ok',
+    awaiting_payment: 'warn',
+    awaiting_verification: 'warn',
+    needs_new_slot: 'warn',
+    refund_pending: 'warn',
+    expired: 'err',
+    cancelled: 'muted'
+  };
+  for (const ds of State.ALL_DISPLAY_STATES) {
+    const orderTree = Render.renderOrder(doc, {
+      lang: 'en',
+      catalogue: cat,
+      order: {
+        order_id: 'ORD-1',
+        display_state: ds,
+        total_sen: 4500,
+        lines: [],
+        can: { cancel: ds === 'awaiting_payment', request_cancel: ds === 'awaiting_verification', reschedule: true }
+      },
+      orderToken: 'TOK',
+      cart: []
+    });
+    const chip = orderTree.findOne((n) => n.className.split(/\s+/).includes('status-chip'));
+    assert.ok(chip, `Missing status-chip for ${ds}`);
+    assert.ok(chip.className.split(/\s+/).includes(expectedVariants[ds]), `${ds} must have variant ${expectedVariants[ds]}`);
+    assert.ok(chip.findOne((s) => s.tagName === 'svg'), `${ds} status-chip must render an icon`);
+
+    const dangerZone = orderTree.findOne((n) => n.className === 'order-danger-zone');
+    if (ds === 'awaiting_payment' || ds === 'awaiting_verification') {
+      assert.ok(dangerZone, `${ds} must render .order-danger-zone`);
+      assert.ok(dangerZone.findOne((b) => b.className.includes('danger-subtle')));
+    } else {
+      assert.equal(dangerZone, null);
+    }
+  }
+
+  // 4) Interactive cart-qty in app.js: increment, cap at available, decrement back to 1, and remove at 0
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  try {
+    const domShim = createDomShim();
+    const appEl = domShim.createElement('div');
+    appEl.id = 'app';
+    const overlayEl = domShim.createElement('div');
+    overlayEl.id = 'overlay';
+    overlayEl.querySelector = (sel) => {
+      if (sel === '[role="dialog"]') return overlayEl.findOne((n) => n.attrs.role === 'dialog');
+      if (sel === '.sheet-body') return overlayEl.findOne((n) => String(n.className || '').split(/\s+/).includes('sheet-body'));
+      return null;
+    };
+    overlayEl.querySelectorAll = (sel) => {
+      if (sel === '[data-action]') return overlayEl.findAll((n) => Boolean(n.attrs && n.attrs['data-action']));
+      return [];
+    };
+    const toastEl = domShim.createElement('div');
+    toastEl.id = 'toast-region';
+    const docListeners = {};
+    const store = new Map();
+    store.set('csv_cart_v1', JSON.stringify([{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }]));
+    const fakeDoc = Object.assign(domShim, {
+      activeElement: null,
+      hidden: false,
+      documentElement: { lang: 'en' },
+      getElementById: (id) => (id === 'app' ? appEl : id === 'overlay' ? overlayEl : id === 'toast-region' ? toastEl : null),
+      querySelector: (sel) => (sel === 'meta[name="csv-api-url"]' ? { getAttribute: () => 'https://script.google.com/macros/s/AKfycbTest12345/exec' } : null),
+      querySelectorAll: () => [],
+      addEventListener: (ev, fn) => { docListeners[ev] = fn; }
+    });
+    const fakeWin = {
+      document: fakeDoc,
+      location: { pathname: '/', search: '', hash: '' },
+      history: { pushState: () => {}, replaceState: () => {} },
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k)
+      },
+      addEventListener: () => {},
+      scrollTo: () => {},
+      CSVStore: { Config: require('../../web/js/config.js'), I18n, State, Api: require('../../web/js/api.js'), Render }
+    };
+    globalThis.document = fakeDoc;
+    globalThis.window = fakeWin;
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true, data: cat })
+    });
+
+    delete require.cache[require.resolve('../../web/js/app.js')];
+    require('../../web/js/app.js');
+    await new Promise((r) => setTimeout(r, 15));
+
+    const clickBtn = (targetBtn) => docListeners.click({
+      target: {
+        closest: (sel) => (sel === '[data-action]' ? targetBtn : null)
+      }
+    });
+
+    await clickBtn(appEl.findOne((n) => n.attrs['data-action'] === 'open-cart'));
+    let plusBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'cart-qty' && n.attrs['data-delta'] === '1');
+    await clickBtn(plusBtn);
+    assert.equal(JSON.parse(store.get('csv_cart_v1'))[0].qty, 2);
+
+    // At available === 2, + button is disabled and further +1 does not exceed stock
+    plusBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'cart-qty' && n.attrs['data-delta'] === '1');
+    assert.equal(Boolean(plusBtn.disabled), true);
+    await clickBtn(plusBtn);
+    assert.equal(JSON.parse(store.get('csv_cart_v1'))[0].qty, 2);
+
+    // Decrement 2 -> 1 -> 0 removes line and shows empty cart CTA
+    let minusBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'cart-qty' && n.attrs['data-delta'] === '-1');
+    await clickBtn(minusBtn);
+    assert.equal(JSON.parse(store.get('csv_cart_v1'))[0].qty, 1);
+
+    minusBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'cart-qty' && n.attrs['data-delta'] === '-1');
+    await clickBtn(minusBtn);
+    assert.deepEqual(JSON.parse(store.get('csv_cart_v1')), []);
+    assert.ok(overlayEl.findOne((n) => n.className.includes('cart-empty')));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+    delete require.cache[require.resolve('../../web/js/app.js')];
+  }
+});

@@ -154,6 +154,40 @@
         var mFlap = doc.createElementNS(SVG_NS, 'path');
         mFlap.setAttribute('d', 'M3 7l9 6 9-6');
         svg.appendChild(mRect); svg.appendChild(mFlap);
+      } else if (name === 'status-ok') {
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('focusable', 'false');
+        var okPath = doc.createElementNS(SVG_NS, 'path');
+        okPath.setAttribute('d', 'M5 13l4 4L19 7');
+        svg.appendChild(okPath);
+      } else if (name === 'status-warn') {
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('focusable', 'false');
+        var wCirc = doc.createElementNS(SVG_NS, 'circle');
+        wCirc.setAttribute('cx', '12'); wCirc.setAttribute('cy', '12'); wCirc.setAttribute('r', '9');
+        var wHands = doc.createElementNS(SVG_NS, 'path');
+        wHands.setAttribute('d', 'M12 7v5l3 2');
+        svg.appendChild(wCirc); svg.appendChild(wHands);
+      } else if (name === 'status-err') {
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('focusable', 'false');
+        var eCirc = doc.createElementNS(SVG_NS, 'circle');
+        eCirc.setAttribute('cx', '12'); eCirc.setAttribute('cy', '12'); eCirc.setAttribute('r', '9');
+        var eLine = doc.createElementNS(SVG_NS, 'path');
+        eLine.setAttribute('d', 'M12 8v4M12 16h.01');
+        svg.appendChild(eCirc); svg.appendChild(eLine);
+      } else if (name === 'status-muted') {
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('focusable', 'false');
+        var xCirc = doc.createElementNS(SVG_NS, 'circle');
+        xCirc.setAttribute('cx', '12'); xCirc.setAttribute('cy', '12'); xCirc.setAttribute('r', '9');
+        var xLine = doc.createElementNS(SVG_NS, 'path');
+        xLine.setAttribute('d', 'M9 9l6 6M15 9l-6 6');
+        svg.appendChild(xCirc); svg.appendChild(xLine);
       } else {
         svg.setAttribute('width', '22');
         svg.setAttribute('height', '22');
@@ -536,6 +570,32 @@
     );
   }
 
+  function renderStatusChip(d, lang, displayState, sheetText) {
+    var ds = String(displayState || '');
+    var label = State.ALL_DISPLAY_STATES.indexOf(ds) !== -1
+      ? I18n.t(lang, 'o_' + ds, null, sheetText)
+      : ds;
+    var variant = '';
+    var iconName = '';
+    if (ds === 'paid' || ds === 'ready_for_pickup' || ds === 'collected' || ds === 'refunded') {
+      variant = ' ok';
+      iconName = 'status-ok';
+    } else if (ds === 'awaiting_payment' || ds === 'awaiting_verification' || ds === 'needs_new_slot' || ds === 'refund_pending') {
+      variant = ' warn';
+      iconName = 'status-warn';
+    } else if (ds === 'expired') {
+      variant = ' err';
+      iconName = 'status-err';
+    } else if (ds === 'cancelled') {
+      variant = ' muted';
+      iconName = 'status-muted';
+    }
+    return d.el('span', { className: 'status-chip' + variant },
+      iconName ? d.svgIcon(iconName) : null,
+      d.el('span', { text: label })
+    );
+  }
+
   function renderMenuDrawer(doc, state) {
     var d = createDomHelper(doc);
     var lang = state.lang;
@@ -546,7 +606,7 @@
       d.el('nav', { className: 'menu-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': I18n.t(lang, 'menu', null, text) },
         d.el('div', { className: 'row between' },
           d.el('h2', { text: I18n.t(lang, 'menu', null, text) }),
-          d.el('button', { className: 'copy-btn', type: 'button', 'data-action': 'close-overlay' }, I18n.t(lang, 'close', null, text))
+          d.el('button', { className: 'icon-btn', type: 'button', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
         ),
         d.el('a', { className: 'menu-item', href: '/', 'data-nav': '/' }, I18n.t(lang, 'shop', null, text)),
         d.el('a', { className: 'menu-item', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, text)),
@@ -894,7 +954,7 @@
           sgRows
             ? d.el('button', {
                 type: 'button',
-                className: 'copy-btn',
+                className: 'text-link-btn',
                 'data-action': 'toggle-size-guide',
                 'aria-expanded': sheet.showSizeGuide ? 'true' : 'false'
               }, I18n.t(lang, 'size_guide', null, text))
@@ -969,7 +1029,7 @@
           d.el('div', { className: 'grab' }),
           d.el('div', { className: 'row between' },
             d.el('h2', { text: localizedName(item, lang) }),
-            d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
+            d.el('button', { type: 'button', className: 'icon-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
           )
         ),
         d.el('div', { className: 'sheet-body stack' },
@@ -981,9 +1041,9 @@
           d.el('div', { className: 'row between' },
             d.el('b', { text: I18n.t(lang, 'qty', null, text) }),
             d.el('div', { className: 'step' },
-              d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '-1', 'aria-label': 'Decrease quantity' }, '−'),
+              d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '-1', 'aria-label': I18n.t(lang, 'qty_dec', null, text) }, '−'),
               d.el('b', { text: String(qty) }),
-              d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '1', 'aria-label': 'Increase quantity' }, '+')
+              d.el('button', { type: 'button', 'data-action': 'product-qty', 'data-delta': '1', 'aria-label': I18n.t(lang, 'qty_inc', null, text) }, '+')
             )
           ),
           sheet.msg ? d.el('div', { className: 'notice warn', role: 'status', text: sheet.msg }) : null
@@ -1010,8 +1070,20 @@
     var cat = state.catalogue || { skus: [], text: {} };
     var text = cat.text || {};
     var skusById = {};
+    var itemImageByItemId = {};
     var skus = Array.isArray(cat.skus) ? cat.skus : [];
-    for (var i = 0; i < skus.length; i++) skusById[skus[i].sku_id] = skus[i];
+    for (var i = 0; i < skus.length; i++) {
+      var s = skus[i];
+      skusById[s.sku_id] = s;
+      if (s.item_id && !itemImageByItemId[s.item_id] && Array.isArray(s.images)) {
+        for (var j = 0; j < s.images.length; j++) {
+          if (s.images[j] && State.isSafePhotoPath(s.images[j].url)) {
+            itemImageByItemId[s.item_id] = s.images[j];
+            break;
+          }
+        }
+      }
+    }
 
     var hasStockWarning = false;
     var lines = (state.cart || []).map(function (line, idx) {
@@ -1021,14 +1093,59 @@
       if (sku && (!sku.sellable || line.qty > avail)) hasStockWarning = true;
       var title = sku ? localizedName(sku, lang) : (line.name_zh || line.sku_id);
       if (sku) title += formatVariantSuffix(sku.variant_label);
-      return d.el('div', { className: 'card row between' },
-        d.el('div', null,
-          d.el('b', { text: title }),
-          d.el('div', { className: 'muted small', text: I18n.formatRM(unitSen) + ' × ' + line.qty })
-        ),
-        d.el('div', { className: 'row' },
-          d.el('b', { text: I18n.formatRM(unitSen * line.qty) }),
-          d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'remove-cart-line', 'data-index': String(idx), 'aria-label': 'Remove' }, '✕')
+      var firstImg = null;
+      if (sku && Array.isArray(sku.images)) {
+        for (var k = 0; k < sku.images.length; k++) {
+          if (sku.images[k] && State.isSafePhotoPath(sku.images[k].url)) {
+            firstImg = sku.images[k];
+            break;
+          }
+        }
+      }
+      if (!firstImg && sku && sku.item_id && itemImageByItemId[sku.item_id]) {
+        firstImg = itemImageByItemId[sku.item_id];
+      }
+      var thumbMedia = firstImg
+        ? d.pictureEl(firstImg.url, lang === 'zh' ? (firstImg.alt_zh || title) : (firstImg.alt_en || title))
+        : null;
+
+      return d.el('div', { className: 'card cart-line' },
+        d.el('div', { className: 'cart-thumb' }, thumbMedia || (title ? title.charAt(0) : '•')),
+        d.el('div', { className: 'cart-line-body' },
+          d.el('div', { className: 'row between cart-line-top' },
+            d.el('div', { className: 'cart-line-info' },
+              d.el('b', { text: title }),
+              d.el('div', { className: 'muted small', text: I18n.formatRM(unitSen) })
+            ),
+            d.el('button', {
+              type: 'button',
+              className: 'icon-btn icon-btn-sm icon-btn-danger',
+              'data-action': 'remove-cart-line',
+              'data-index': String(idx),
+              'aria-label': I18n.t(lang, 'remove_item', null, text)
+            }, '✕')
+          ),
+          d.el('div', { className: 'row between cart-line-foot' },
+            d.el('div', { className: 'step step-sm' },
+              d.el('button', {
+                type: 'button',
+                'data-action': 'cart-qty',
+                'data-index': String(idx),
+                'data-delta': '-1',
+                'aria-label': I18n.t(lang, 'qty_dec', null, text)
+              }, '−'),
+              d.el('b', { text: String(line.qty) }),
+              d.el('button', {
+                type: 'button',
+                disabled: Boolean(sku && (!sku.sellable || line.qty >= avail)),
+                'data-action': 'cart-qty',
+                'data-index': String(idx),
+                'data-delta': '1',
+                'aria-label': I18n.t(lang, 'qty_inc', null, text)
+              }, '+')
+            ),
+            d.el('b', { className: 'cart-line-sub', text: I18n.formatRM(unitSen * line.qty) })
+          )
         )
       );
     });
@@ -1039,7 +1156,7 @@
         d.el('div', { className: 'grab' }),
         d.el('div', { className: 'row between' },
           d.el('h2', { text: I18n.t(lang, 'cart', null, text) }),
-          d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
+          d.el('button', { type: 'button', className: 'icon-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
         ),
         lines.length > 0
           ? d.el('div', { className: 'stack' },
@@ -1052,7 +1169,10 @@
               d.el('div', { className: 'muted small', text: (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'pickup_bar', null, text) }),
               d.el('button', { type: 'button', className: 'btn block', 'data-action': 'go-checkout' }, I18n.t(lang, 'checkout', null, text))
             )
-          : d.el('p', { className: 'muted', text: I18n.t(lang, 'empty_cart', null, text) + ' — ' + I18n.t(lang, 'empty_cart_sub', null, text) })
+          : d.el('div', { className: 'cart-empty stack' },
+              d.el('p', { className: 'muted', text: I18n.t(lang, 'empty_cart', null, text) + ' — ' + I18n.t(lang, 'empty_cart_sub', null, text) }),
+              d.el('button', { type: 'button', className: 'btn block', 'data-action': 'close-overlay' }, I18n.t(lang, 'browse_merch', null, text))
+            )
       )
     );
   }
@@ -1393,7 +1513,7 @@
       modalNode = d.el('dialog', { className: 'modal-sheet stack', open: true, 'aria-modal': 'true', 'aria-label': I18n.t(lang, 'reschedule', null, text) },
         d.el('div', { className: 'row between' },
           d.el('h2', { text: I18n.t(lang, 'reschedule', null, text) }),
-          d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'close-order-modal' }, I18n.t(lang, 'close', null, text))
+          d.el('button', { type: 'button', className: 'icon-btn', 'data-action': 'close-order-modal', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
         ),
         renderSlotButtons(doc, slots, state.rescheduleSlotId, lang, text),
         d.el('button', {
@@ -1420,7 +1540,7 @@
       d.el('main', { className: 'flow-wrap stack' },
         d.el('div', { className: 'row between' },
           d.el('h1', { className: 'mono order-heading', text: o.order_id }),
-          d.el('span', { className: 'status-chip', text: I18n.t(lang, 'o_' + o.display_state, null, text) })
+          renderStatusChip(d, lang, o.display_state, text)
         ),
         state.orderActionError ? renderErrorBanner(doc, lang, state.orderActionError, null, text) : null,
         pickupNode,
@@ -1445,11 +1565,15 @@
         actions.reschedule
           ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'open-reschedule' }, I18n.t(lang, 'reschedule', null, text))
           : null,
-        actions.cancel
-          ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'open-cancel' }, I18n.t(lang, 'cancel_order', null, text))
-          : null,
-        actions.requestCancel
-          ? d.el('button', { type: 'button', className: 'btn alt block', 'data-action': 'open-request-cancel' }, I18n.t(lang, 'request_cancel', null, text))
+        (actions.cancel || actions.requestCancel)
+          ? d.el('div', { className: 'order-danger-zone' },
+              actions.cancel
+                ? d.el('button', { type: 'button', className: 'btn danger-subtle block', 'data-action': 'open-cancel' }, I18n.t(lang, 'cancel_order', null, text))
+                : null,
+              actions.requestCancel
+                ? d.el('button', { type: 'button', className: 'btn danger-subtle block', 'data-action': 'open-request-cancel' }, I18n.t(lang, 'request_cancel', null, text))
+                : null
+            )
           : null,
         d.el('div', { className: 'small muted', text: (text.policy && text.policy[lang]) || I18n.t(lang, 'refund_text', null, text) }),
         modalNode
@@ -1476,7 +1600,7 @@
         return d.el('div', { className: 'recent-order-row stack-sm', 'data-order-id': item.order_id },
           d.el('div', { className: 'recent-order-head' },
             d.el('b', { className: 'mono', text: item.order_id }),
-            d.el('span', { className: 'status-chip', text: statusLabel })
+            renderStatusChip(d, lang, item.status, text)
           ),
           d.el('div', { className: 'recent-order-meta small muted' },
             item.total_rm ? d.el('span', { text: 'RM ' + item.total_rm }) : null,

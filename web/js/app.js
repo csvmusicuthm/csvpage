@@ -773,6 +773,30 @@
       else state.cart.push({ sku_id: sku.sku_id, qty: state.productSheet.qty, unit_price_sen: sku.price_sen });
       saveCart();
       closeOverlays();
+    } else if (act === 'cart-qty') {
+      var qIdx = Number(btn.getAttribute('data-index'));
+      var qDelta = Number(btn.getAttribute('data-delta')) || 0;
+      if (qIdx >= 0 && qIdx < state.cart.length && qDelta !== 0) {
+        var nextQty = (Number(state.cart[qIdx].qty) || 1) + qDelta;
+        if (nextQty <= 0) {
+          state.cart.splice(qIdx, 1);
+          saveCart();
+          render();
+          return;
+        }
+        if (qDelta > 0) {
+          var qSkus = (state.catalogue && Array.isArray(state.catalogue.skus)) ? state.catalogue.skus : [];
+          var qSku = qSkus.find(function (s) { return s.sku_id === state.cart[qIdx].sku_id; });
+          if (qSku && (!qSku.sellable || nextQty > Number(qSku.available))) {
+            showToast(I18n.t(state.lang, 'e_UNAVAILABLE', null, state.catalogue && state.catalogue.text));
+            render();
+            return;
+          }
+        }
+        state.cart[qIdx].qty = nextQty;
+        saveCart();
+        render({ focusControl: { action: 'cart-qty', index: String(qIdx), delta: String(qDelta) } });
+      }
     } else if (act === 'remove-cart-line') {
       var idx = Number(btn.getAttribute('data-index'));
       if (idx >= 0) {
