@@ -468,7 +468,15 @@
         ),
         d.el('div', { className: 'hdr-actions' },
           d.el('a', { className: 'hdr-link', href: '/find', 'data-nav': '/find' }, I18n.t(lang, 'find_order', null, sheetText)),
-          d.el('button', { className: 'ib', type: 'button', 'data-action': 'toggle-lang', 'aria-label': 'Language' }, '中/EN'),
+          d.el('button', {
+            className: 'ib lang-toggle',
+            type: 'button',
+            'data-action': 'toggle-lang',
+            'aria-label': I18n.t(lang, 'switch_lang', null, sheetText)
+          },
+            d.el('span', { className: 'lang-opt' + (lang === 'zh' ? ' is-active' : ''), text: '中' }),
+            d.el('span', { className: 'lang-opt' + (lang === 'en' ? ' is-active' : ''), text: 'EN' })
+          ),
           d.el('button', { className: 'ib', type: 'button', 'data-action': 'open-cart', 'aria-label': I18n.t(lang, 'cart', null, sheetText) },
             d.svgIcon('bag'),
             count > 0 ? d.el('span', { className: 'badge', text: String(count) }) : null
@@ -570,6 +578,30 @@
     );
   }
 
+  function renderFlowSteps(d, lang, activeStep, sheetText) {
+    var steps = [
+      { num: 1, key: 'step_details' },
+      { num: 2, key: 'step_pay' },
+      { num: 3, key: 'step_order' }
+    ];
+    return d.el('nav', { className: 'flow-steps', 'aria-label': I18n.t(lang, 'steps_label', null, sheetText) },
+      d.el('ol', { className: 'flow-steps-list' },
+        steps.map(function (st) {
+          var isDone = st.num < activeStep;
+          var isActive = st.num === activeStep;
+          var cls = 'flow-step' + (isActive ? ' is-active' : '') + (isDone ? ' is-done' : '');
+          return d.el('li', {
+            className: cls,
+            'aria-current': isActive ? 'step' : null
+          },
+            d.el('span', { className: 'flow-step-num', 'aria-hidden': 'true', text: isDone ? '✓' : String(st.num) }),
+            d.el('span', { className: 'flow-step-label', text: I18n.t(lang, st.key, null, sheetText) })
+          );
+        })
+      )
+    );
+  }
+
   function renderStatusChip(d, lang, displayState, sheetText) {
     var ds = String(displayState || '');
     var label = State.ALL_DISPLAY_STATES.indexOf(ds) !== -1
@@ -620,21 +652,36 @@
 
   function renderShopSkeleton(doc, state) {
     var d = createDomHelper(doc);
+    var lang = state.lang;
+    var text = (state.catalogue && state.catalogue.text) || {};
+    var pickupText = (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'pickup_bar', null, text);
     var tiles = [];
     for (var i = 0; i < 4; i++) {
       tiles.push(d.el('div', { className: 'stack-sm' },
         d.el('div', { className: 'skel skel-tile' }),
-        d.el('div', { className: 'skel skel-bar' })
+        d.el('div', { className: 'skel skel-bar' }),
+        d.el('div', { className: 'skel skel-bar-sm' })
       ));
     }
     return d.el('div', null,
       renderHeader(doc, state),
-      d.el('main', { className: 'wrap stack', 'aria-busy': 'true' },
-        d.el('div', { className: 'skel skel-bar' }),
+      d.el('div', { className: 'pickupbar', text: pickupText }),
+      d.el('div', { className: 'skel skel-hero', 'aria-hidden': 'true' }),
+      d.el('main', { className: 'wrap stack skel-room', 'aria-busy': 'true' },
+        d.el('div', { className: 'skel skel-banner' }),
         d.el('div', { className: 'grid' }, tiles)
       ),
       renderFooter(doc, state)
     );
+  }
+
+  function formatItemPrice(item, lang, sheetText) {
+    if (!item || item.minPriceSen <= 0) return '—';
+    var base = I18n.formatRM(item.minPriceSen);
+    if (typeof item.maxPriceSen === 'number' && item.maxPriceSen > item.minPriceSen) {
+      return I18n.t(lang, 'price_from', { p: base }, sheetText);
+    }
+    return base;
   }
 
   function renderProductTile(doc, item, state) {
@@ -665,7 +712,7 @@
         media || (title ? title.charAt(0) : '•')
       ),
       d.el('div', { className: 'pname', text: title }),
-      d.el('div', { className: 'price', text: item.minPriceSen > 0 ? I18n.formatRM(item.minPriceSen) : '—' })
+      d.el('div', { className: 'price', text: formatItemPrice(item, lang, text) })
     );
   }
 
@@ -694,13 +741,16 @@
 
     var heroSlides = State.buildHeroSlides(cat, state.heroSlides);
     var carouselSection = null;
+    var hasVisibleH1 = false;
     if (heroSlides.length > 0) {
       var activeSlide = Math.max(0, Math.min(state.carouselIndex || 0, heroSlides.length - 1));
       var slides = heroSlides.map(function (s, idx) {
         if (s.kind === 'local') {
           var localAlt = String((lang === 'zh' ? (s.alt_zh || s.alt_en) : (s.alt_en || s.alt_zh)) || '').trim();
+          var localEyebrow = String((lang === 'zh' ? (s.eyebrow_zh || s.eyebrow_en) : (s.eyebrow_en || s.eyebrow_zh)) || '').trim();
           var localTitle = String((lang === 'zh' ? (s.title_zh || s.title_en) : (s.title_en || s.title_zh)) || '').trim();
           var localSub = String((lang === 'zh' ? (s.subtitle_zh || s.subtitle_en) : (s.subtitle_en || s.subtitle_zh)) || '').trim();
+          var localCta = String((lang === 'zh' ? (s.cta_zh || s.cta_en) : (s.cta_en || s.cta_zh)) || '').trim();
           var localImgNode = d.el('img', {
             className: 'slide-img',
             src: s.img,
@@ -716,12 +766,30 @@
               )
             : localImgNode;
           var capTag = s.item_id ? 'span' : 'div';
-          var localCaption = (localTitle || localSub)
+          var useH1 = idx === 0 && localTitle && !s.item_id && !hasVisibleH1;
+          if (useH1) hasVisibleH1 = true;
+          var ctaNode = null;
+          if (localCta) {
+            if (!s.item_id && s.href) {
+              ctaNode = d.el('a', { className: 'hero-cta', href: s.href, 'data-action': 'scroll-anchor' },
+                d.el('span', { text: localCta }),
+                d.el('span', { className: 'hero-cta-arrow', 'aria-hidden': 'true', text: '→' })
+              );
+            } else if (s.item_id) {
+              ctaNode = d.el('span', { className: 'hero-cta' },
+                d.el('span', { text: localCta }),
+                d.el('span', { className: 'hero-cta-arrow', 'aria-hidden': 'true', text: '→' })
+              );
+            }
+          }
+          var localCaption = (localEyebrow || localTitle || localSub || ctaNode)
             ? d.el(capTag, { className: 'slide-scrim' },
                 d.el(capTag, { className: 'slide-inner' },
                   d.el(capTag, { className: 'slide-content' },
-                    localTitle ? d.el('span', { className: 'slide-title', text: localTitle }) : null,
-                    localSub ? d.el('span', { className: 'slide-subtitle', text: localSub }) : null
+                    localEyebrow ? d.el('span', { className: 'slide-eyebrow', text: localEyebrow }) : null,
+                    localTitle ? d.el(useH1 ? 'h1' : 'span', { className: 'slide-title', text: localTitle }) : null,
+                    localSub ? d.el('span', { className: 'slide-subtitle', text: localSub }) : null,
+                    ctaNode
                   )
                 )
               )
@@ -767,7 +835,7 @@
             d.el('span', { className: 'slide-inner' },
               d.el('span', { className: 'slide-content' },
                 d.el('span', { className: 'slide-title', text: pTitle }),
-                d.el('span', { className: 'slide-subtitle', text: I18n.formatRM(it.minPriceSen) })
+                d.el('span', { className: 'slide-subtitle', text: formatItemPrice(it, lang, text) })
               )
             )
           )
@@ -857,7 +925,7 @@
               d.el('div', { className: 'room-layout' },
                 logoNode,
                 d.el('div', { className: 'room-main' },
-                  d.el('div', { className: 'banner', text: colTitle }),
+                  d.el('h2', { className: 'banner', text: colTitle }),
                   d.el('div', { className: 'grid' }, colItems.map(function (it) { return renderProductTile(doc, it, state); }))
                 )
               )
@@ -867,7 +935,7 @@
       } else {
         rooms.push(d.el('section', { className: roomCls, id: 'col-' + col.collection_id },
           d.el('div', { className: 'wrap' },
-            d.el('div', { className: 'banner', text: localizedName(col, lang) }),
+            d.el('h2', { className: 'banner', text: localizedName(col, lang) }),
             d.el('div', { className: 'grid' }, colItems.map(function (it) { return renderProductTile(doc, it, state); }))
           )
         ));
@@ -895,6 +963,7 @@
       topAnn,
       state.catalogueError ? d.el('div', { className: 'wrap' }, renderErrorBanner(doc, lang, state.catalogueError, null, text)) : null,
       shopBanner,
+      !hasVisibleH1 ? d.el('h1', { className: 'sr-only', text: I18n.t(lang, 'brand', null, text) + ' · ' + I18n.t(lang, 'shop', null, text) }) : null,
       carouselSection,
       rooms.length > 0 ? rooms : d.el('div', { className: 'wrap muted', text: I18n.t(lang, 'no_items', null, text) }),
       stickyBar,
@@ -937,7 +1006,7 @@
               'data-action': 'gallery-dot',
               'data-index': String(idx),
               'aria-current': idx === gIdx ? 'true' : 'false',
-              'aria-label': 'Image ' + (idx + 1)
+              'aria-label': I18n.t(lang, 'gallery_image', { n: idx + 1 }, text)
             }, d.el('span', { className: 'dot-pip' }));
           })
         )
@@ -1234,7 +1303,10 @@
     return d.el('div', null,
       renderHeader(doc, state),
       d.el('main', { className: 'flow-wrap stack' },
-        d.el('div', { className: 'muted small', text: '1 / 3' }),
+        d.el('div', { className: 'faq-page-back' },
+          d.el('a', { className: 'back-link', href: '/', 'data-nav': '/' }, '← ' + I18n.t(lang, 'home', null, text))
+        ),
+        renderFlowSteps(d, lang, 1, text),
         d.el('h1', { text: I18n.t(lang, 'checkout', null, text) }),
         e._top ? renderErrorBanner(doc, lang, e._code || 'INVALID_INPUT', e._top, text) : null,
         state.checkoutStatus === 'checking'
@@ -1357,63 +1429,65 @@
     return d.el('div', null,
       renderHeader(doc, state),
       d.el('main', { className: 'flow-wrap stack' },
-        d.el('div', { className: 'muted small', text: '2 / 3' }),
+        renderFlowSteps(d, lang, 2, text),
         d.el('h1', { text: I18n.t(lang, 'pay_title', null, text) }),
-        // 1-2: Exact amount + Copy, Reference (order_id) + Copy
-        d.el('div', { className: 'card stack' },
-          d.el('div', { className: 'muted', text: I18n.t(lang, 'pay_exact', null, text) }),
-          d.el('div', { className: 'row between' },
-            d.el('div', { className: 'amount', text: I18n.formatRM(dueSen) }),
-            d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': dueRm }, I18n.t(lang, 'copy', null, text))
-          ),
-          d.el('div', { className: 'muted', text: I18n.t(lang, 'pay_ref', null, text) }),
-          d.el('div', { className: 'row between' },
-            d.el('b', { className: 'mono ref-code', text: pay.reference || order.order_id }),
-            d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': pay.reference || order.order_id }, I18n.t(lang, 'copy', null, text))
-          )
-        ),
-        // 3-6: QR + "no amount" note + recipient + Save QR
-        d.el('div', { className: 'card stack center-text' },
-          d.el('div', { className: 'qr-box' },
-            qrValid
-              ? d.el('img', { src: pay.qr_data_url, alt: 'DuitNow QR' })
-              : d.el('span', { text: I18n.t(lang, 'qr_unavailable', null, text) })
-          ),
-          d.el('div', { className: 'notice info', text: I18n.t(lang, 'pay_noamt', null, text) }),
-          d.el('div', null,
-            d.el('span', { className: 'muted', text: I18n.t(lang, 'pay_to', null, text) + ' ' }),
-            d.el('b', { text: pay.recipient_name || '' })
-          ),
-          qrValid
-            ? d.el('button', { type: 'button', className: 'btn alt', 'data-action': 'save-qr' }, I18n.t(lang, 'save_qr', null, text))
-            : null
-        ),
-        // 7: Collapsed manual bank details
-        d.el('details', null,
-          d.el('summary', { text: I18n.t(lang, 'bank_fallback', null, text) }),
-          d.el('div', { className: 'details-body row between' },
-            d.el('span', { className: 'mono', text: pay.fallback_details || '' }),
-            pay.fallback_details
-              ? d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': pay.fallback_details }, I18n.t(lang, 'copy', null, text))
-              : null
-          )
-        ),
-        // 8: Collapsed banking-app help
-        d.el('details', null,
-          d.el('summary', { text: I18n.t(lang, 'bank_help', null, text) }),
-          d.el('div', { className: 'details-body muted', text: helpText })
-        ),
-        // 9: Deadline
         d.el('div', { className: 'notice warn', text: I18n.t(lang, 'pay_deadline', { t: I18n.formatKLTime(order.expires_at, lang) }, text) }),
-        // 10: Upload card (never renders receipt preview) + Upload later
-        d.el('div', { className: 'card stack' },
-          d.el('b', { text: I18n.t(lang, 'upload_receipt', null, text) }),
+        // Step 1: Exact amount, Reference, DuitNow QR, and manual bank details
+        d.el('section', { className: 'card stack pay-step-card' },
+          d.el('h2', { className: 'pay-step-title', text: I18n.t(lang, 'pay_step1_title', null, text) }),
+          d.el('div', { className: 'stack-sm' },
+            d.el('div', { className: 'muted', text: I18n.t(lang, 'pay_exact', null, text) }),
+            d.el('div', { className: 'row between' },
+              d.el('div', { className: 'amount', text: I18n.formatRM(dueSen) }),
+              d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': dueRm }, I18n.t(lang, 'copy', null, text))
+            )
+          ),
+          d.el('div', { className: 'stack-sm' },
+            d.el('div', { className: 'muted', text: I18n.t(lang, 'pay_ref', null, text) }),
+            d.el('div', { className: 'row between' },
+              d.el('b', { className: 'mono ref-code', text: pay.reference || order.order_id }),
+              d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': pay.reference || order.order_id }, I18n.t(lang, 'copy', null, text))
+            )
+          ),
+          d.el('div', { className: 'pay-qr-section stack-sm center-text divider-top' },
+            d.el('div', { className: 'qr-box' },
+              qrValid
+                ? d.el('img', { src: pay.qr_data_url, alt: 'DuitNow QR' })
+                : d.el('span', { text: I18n.t(lang, 'qr_unavailable', null, text) })
+            ),
+            d.el('div', null,
+              d.el('span', { className: 'muted', text: I18n.t(lang, 'pay_to', null, text) + ' ' }),
+              d.el('b', { text: pay.recipient_name || '' })
+            ),
+            d.el('div', { className: 'pay-hint small', text: I18n.t(lang, 'pay_noamt', null, text) }),
+            qrValid
+              ? d.el('button', { type: 'button', className: 'btn alt', 'data-action': 'save-qr' }, I18n.t(lang, 'save_qr', null, text))
+              : null
+          ),
+          d.el('div', { className: 'pay-accordions stack-sm' },
+            d.el('details', { className: 'pay-details' },
+              d.el('summary', { text: I18n.t(lang, 'bank_fallback', null, text) }),
+              d.el('div', { className: 'details-body row between' },
+                d.el('span', { className: 'mono', text: pay.fallback_details || '' }),
+                pay.fallback_details
+                  ? d.el('button', { type: 'button', className: 'copy-btn', 'data-action': 'copy-text', 'data-copy': pay.fallback_details }, I18n.t(lang, 'copy', null, text))
+                  : null
+              )
+            ),
+            d.el('details', { className: 'pay-details' },
+              d.el('summary', { text: I18n.t(lang, 'bank_help', null, text) }),
+              d.el('div', { className: 'details-body muted', text: helpText })
+            )
+          )
+        ),
+        // Step 2: Upload receipt (never renders receipt preview) + Upload later
+        d.el('section', { className: 'card stack pay-step-card' },
+          d.el('h2', { className: 'pay-step-title', text: I18n.t(lang, 'pay_step2_title', null, text) }),
           d.el('input', { id: 'receipt-file-input', type: 'file', accept: 'image/jpeg,image/png,application/pdf', className: 'file-input-hidden' }),
           uploadBody,
-          !receiptDone ? d.el('a', { href: orderHref, 'data-nav': '/order', className: 'small' }, I18n.t(lang, 'upload_later', null, text)) : null
+          !receiptDone ? d.el('a', { href: orderHref, 'data-nav': '/order', className: 'upload-later-link' }, I18n.t(lang, 'upload_later', null, text)) : null
         ),
-        // 11: Save-link note
-        d.el('div', { className: 'notice info', text: I18n.t(lang, 'save_link', null, text) })
+        d.el('p', { className: 'small muted center-text pay-save-note', text: I18n.t(lang, 'save_link', null, text) })
       ),
       renderFooter(doc, state)
     );
@@ -1538,6 +1612,7 @@
     return d.el('div', null,
       renderHeader(doc, state),
       d.el('main', { className: 'flow-wrap stack' },
+        renderFlowSteps(d, lang, 3, text),
         d.el('div', { className: 'row between' },
           d.el('h1', { className: 'mono order-heading', text: o.order_id }),
           renderStatusChip(d, lang, o.display_state, text)

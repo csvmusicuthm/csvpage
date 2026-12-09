@@ -107,6 +107,9 @@
       grp.minPriceSen = pricedVariants.length > 0
         ? Math.min.apply(null, pricedVariants.map(function (v) { return v.price_sen; }))
         : 0;
+      grp.maxPriceSen = pricedVariants.length > 0
+        ? Math.max.apply(null, pricedVariants.map(function (v) { return v.price_sen; }))
+        : 0;
       grp.totalAvailable = grp.variants.reduce(function (sum, v) { return sum + (Number(v.available) || 0); }, 0);
       grp.anySellable = sellableVariants.length > 0;
       grp.isSoldOut = !grp.anySellable;
@@ -144,16 +147,22 @@
       });
       if (validLocal.length > 0) {
         return validLocal.map(function (s) {
+          var rawHref = typeof s.href === 'string' ? s.href.trim() : '';
           return {
             kind: 'local',
             img: s.img,
             img_mobile: isSafeLocalImgPath(s.img_mobile) ? s.img_mobile : '',
             alt_zh: s.alt_zh || '',
             alt_en: s.alt_en || '',
+            eyebrow_zh: s.eyebrow_zh || '',
+            eyebrow_en: s.eyebrow_en || '',
             title_zh: s.title_zh || '',
             title_en: s.title_en || '',
             subtitle_zh: s.subtitle_zh || '',
             subtitle_en: s.subtitle_en || '',
+            cta_zh: s.cta_zh || '',
+            cta_en: s.cta_en || '',
+            href: /^#[A-Za-z][A-Za-z0-9_-]*$/.test(rawHref) ? rawHref : '',
             item_id: s.item_id ? String(s.item_id).trim() : ''
           };
         });

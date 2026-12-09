@@ -191,7 +191,16 @@
       browse_merch: '浏览周边',
       remove_item: '移除商品',
       qty_dec: '减少数量',
-      qty_inc: '增加数量'
+      qty_inc: '增加数量',
+      steps_label: '下单进度',
+      step_details: '填写资料',
+      step_pay: '付款',
+      step_order: '订单',
+      pay_step1_title: '1. 扫码转账准确金额',
+      pay_step2_title: '2. 上传付款凭证',
+      switch_lang: '切换为英文 (EN)',
+      price_from: '{p} 起',
+      gallery_image: '第 {n} 张商品图'
     },
     en: {
       brand: 'CSV Music',
@@ -363,7 +372,16 @@
       browse_merch: 'Browse merch',
       remove_item: 'Remove item',
       qty_dec: 'Decrease quantity',
-      qty_inc: 'Increase quantity'
+      qty_inc: 'Increase quantity',
+      steps_label: 'Checkout progress',
+      step_details: 'Details',
+      step_pay: 'Pay',
+      step_order: 'Order',
+      pay_step1_title: '1. Transfer exact amount',
+      pay_step2_title: '2. Upload receipt',
+      switch_lang: 'Switch to Chinese (中文)',
+      price_from: 'From {p}',
+      gallery_image: 'Product image {n}'
     }
   };
 

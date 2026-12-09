@@ -460,7 +460,9 @@ test('Uniqlo-style full-bleed hero slider: HERO_SLIDES override, <picture> mobil
   assert.equal(firstImg.attrs.src, Config.HERO_SLIDES[0].img);
   assert.equal(firstImg.attrs.fetchpriority, 'high');
   assert.equal(localSlides[1].findOne((n) => n.tagName === 'img' && n.className === 'slide-img').attrs.fetchpriority, undefined);
-  assert.equal(localSlides[0].findOne((n) => n.className === 'slide-scrim'), null);
+  assert.ok(localSlides[0].findOne((n) => n.className === 'slide-scrim'));
+  assert.ok(localSlides[0].findOne((n) => n.tagName === 'h1' && n.className === 'slide-title'));
+  assert.ok(localSlides[0].findOne((n) => n.tagName === 'a' && n.className === 'hero-cta' && n.attrs.href === '#col-erasound' && n.attrs['data-action'] === 'scroll-anchor'));
 
   // Path safety rejects dot-prefixed segments
   assert.equal(State.isSafeLocalImgPath('/img/.'), false);
@@ -1477,4 +1479,145 @@ test('Polish pass: Cart stepper/thumbnail/browse CTA, semantic status chips, dan
     globalThis.fetch = prevFetch;
     delete require.cache[require.resolve('../../web/js/app.js')];
   }
+});
+
+test('Simplify pass: 3-step flow-steps, Back to shop on checkout, 2-card /pay consolidation, and hero skeleton', () => {
+  const doc = createDomShim();
+  const cat = makeSampleCatalogue();
+
+  // 1) /checkout renders Back to shop link and step 1 active
+  const chkTree = Render.renderCheckout(doc, {
+    lang: 'en',
+    catalogue: cat,
+    cart: [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }],
+    form: {},
+    formErrors: {}
+  });
+  const backLink = chkTree.findOne((n) => n.className === 'back-link' && n.attrs['data-nav'] === '/');
+  assert.ok(backLink);
+  assert.ok(backLink.textContent.includes('Back to shop'));
+  const chkSteps = chkTree.findAll((n) => n.className.split(/\s+/).includes('flow-step'));
+  assert.equal(chkSteps.length, 3);
+  assert.equal(chkSteps[0].attrs['aria-current'], 'step');
+  assert.ok(chkSteps[0].className.includes('is-active'));
+
+  // 2) /pay renders step 2 active (step 1 done), 2 .pay-step-card sections, copy controls intact, and .upload-later-link
+  const payTree = Render.renderPayment(doc, {
+    lang: 'en',
+    catalogue: cat,
+    orderToken: 'TOK',
+    order: {
+      order_id: 'MSH-0042',
+      display_state: 'awaiting_payment',
+      total_sen: 4500,
+      amount_due_sen: 4500,
+      expires_at: '2026-12-03T00:00:00.000Z',
+      receipt_status: 'none',
+      payment: { dest_id: 'D1', instructions_version: 1, recipient_name: 'Club Treas', qr_data_url: 'data:image/png;base64,iVBORw0KGgo=', fallback_details: 'MBB 123', reference: 'MSH-0042' },
+      can: { upload: true }
+    },
+    uploadState: { status: 'idle', progress: 0 },
+    cart: []
+  });
+  const paySteps = payTree.findAll((n) => n.className.split(/\s+/).includes('flow-step'));
+  assert.equal(paySteps.length, 3);
+  assert.ok(paySteps[0].className.includes('is-done'));
+  assert.equal(paySteps[1].attrs['aria-current'], 'step');
+  const payCards = payTree.findAll((n) => n.className.split(/\s+/).includes('pay-step-card'));
+  assert.equal(payCards.length, 2);
+  const copyBtns = payTree.findAll((n) => n.attrs['data-action'] === 'copy-text');
+  assert.equal(copyBtns.length, 3);
+  assert.ok(payTree.findOne((n) => n.className === 'upload-later-link' && n.attrs['data-nav'] === '/order'));
+
+  // 3) /order renders step 3 active (steps 1 and 2 done)
+  const ordTree = Render.renderOrder(doc, {
+    lang: 'en',
+    catalogue: cat,
+    orderToken: 'TOK',
+    order: {
+      order_id: 'MSH-0042',
+      display_state: 'awaiting_verification',
+      total_sen: 4500,
+      lines: [],
+      can: {}
+    },
+    cart: []
+  });
+  const ordSteps = ordTree.findAll((n) => n.className.split(/\s+/).includes('flow-step'));
+  assert.equal(ordSteps.length, 3);
+  assert.ok(ordSteps[0].className.includes('is-done'));
+  assert.ok(ordSteps[1].className.includes('is-done'));
+  assert.equal(ordSteps[2].attrs['aria-current'], 'step');
+
+  // 4) Catalogue loading skeleton renders .skel-hero before the product grid
+  const skelTree = Render.renderShopHome(doc, { lang: 'zh', catalogueLoading: true, catalogue: null, cart: [] });
+  assert.ok(skelTree.findOne((n) => n.className.split(/\s+/).includes('skel-hero')));
+  assert.ok(skelTree.findOne((n) => n.className.split(/\s+/).includes('skel-banner')));
+  assert.equal(skelTree.findAll((n) => n.className.split(/\s+/).includes('skel-tile')).length, 4);
+});
+
+test('Bolder hero & minor fixes: home h1 + collection h2, active lang toggle, From RM price range, and localized aria-labels', () => {
+  const doc = createDomShim();
+  const cat = makeSampleCatalogue({
+    skus: [
+      {
+        sku_id: 'SG-TEE-M',
+        item_id: 'SG-TEE',
+        collection_id: 'shiguang',
+        name_zh: '时光 T 恤',
+        name_en: 'Time Tee',
+        variant_label: 'M',
+        price_sen: 2000,
+        available: 5,
+        sellable: true,
+        images: [
+          { url: '/photos/TEE-1-1200.jpg', alt_zh: '正面', alt_en: 'Front' },
+          { url: '/photos/TEE-2-1200.jpg', alt_zh: '背面', alt_en: 'Back' }
+        ]
+      },
+      {
+        sku_id: 'SG-TEE-XXL',
+        item_id: 'SG-TEE',
+        collection_id: 'shiguang',
+        name_zh: '时光 T 恤',
+        name_en: 'Time Tee',
+        variant_label: 'XXL',
+        price_sen: 2500,
+        available: 3,
+        sellable: true,
+        images: []
+      }
+    ]
+  });
+
+  // 1) Storefront home has exactly one <h1>, collection headings are <h2>, active language toggle is marked, and price shows "From RM 20.00" / "RM 20.00 起"
+  const enHome = Render.renderShopHome(doc, { lang: 'en', catalogue: cat, cart: [] });
+  assert.equal(enHome.findAll((n) => n.tagName === 'h1').length, 1);
+  const enBannerH2 = enHome.findOne((n) => n.tagName === 'h2' && n.className === 'banner');
+  assert.ok(enBannerH2);
+  assert.equal(enHome.findOne((n) => n.className === 'price').textContent, 'From RM 20.00');
+  const enLangBtn = enHome.findOne((n) => n.attrs['data-action'] === 'toggle-lang');
+  assert.equal(enLangBtn.attrs['aria-label'], 'Switch to Chinese (中文)');
+  assert.ok(enLangBtn.findOne((n) => n.className.includes('is-active') && n.textContent === 'EN'));
+
+  const zhHome = Render.renderShopHome(doc, { lang: 'zh', catalogue: cat, cart: [] });
+  assert.equal(zhHome.findOne((n) => n.className === 'price').textContent, 'RM 20.00 起');
+  const zhLangBtn = zhHome.findOne((n) => n.attrs['data-action'] === 'toggle-lang');
+  assert.equal(zhLangBtn.attrs['aria-label'], '切换为英文 (EN)');
+  assert.ok(zhLangBtn.findOne((n) => n.className.includes('is-active') && n.textContent === '中'));
+
+  // Even when heroSlides is empty, storefront home falls back to a single .sr-only <h1>
+  const noHeroHome = Render.renderShopHome(doc, { lang: 'en', catalogue: cat, cart: [], heroSlides: [] });
+  assert.equal(noHeroHome.findAll((n) => n.tagName === 'h1').length, 1);
+
+  // 2) Gallery dot aria-label is localized via I18n.t
+  const teeItem = State.groupCatalogueItems(cat)[0];
+  assert.equal(teeItem.minPriceSen, 2000);
+  assert.equal(teeItem.maxPriceSen, 2500);
+  const prodZh = Render.renderProductSheet(doc, { lang: 'zh', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, teeItem);
+  const dotZh = prodZh.findOne((n) => n.attrs['data-action'] === 'gallery-dot' && n.attrs['data-index'] === '0');
+  assert.equal(dotZh.attrs['aria-label'], '第 1 张商品图');
+  const prodEn = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, teeItem);
+  const dotEn = prodEn.findOne((n) => n.attrs['data-action'] === 'gallery-dot' && n.attrs['data-index'] === '0');
+  assert.equal(dotEn.attrs['aria-label'], 'Product image 1');
 });

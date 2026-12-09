@@ -729,6 +729,15 @@
       render();
     } else if (act === 'close-overlay') {
       closeOverlays();
+    } else if (act === 'scroll-anchor') {
+      e.preventDefault();
+      var anchorHref = btn.getAttribute('href') || '';
+      if (!scrollToHashAnchor(anchorHref) && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        var firstRoom = document.querySelector('.room');
+        if (firstRoom && typeof firstRoom.scrollIntoView === 'function') {
+          firstRoom.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+        }
+      }
     } else if (act === 'open-product') {
       lastFocusedEl = btn;
       var itemId = btn.getAttribute('data-item-id');
