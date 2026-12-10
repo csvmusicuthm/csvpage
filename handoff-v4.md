@@ -214,7 +214,7 @@ available = physical − reserved − allocated
 | Receipts (Drive) | Delete 90 days after closure |
 | Name, WhatsApp, email | Anonymise 90 days after closure; also scrub notes, command payloads, free-text transition reasons (keep reason codes) and EmailLog recipients |
 | Order link | Stops 30 days after closure (extension rule in 5.6) |
-| Order lines, amounts, ledgers, TransitionLog | Kept for accounting |
+| Order lines (including v4.2-W1 `bundle_id`, `bundle_instance_id`, `component_index`), amounts, ledgers, TransitionLog | Kept for accounting |
 | Bank references, timestamps, staff self-reported names | Kept for accounting. **These can identify people**, so the README and notice say so; do not claim ledgers contain no personal data. |
 | Backup copies | Daily, last 28 kept. **True maximum retention of personal data in backups ≈ 90 + 28 = about 120 days**; state this in the privacy notice |
 - A **cleanup job** runs on a schedule; failures show in Health.
@@ -246,7 +246,7 @@ available = physical − reserved − allocated
 - **Sorting:** system tabs are keyed by IDs. Whole-table sorting is safe. Staff use filter views, not partial-column sorts. Health detects duplicate/missing IDs.
 
 ### 5.13 Health, pause, backups, restore, rollback
-- **Health** (script-owned tab) lists: failed/uncertain emails and quota; submitted orders older than 3 and 5 days; `late_receipt` and `unreconciled_payment`; orders in `refund_owed`/`cancel_requested`/`needs_new_slot`; SKUs with negative `available`; prepared/voided operations and integrity freezes; destination hash violations; draft validation errors; last successful run of each job; GitHub publishing token expiry (warn 30 days ahead) and photos stuck unpublished; paid-uncollected orders past the last slot + 30 days; command rows whose hash changed.
+- **Health** (script-owned tab) lists: failed/uncertain emails and quota; submitted orders older than 3 and 5 days; `late_receipt` and `unreconciled_payment`; orders in `refund_owed`/`cancel_requested`/`needs_new_slot`; SKUs with negative `available` (and v4.2-W1 bundles whose components have negative `available`); prepared/voided operations and integrity freezes; destination hash violations; draft validation errors (including invalid `Bundles`/`BundleComponents` rows with tab/row); last successful run of each job; GitHub publishing token expiry (warn 30 days ahead) and photos stuck unpublished; paid-uncollected orders past the last slot + 30 days; command rows whose hash changed.
 - **Pause reasons are a set:** `manual`, `staff_backlog`, `abuse`, `worker_stale`, `integrity`. **Evaluated live on every new-order request** from current data, not set only by a scheduled job:
   - `staff_backlog`: any `payment_submitted` order with `last_reviewed_at` older than 3 days (a **review** = any staff command on the order: record payment, confirm, reject, cancel, or `mark_reviewed` with a note). It clears automatically once reviewed.
   - `worker_stale`: a required job (recovery, reconciler) hasn't run for 6 hours.
@@ -254,9 +254,9 @@ available = physical − reserved − allocated
   - `manual`/`abuse`: set and cleared by committee commands only.
   - A general "open shop" command cannot clear `integrity`. Existing buyers can still use their links while paused.
 - **Daily digest email, always sent**, even on a healthy day ("all clear"), so a missing digest is a diagnostic signal. Plus the daily manual Health check as the stated fallback.
-- **Backups:** **daily** dated copy of the Sheet to the private Backups folder while the shop is open (weekly when closed), keep the last 28. Acceptable **data-loss window: up to 24 hours**.
+- **Backups:** **daily** dated copy of the entire Sheet (including v4.2-W1 `Bundles`, `BundleComponents`, and extended `OrderLines`) to the private Backups folder while the shop is open (weekly when closed), keep the last 28. Acceptable **data-loss window: up to 24 hours**.
 - **Restore procedure** (tested in Phase 5): pause the shop (`integrity`); restore the copy as the new Sheet; reconstruct post-backup events from: the **bank statement** (payments/refunds since the backup), the Gmail **Sent** folder (acknowledgement/confirmation emails reveal orders created after the backup), Receipts Drive files (filenames include order IDs and timestamps), and physical handover notes. Do **not** auto-send anything. Rebuild EmailLog from Gmail Sent; unknown ones are marked `uncertain` for a manual decision. Token rotations/revocations since the backup are lost, so after a restore the committee runs `reissue_link` for open orders. Verify stock, then reopen.
-- **Code rollback is not one click.** Cloudflare Pages rollback to the previous deployment **is** one click. For Apps Script: each code version declares the `schema_version` range it supports; roll back only within that range; procedure is (1) `git checkout` the previous commit, (2) push to the Apps Script project **HEAD** (installable triggers run HEAD, not the deployed version), (3) create a version, (4) point the production deployment at it, (5) archive any older deployment so no obsolete write path stays live, (6) verify triggers and run the smoke checks. Phase 5 tests a rollback **after a schema change**.
+- **Code rollback is not one click.** Cloudflare Pages rollback to the previous deployment **is** one click. For Apps Script: each code version declares `APP_SCHEMA_VERSION_` and `SUPPORTED_SCHEMA_RANGE_` (v4 = `1`, `{ min: 1, max: 1 }`; v4.2-W1 Bundles = `2`, `{ min: 2, max: 2 }`); roll back only within that range (`checkSchemaCompatibility_` halts scheduled triggers and raises `schema_incompatible` in Health on mismatch); procedure is (1) `git checkout` the previous commit, (2) push to the Apps Script project **HEAD** (installable triggers run HEAD, not the deployed version), (3) create a version, (4) point the production deployment at it, (5) archive any older deployment so no obsolete write path stays live, (6) verify triggers and run the smoke checks. Phase 5 / W3 tests a rollback **after a schema change**.
 
 ### 5.14 Boundary decision table
 | Case | Rule |
@@ -282,13 +282,15 @@ available = physical − reserved − allocated
 **Staff content (draft, published via snapshots):**
 - **Merch** (per SKU): `sku_id, item_id, collection_id, name_zh, name_en, variant_label, price_rm, description_zh, description_en, materials, size_guide_key, is_public, active` · derived read-only: `physical, reserved, allocated, available, shortage`
 - **Collections**: `collection_id, title_zh, title_en, sort_order, active`
+- **Bundles** *(v4.2-W1, `schema_version = 2`)*: `bundle_id, name_zh, name_en, description_zh, description_en, bundle_price_sen (entered as RM in the Sheet, stored as integer sen), sort_order, active`
+- **BundleComponents** *(v4.2-W1, `schema_version = 2`)*: `bundle_id, component_index, component_item_id, slot_label_zh, slot_label_en` (one row per unit slot; `(bundle_id, component_index)` unique, 1-based contiguous)
 - **Announcements**: `id, title_zh, title_en, body_zh, body_en, photo_ref, show_from, show_until, active`
 - **Text**: `key, zh, en, ms` (`ms` required for policy and privacy notice; includes `policy_version`)
 - **SizeGuides**: `guide_key, size_label, chest_cm, length_cm, notes_zh, notes_en`
 - **Photos**: see 5.9
 - **Slots**, **PaymentDestinations**, **Config** (`shop_open, pause switches, hold_hours, reject_hold_hours, late_evidence_days, caps, limits, upload limits, quotas, contact, job-stale thresholds`)
 
-**Script-owned records:** **Orders** (`order_id, request_id, fingerprint, token_version, created_at, name, whatsapp_norm, email_norm, status, expires_at, first_receipt_at, paid_at, collected_at, closed_at, last_reviewed_at, slot_id, slot_snapshot, slot_version_booked, dest_id, instructions_version, total_sen, catalogue_version, consent_policy_version, consent_at, flags, notes, is_test, op_id`) · **OrderLines** · **Operations** · **StockLedger** · **BankTransactions** · **Allocations** · **UploadLog** · **EmailLog** · **TransitionLog** · **CommandLog** · **Snapshots** · **Health**
+**Script-owned records:** **Orders** (`order_id, request_id, fingerprint, token_version, created_at, name, whatsapp_norm, email_norm, status, expires_at, first_receipt_at, paid_at, collected_at, closed_at, last_reviewed_at, slot_id, slot_snapshot, slot_version_booked, dest_id, instructions_version, total_sen, catalogue_version, consent_policy_version, consent_at, flags, notes, is_test, op_id`) · **OrderLines** *(v4.2-W1 adds `bundle_id, bundle_instance_id, component_index`, nullable for standalone lines)* · **Operations** · **StockLedger** · **BankTransactions** · **Allocations** · **UploadLog** · **EmailLog** · **TransitionLog** · **CommandLog** · **Snapshots** · **Health**
 **Staff input tabs (command protocol):** **PaymentEntries**, **AdjustmentRequests**, **Handover**, **Actions** (each with `row_id, submit, result`).
 There is **no** CheckoutAttempts tab and **no** stored token.
 
