@@ -280,6 +280,8 @@ function publishSnapshot_(ctx) {
   }
   var merch = readTable_(ctx, 'Merch');
   var cols = readTable_(ctx, 'Collections');
+  var bundles = readTable_(ctx, 'Bundles');
+  var bundleComponents = readTable_(ctx, 'BundleComponents');
   var textRows = readTable_(ctx, 'Text');
   var sgRows = readTable_(ctx, 'SizeGuides');
   var annRows = readTable_(ctx, 'Announcements');
@@ -288,6 +290,7 @@ function publishSnapshot_(ctx) {
   var errors = [];
 
   var seenCollections = {};
+  var collectionsById = {};
   for (var c = 0; c < cols.length; c++) {
     var col = cols[c];
     var cid = String(col.collection_id || '').trim();
@@ -297,6 +300,7 @@ function publishSnapshot_(ctx) {
       errors.push('Collections row ' + col._rowIndex + ': duplicate collection_id ' + cid);
     } else {
       seenCollections[cid] = true;
+      collectionsById[cid] = col;
     }
     if (isTruthyBool_(col.active) && (!String(col.title_zh || '').trim() || !String(col.title_en || '').trim())) {
       errors.push('Collections row ' + col._rowIndex + ': active collection requires title_zh and title_en');
@@ -405,6 +409,108 @@ function publishSnapshot_(ctx) {
     }
   }
 
+  // Validate Bundles & BundleComponents (v4.2-W1 / Section 5.7).
+  var merchByItem = indexMerchByItem_(merch);
+  var seenBundles = {};
+  var compsByBundle = {};
+  for (var b = 0; b < bundles.length; b++) {
+    var bRow = bundles[b];
+    var bid = String(bRow.bundle_id || '').trim();
+    if (!bid) {
+      errors.push('Bundles row ' + bRow._rowIndex + ': missing bundle_id');
+    } else if (seenBundles[bid]) {
+      errors.push('Bundles row ' + bRow._rowIndex + ': duplicate bundle_id ' + bid);
+    } else {
+      seenBundles[bid] = bRow;
+      compsByBundle[bid] = [];
+    }
+    if (parseBundlePriceSen_(bRow.bundle_price_sen) === null) {
+      errors.push('Bundles row ' + bRow._rowIndex + ': bundle_price_sen must be a positive integer');
+    }
+    if (!String(bRow.name_zh || '').trim() || !String(bRow.name_en || '').trim()) {
+      errors.push('Bundles row ' + bRow._rowIndex + ': requires name_zh and name_en');
+    }
+  }
+
+  var seenCompPairs = {};
+  for (var bc = 0; bc < bundleComponents.length; bc++) {
+    var comp = bundleComponents[bc];
+    var compBid = String(comp.bundle_id || '').trim();
+    if (!compBid || !seenBundles[compBid]) {
+      errors.push('BundleComponents row ' + comp._rowIndex + ': orphan component for unknown bundle_id ' + compBid);
+      continue;
+    }
+    var compIdx = Number(comp.component_index);
+    if (!Number.isInteger(compIdx) || compIdx < 1) {
+      errors.push('BundleComponents row ' + comp._rowIndex + ': component_index must be a positive integer');
+    } else {
+      var pairKey = compBid + '#' + compIdx;
+      if (seenCompPairs[pairKey]) {
+        errors.push('BundleComponents row ' + comp._rowIndex + ': duplicate (bundle_id, component_index) ' + pairKey);
+      } else {
+        seenCompPairs[pairKey] = true;
+      }
+    }
+
+    var compItemId = String(comp.component_item_id || '').trim();
+    var itemRows = compItemId ? (merchByItem[compItemId] || []) : [];
+    if (!compItemId || itemRows.length === 0) {
+      errors.push('BundleComponents row ' + comp._rowIndex + ': unknown component_item_id ' + compItemId);
+      continue;
+    }
+
+    var hasForbidden = false;
+    var minVarPrice = null;
+    for (var ir = 0; ir < itemRows.length; ir++) {
+      if (isLishifuSku_(itemRows[ir]) || !isTruthyBool_(itemRows[ir].is_public)) {
+        hasForbidden = true;
+        break;
+      }
+      if (isVariantCatalogSellable_(itemRows[ir], collectionsById)) {
+        var vp = parsePriceSen_(itemRows[ir].price_rm);
+        if (minVarPrice === null || vp < minVarPrice) minVarPrice = vp;
+      }
+    }
+    if (hasForbidden) {
+      errors.push('BundleComponents row ' + comp._rowIndex + ': item ' + compItemId + ' is non-public or 理事服 (never bundleable)');
+    } else if (minVarPrice === null) {
+      errors.push('BundleComponents row ' + comp._rowIndex + ': item ' + compItemId + ' has no sellable variants in an active collection');
+    }
+    compsByBundle[compBid].push({
+      component_index: compIdx,
+      minVarPrice: minVarPrice,
+      validItem: !hasForbidden && minVarPrice !== null
+    });
+  }
+
+  for (var b2 = 0; b2 < bundles.length; b2++) {
+    var br = bundles[b2];
+    var b2Id = String(br.bundle_id || '').trim();
+    if (!b2Id || !compsByBundle[b2Id]) continue;
+    var bComps = compsByBundle[b2Id].slice().sort(function (x, y) {
+      return (Number(x.component_index) || 0) - (Number(y.component_index) || 0);
+    });
+    if (bComps.length < 2) {
+      errors.push('Bundles row ' + br._rowIndex + ': bundle ' + b2Id + ' must have at least 2 components');
+      continue;
+    }
+    var contiguous = true;
+    var allItemsValid = true;
+    var minPossibleRetailSen = 0;
+    for (var ci = 0; ci < bComps.length; ci++) {
+      if (bComps[ci].component_index !== ci + 1) contiguous = false;
+      if (!bComps[ci].validItem) allItemsValid = false;
+      else minPossibleRetailSen += bComps[ci].minVarPrice;
+    }
+    if (!contiguous) {
+      errors.push('Bundles row ' + br._rowIndex + ': bundle ' + b2Id + ' component_index must start at 1 with no gaps');
+    }
+    var bPrice = parseBundlePriceSen_(br.bundle_price_sen);
+    if (bPrice !== null && allItemsValid && bPrice > minPossibleRetailSen) {
+      errors.push('Bundles row ' + br._rowIndex + ': bundle_price_sen (' + bPrice + ') exceeds min_possible_retail_sen (' + minPossibleRetailSen + ')');
+    }
+  }
+
   if (errors.length > 0) {
     upsertHealth_(ctx, 'publish_draft_errors', 'publish', 'high', 'Snapshots', errors.join('; '));
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'Draft validation failed; previous snapshot kept live', detail: { errors: errors } } };
@@ -452,6 +558,8 @@ function publishSnapshot_(ctx) {
     version: nextVer,
     merch: merchOut,
     collections: cols,
+    bundles: bundles,
+    bundle_components: bundleComponents,
     text: textMap,
     size_guides: sizeGuides,
     announcements: annRows

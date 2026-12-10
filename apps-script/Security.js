@@ -11,6 +11,12 @@ var PUBLIC_SKU_ALLOWLIST_ = [
   'materials', 'size_guide_key', 'images'
 ];
 
+var PUBLIC_BUNDLE_ALLOWLIST_ = [
+  'bundle_id', 'name_zh', 'name_en', 'description_zh', 'description_en',
+  'sort', 'price_sen', 'min_retail_sen', 'savings_sen', 'sellable', 'available',
+  'components'
+];
+
 /**
  * Convert signed Apps Script byte array to lowercase hex string.
  */
@@ -159,19 +165,125 @@ function aggregateLines_(rawLines) {
 }
 
 /**
- * Compute canonical SHA-256 checkout fingerprint over { lines, contact: { name, whatsapp_norm, email_norm }, slot_id }.
+ * Strictly structural pre-lock parser for union order.create lines[] (CONTRACT.md §2.2).
+ * Supports standalone SKU lines (no `type`) and bundle instances (`type: 'bundle'`).
+ */
+function parseOrderLinesInput_(rawLines) {
+  if (!Array.isArray(rawLines) || rawLines.length === 0) {
+    return { ok: false, fields: { lines: 'Valid cart lines required' } };
+  }
+  var fields = {};
+  var standaloneTotals = {};
+  var bundles = [];
+
+  for (var i = 0; i < rawLines.length; i++) {
+    var item = rawLines[i];
+    if (!item || typeof item !== 'object') {
+      fields['lines[' + i + ']'] = 'Invalid line entry';
+      continue;
+    }
+    if (item.type === undefined) {
+      var skuId = typeof item.sku_id === 'string' ? item.sku_id.trim() : '';
+      var qty = item.qty;
+      if (!skuId || typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1) {
+        fields['lines[' + i + ']'] = 'Valid sku_id and positive integer qty required';
+        continue;
+      }
+      standaloneTotals[skuId] = (standaloneTotals[skuId] || 0) + qty;
+    } else if (item.type === 'bundle') {
+      var bundleId = typeof item.bundle_id === 'string' ? item.bundle_id.trim() : '';
+      var hasErr = false;
+      if (!bundleId) {
+        fields['lines[' + i + '].bundle_id'] = 'Valid bundle_id required';
+        hasErr = true;
+      }
+      if (!Array.isArray(item.components) || item.components.length === 0) {
+        fields['lines[' + i + '].components'] = 'Non-empty components array required';
+        hasErr = true;
+      }
+      if (hasErr) continue;
+
+      var seenCompIdx = {};
+      var parsedComps = [];
+      var compErr = false;
+      for (var c = 0; c < item.components.length; c++) {
+        var comp = item.components[c];
+        if (!comp || typeof comp !== 'object') {
+          compErr = true;
+          break;
+        }
+        var compIdx = comp.component_index;
+        var compSku = typeof comp.sku_id === 'string' ? comp.sku_id.trim() : '';
+        if (typeof compIdx !== 'number' || !Number.isInteger(compIdx) || compIdx < 1 || !compSku || seenCompIdx[compIdx]) {
+          compErr = true;
+          break;
+        }
+        seenCompIdx[compIdx] = true;
+        parsedComps.push({ component_index: compIdx, sku_id: compSku });
+      }
+      if (compErr) {
+        fields['lines[' + i + '].components'] = 'Each component requires unique positive integer component_index and sku_id';
+        continue;
+      }
+      parsedComps.sort(function (a, b) { return a.component_index - b.component_index; });
+      var sortKey = bundleId + '|' + parsedComps.map(function (pc) {
+        return pc.component_index + ':' + pc.sku_id;
+      }).join(',');
+      bundles.push({
+        origIndex: i,
+        bundle_id: bundleId,
+        components: parsedComps,
+        _sortKey: sortKey
+      });
+    } else {
+      fields['lines[' + i + ']'] = 'Unsupported line type';
+    }
+  }
+
+  if (Object.keys(fields).length > 0) {
+    return { ok: false, fields: fields };
+  }
+
+  var skuKeys = Object.keys(standaloneTotals).sort();
+  var standalone = [];
+  for (var k = 0; k < skuKeys.length; k++) {
+    standalone.push({ sku_id: skuKeys[k], qty: standaloneTotals[skuKeys[k]] });
+  }
+  bundles.sort(function (a, b) {
+    if (a._sortKey < b._sortKey) return -1;
+    if (a._sortKey > b._sortKey) return 1;
+    return a.origIndex - b.origIndex;
+  });
+
+  return { ok: true, standalone: standalone, bundles: bundles };
+}
+
+/**
+ * Compute canonical SHA-256 checkout fingerprint over { lines, [bundles], contact: { name, whatsapp_norm, email_norm }, slot_id }.
  * Quote fields (quoted_version, quoted_total_sen) are excluded (Section 5.5 / CONTRACT.md).
  */
-function computeCheckoutFingerprint_(aggregatedLines, name, whatsappNorm, emailNorm, slotId) {
-  var canonical = JSON.stringify({
-    lines: aggregatedLines,
-    contact: {
-      name: String(name || '').trim(),
-      whatsapp_norm: whatsappNorm,
-      email_norm: emailNorm
-    },
-    slot_id: String(slotId || '').trim()
-  });
+function computeCheckoutFingerprint_(aggregatedLines, name, whatsappNorm, emailNorm, slotId, canonicalBundles) {
+  var payloadObj = {
+    lines: aggregatedLines
+  };
+  if (Array.isArray(canonicalBundles) && canonicalBundles.length > 0) {
+    payloadObj.bundles = canonicalBundles.map(function (b) {
+      return {
+        bundle_id: b.bundle_id,
+        components: b.components.map(function (c) {
+          return { component_index: c.component_index, sku_id: c.sku_id };
+        })
+      };
+    });
+  }
+  payloadObj.contact = {
+    name: String(name || '').trim(),
+    whatsapp_norm: whatsappNorm,
+    email_norm: emailNorm
+  };
+  payloadObj.slot_id = String(slotId || '').trim();
+
+  var canonical = JSON.stringify(payloadObj);
   var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, canonical, Utilities.Charset.UTF_8);
   return bytesToHex_(digest);
 }
@@ -215,6 +327,39 @@ function pickAllowlistedSku_(rawSku) {
     var key = PUBLIC_SKU_ALLOWLIST_[i];
     if (Object.prototype.hasOwnProperty.call(rawSku, key)) {
       out[key] = rawSku[key];
+    }
+  }
+  return out;
+}
+
+/**
+ * Pick strictly allowlisted fields for public catalogue bundle responses (CONTRACT.md §2.1).
+ */
+function pickAllowlistedBundle_(rawBundle) {
+  var out = {};
+  for (var i = 0; i < PUBLIC_BUNDLE_ALLOWLIST_.length; i++) {
+    var key = PUBLIC_BUNDLE_ALLOWLIST_[i];
+    if (key === 'components') {
+      var comps = Array.isArray(rawBundle.components) ? rawBundle.components : [];
+      out.components = comps.map(function (c) {
+        var opts = Array.isArray(c.options) ? c.options : [];
+        return {
+          component_index: c.component_index,
+          item_id: c.item_id,
+          label_zh: c.label_zh,
+          label_en: c.label_en,
+          options: opts.map(function (o) {
+            return {
+              sku_id: o.sku_id,
+              variant_label: o.variant_label,
+              unit_price_sen: o.unit_price_sen,
+              available: o.available
+            };
+          })
+        };
+      });
+    } else if (Object.prototype.hasOwnProperty.call(rawBundle, key)) {
+      out[key] = rawBundle[key];
     }
   }
   return out;

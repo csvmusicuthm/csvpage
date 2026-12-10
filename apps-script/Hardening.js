@@ -421,7 +421,38 @@ function evaluateOperationalHealth_(ctx) {
   var frozenSkus = getIntegrityFrozenSkus_(ctx);
 
   // Record negative-stock shortages in Health (Section 5.3, 5.13).
-  computeAvailability_(ctx, { orders: orders, recordHealth: true });
+  var availMap = computeAvailability_(ctx, { orders: orders, recordHealth: true });
+  var bundleRows = readTable_(ctx, 'Bundles');
+  var bundleCompRows = readTable_(ctx, 'BundleComponents');
+  var merchRows = readTable_(ctx, 'Merch');
+  var merchByItem = indexMerchByItem_(merchRows);
+  var compsByBundle = indexBundleComponents_(bundleCompRows);
+  var shortageBundleIds = {};
+  for (var b = 0; b < bundleRows.length; b++) {
+    var bRow = bundleRows[b];
+    if (!isTruthyBool_(bRow.active)) continue;
+    var bid = String(bRow.bundle_id || '').trim();
+    if (!bid) continue;
+    var bComps = compsByBundle[bid] || [];
+    var negSkus = [];
+    var seenNeg = {};
+    for (var bc = 0; bc < bComps.length; bc++) {
+      var itemRows = merchByItem[String(bComps[bc].component_item_id || '').trim()] || [];
+      for (var ir = 0; ir < itemRows.length; ir++) {
+        var sid = String(itemRows[ir].sku_id || '').trim();
+        var av = availMap[sid];
+        if (av && av.rawAvailable !== null && av.rawAvailable < 0 && !seenNeg[sid]) {
+          seenNeg[sid] = true;
+          negSkus.push(sid + '(' + av.rawAvailable + ')');
+        }
+      }
+    }
+    if (negSkus.length > 0) {
+      shortageBundleIds[bid] = true;
+      upsertHealth_(ctx, 'bundle_shortage:' + bid, 'shortage', 'high', bid,
+        'Bundle component SKU(s) have negative availability: ' + negSkus.join(', '));
+    }
+  }
 
   var dayMs = 86400000;
   var d3Ms = (cfg.staff_backlog_days || 3) * dayMs;
@@ -497,6 +528,8 @@ function evaluateOperationalHealth_(ctx) {
     } else if (hr.alert_key.indexOf('paid_uncollected:') === 0 && !paidUncollectedIds[hr.target]) {
       clearHealth_(ctx, hr.alert_key);
     } else if (hr.alert_key.indexOf('order_flag:') === 0 && !activeOrderFlagKeys[hr.alert_key]) {
+      clearHealth_(ctx, hr.alert_key);
+    } else if (hr.alert_key.indexOf('bundle_shortage:') === 0 && !shortageBundleIds[hr.target]) {
       clearHealth_(ctx, hr.alert_key);
     }
   }

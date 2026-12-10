@@ -14,6 +14,8 @@ var ADMIN_TAB_COLORS_ = {
   Slots: '#4285F4',
   Photos: '#4285F4',
   Collections: '#4285F4',
+  Bundles: '#4285F4',
+  BundleComponents: '#4285F4',
   Text: '#4285F4',
   SizeGuides: '#4285F4',
   PaymentEntries: '#FBBC04',
@@ -674,7 +676,7 @@ function refreshDashboard_(ctx) {
     { bg: '#DCFCE7', fg: '#166534', weights: { 0: 'bold', 1: 'bold' }, size: 10 }
   );
   pushRow(
-    ['BLUE TABS', 'Merch, Announcements, Slots, Photos, Text, Collections, SizeGuides', 'Edit shop content here, then click "Publish Shop Changes" in the sidebar.', '', '', '', '', ''],
+    ['BLUE TABS', 'Merch, Announcements, Slots, Photos, Text, Collections, Bundles, BundleComponents, SizeGuides', 'Edit shop content here, then click "Publish Shop Changes" in the sidebar.', '', '', '', '', ''],
     { bg: '#DBEAFE', fg: '#1E40AF', weights: { 0: 'bold', 1: 'bold' }, size: 10 }
   );
   pushRow(

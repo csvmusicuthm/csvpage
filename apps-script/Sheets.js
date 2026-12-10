@@ -4,9 +4,9 @@
  * Authority: handoff-v4.md Sections 5.1, 5.6, 5.11, 5.13, 6.
  */
 
-var SCHEMA_VERSION_ = 1;
-var APP_SCHEMA_VERSION_ = 1;
-var SUPPORTED_SCHEMA_RANGE_ = { min: 1, max: 1 };
+var SCHEMA_VERSION_ = 2;
+var APP_SCHEMA_VERSION_ = 2;
+var SUPPORTED_SCHEMA_RANGE_ = { min: 2, max: 2 };
 
 var TAB_SCHEMAS_ = {
   Orders: [
@@ -19,7 +19,8 @@ var TAB_SCHEMAS_ = {
   ],
   OrderLines: [
     'line_id', 'order_id', 'op_id', 'sku_id', 'qty', 'unit_price_sen',
-    'name_zh', 'name_en', 'variant_label', 'created_at'
+    'name_zh', 'name_en', 'variant_label', 'created_at',
+    'bundle_id', 'bundle_instance_id', 'component_index'
   ],
   Operations: [
     'op_id', 'type', 'ref', 'status', 'expected_lines', 'created_at', 'committed_at'
@@ -50,6 +51,14 @@ var TAB_SCHEMAS_ = {
   ],
   Collections: [
     'collection_id', 'title_zh', 'title_en', 'sort_order', 'active'
+  ],
+  Bundles: [
+    'bundle_id', 'name_zh', 'name_en', 'description_zh', 'description_en',
+    'bundle_price_sen', 'sort_order', 'active'
+  ],
+  BundleComponents: [
+    'bundle_id', 'component_index', 'component_item_id',
+    'slot_label_zh', 'slot_label_en'
   ],
   Config: [
     'key', 'value'
@@ -135,7 +144,7 @@ var DEFAULT_CONFIG_ = {
   link_post_closure_days: 30,
   link_max_extension_days: 7,
   anonymise_after_days: 90,
-  schema_version: 1,
+  schema_version: 2,
   backup_max_copies: 28,
   committee_email: '',
   github_token_expires_at: '',

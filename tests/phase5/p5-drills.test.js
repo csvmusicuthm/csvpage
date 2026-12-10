@@ -195,8 +195,10 @@ test('T65: Rollback after schema/code change blocks writes cleanly and resumes o
   const rt = createPhase1Runtime({ activeUserEmail: 'club-owner@example.com', ownerEmail: 'club-owner@example.com' });
   seedStandardShop(rt, { teeStock: 10 });
 
-  // Simulate Sheet schema bumped to v2 while Apps Script code supports only [1..1]
-  rt.setConfig('schema_version', '2');
+  // Simulate Sheet schema bumped to v3 while Apps Script code supports only [2..2] (and v1 is also rejected)
+  rt.setConfig('schema_version', '1');
+  assert.equal(rt.vm.triggerSweepAndReconcile().error.code, 'SCHEMA_INCOMPATIBLE');
+  rt.setConfig('schema_version', '3');
 
   const ordersBefore = rt.dumpTable('Orders').length;
   const ledgerBefore = rt.dumpTable('StockLedger').length;
@@ -224,8 +226,8 @@ test('T65: Rollback after schema/code change blocks writes cleanly and resumes o
   assert.equal(rt.dumpTable('BankTransactions').length, txnsBefore);
   assert.equal(rt.dumpTable('CommandLog').length, cmdBefore);
 
-  // Restore compatible schema_version = 1 -> Health alert clears and triggers/actions resume normally
-  rt.setConfig('schema_version', '1');
+  // Restore compatible schema_version = 2 -> Health alert clears and triggers/actions resume normally
+  rt.setConfig('schema_version', '2');
   rt.sheets.PaymentDestinations._rawRows[1][6] = '';
   const swOk = rt.vm.triggerSweepAndReconcile();
   assert.equal(swOk.ok, true);

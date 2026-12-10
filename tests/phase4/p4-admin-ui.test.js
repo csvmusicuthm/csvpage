@@ -167,7 +167,7 @@ test('High #1: Non-owner Editor sidebar queues commands safely under enforced sh
   assert.ok(poll2.counts && poll2.shop);
 
   // Medium #10: Non-owner Editor respects schema compatibility guard
-  rt.setConfig('schema_version', '2');
+  rt.setConfig('schema_version', '3');
   const badSchema = rt.vm.adminExecuteAction({ action: 'publish_changes', actor: 'Treasurer Tan' });
   assert.equal(badSchema.ok, false);
   assert.equal(badSchema.code, 'SCHEMA_INCOMPATIBLE');

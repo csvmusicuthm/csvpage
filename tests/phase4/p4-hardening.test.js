@@ -371,15 +371,17 @@ test('T61: Daily backup 28-copy cap (~120d true max PII retention), weekly close
 test('Schema compatibility guard, secret_epoch rotation, and idempotent trigger installation', () => {
   const rt = createPhase1Runtime();
   seedStandardShop(rt);
-  assert.equal(rt.vm.APP_SCHEMA_VERSION_, 1);
-  assert.deepEqual(Array.from([rt.vm.SUPPORTED_SCHEMA_RANGE_.min, rt.vm.SUPPORTED_SCHEMA_RANGE_.max]), [1, 1]);
+  assert.equal(rt.vm.APP_SCHEMA_VERSION_, 2);
+  assert.deepEqual(Array.from([rt.vm.SUPPORTED_SCHEMA_RANGE_.min, rt.vm.SUPPORTED_SCHEMA_RANGE_.max]), [2, 2]);
 
-  // Compatible v1
+  // Compatible v2
   const ctx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
   assert.equal(rt.vm.checkSchemaCompatibility_(ctx).ok, true);
 
-  // Incompatible v2 halts scheduled trigger and flags Health; triggerOnEdit also halts
-  rt.setConfig('schema_version', '2');
+  // Incompatible v3 (and v1) halts scheduled trigger and flags Health; triggerOnEdit also halts
+  rt.setConfig('schema_version', '1');
+  assert.equal(rt.vm.checkSchemaCompatibility_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() })).ok, false);
+  rt.setConfig('schema_version', '3');
   const trigFail = rt.vm.triggerSweepAndReconcile();
   assert.equal(trigFail.ok, false);
   assert.equal(trigFail.error.code, 'SCHEMA_INCOMPATIBLE');
@@ -387,7 +389,7 @@ test('Schema compatibility guard, secret_epoch rotation, and idempotent trigger 
   const editFail = rt.vm.triggerOnEdit({});
   assert.equal(editFail.ok, false);
   assert.equal(editFail.error.code, 'SCHEMA_INCOMPATIBLE');
-  rt.setConfig('schema_version', '1');
+  rt.setConfig('schema_version', '2');
   assert.equal(rt.vm.checkSchemaCompatibility_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() })).ok, true);
 
   // Medium #9: Secret rotation rejects missing/short secret and aborts if setProperty throws

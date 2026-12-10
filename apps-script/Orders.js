@@ -140,9 +140,116 @@ function computeCanActions_(order, eff, flags, slot, uploadCount, cfg, nowMs) {
 }
 
 /**
+ * Deterministically allocate bundlePriceSen across chosen components (CONTRACT.md §2.3, T68).
+ * Any rounding remainder goes to the last component in order (component_index, sku_id).
+ */
+function allocateBundlePriceSen_(bundlePriceSen, componentItems) {
+  if (!Number.isInteger(bundlePriceSen) || bundlePriceSen <= 0 || !Array.isArray(componentItems) || componentItems.length === 0) {
+    throw new Error('Invalid bundle allocation input');
+  }
+  var totalRetail = 0;
+  for (var i = 0; i < componentItems.length; i++) {
+    var r = Number(componentItems[i].retail_sen);
+    if (!Number.isFinite(r) || r <= 0) throw new Error('Invalid component retail_sen');
+    totalRetail += r;
+  }
+  if (totalRetail <= 0) throw new Error('Zero total retail in bundle allocation');
+
+  var allocated = [];
+  var sumAlloc = 0;
+  var lastIdx = 0;
+  for (var j = 0; j < componentItems.length; j++) {
+    var alloc = Math.floor((bundlePriceSen * Number(componentItems[j].retail_sen)) / totalRetail);
+    allocated.push(alloc);
+    sumAlloc += alloc;
+    if (j > 0) {
+      var cur = componentItems[j];
+      var best = componentItems[lastIdx];
+      var curComp = Number(cur.component_index);
+      var bestComp = Number(best.component_index);
+      if (curComp > bestComp || (curComp === bestComp && String(cur.sku_id) > String(best.sku_id))) {
+        lastIdx = j;
+      }
+    }
+  }
+  var remainder = bundlePriceSen - sumAlloc;
+  allocated[lastIdx] += remainder;
+  return allocated;
+}
+
+/**
+ * Reconstruct order.bundles[] metadata from OrderLines and the order's catalogue_version snapshot.
+ * Returns [] immediately when no bundle lines exist (zero extra reads for standalone orders).
+ */
+function reconstructOrderBundles_(ctx, order, lines, snapOpt) {
+  var groupsByInst = {};
+  var instIds = [];
+  for (var i = 0; i < (lines || []).length; i++) {
+    var ln = lines[i];
+    var instId = ln.bundle_instance_id ? String(ln.bundle_instance_id) : '';
+    if (!instId) continue;
+    if (!groupsByInst[instId]) {
+      groupsByInst[instId] = [];
+      instIds.push(instId);
+    }
+    groupsByInst[instId].push(ln);
+  }
+  if (instIds.length === 0) return [];
+
+  instIds.sort(function (a, b) {
+    var ma = /-B(\d+)$/.exec(a);
+    var mb = /-B(\d+)$/.exec(b);
+    if (ma && mb) return Number(ma[1]) - Number(mb[1]);
+    return a < b ? -1 : (a > b ? 1 : 0);
+  });
+
+  var snap = snapOpt || getCatalogueSnapshotByVersion_(ctx, order.catalogue_version);
+  var bundlesById = {};
+  var rawBundles = Array.isArray(snap && snap.bundles) ? snap.bundles : [];
+  for (var b = 0; b < rawBundles.length; b++) {
+    var bid = String(rawBundles[b].bundle_id || '').trim();
+    if (bid) bundlesById[bid] = rawBundles[b];
+  }
+  var merchById = {};
+  var rawMerch = Array.isArray(snap && snap.merch) ? snap.merch : [];
+  for (var m = 0; m < rawMerch.length; m++) {
+    var sid = String(rawMerch[m].sku_id || '').trim();
+    if (sid) merchById[sid] = rawMerch[m];
+  }
+
+  var out = [];
+  for (var k = 0; k < instIds.length; k++) {
+    var id = instIds[k];
+    var grp = groupsByInst[id];
+    var bundleId = String(grp[0].bundle_id || '');
+    var priceSen = 0;
+    var retailSen = 0;
+    for (var g = 0; g < grp.length; g++) {
+      var gln = grp[g];
+      var q = Number(gln.qty) || 1;
+      priceSen += (Number(gln.unit_price_sen) || 0) * q;
+      var skuMeta = merchById[String(gln.sku_id || '').trim()];
+      var unitRetail = skuMeta ? parsePriceSen_(skuMeta.price_rm) : null;
+      retailSen += (unitRetail !== null ? unitRetail : (Number(gln.unit_price_sen) || 0)) * q;
+    }
+    var bMeta = bundlesById[bundleId] || {};
+    out.push({
+      bundle_instance_id: id,
+      bundle_id: bundleId,
+      name_zh: bMeta.name_zh || '',
+      name_en: bMeta.name_en || '',
+      price_sen: priceSen,
+      retail_sen: retailSen,
+      savings_sen: retailSen - priceSen
+    });
+  }
+  return out;
+}
+
+/**
  * Format identical public order object for order.create and order.get (CONTRACT.md §2.2, §2.3).
  */
-function formatOrderPayload_(ctx, order, lines, balances, slot, dest, qrDataUrl, uploadCount, cfg) {
+function formatOrderPayload_(ctx, order, lines, balances, slot, dest, qrDataUrl, uploadCount, cfg, snapOpt) {
   var eff = effectiveStatus_(order, ctx.nowMs);
   var flags = parseFlags_(order.flags);
   var displayState = computeDisplayState_(order, eff, balances, slot, ctx.nowMs);
@@ -173,13 +280,19 @@ function formatOrderPayload_(ctx, order, lines, balances, slot, dest, qrDataUrl,
 
   var publicLines = [];
   for (var i = 0; i < lines.length; i++) {
+    var compIdx = lines[i].component_index;
     publicLines.push({
       sku_id: lines[i].sku_id,
       name_zh: lines[i].name_zh || '',
       name_en: lines[i].name_en || '',
       variant_label: lines[i].variant_label || '',
       qty: Number(lines[i].qty),
-      unit_price_sen: Number(lines[i].unit_price_sen)
+      unit_price_sen: Number(lines[i].unit_price_sen),
+      bundle_id: lines[i].bundle_id ? String(lines[i].bundle_id) : null,
+      bundle_instance_id: lines[i].bundle_instance_id ? String(lines[i].bundle_instance_id) : null,
+      component_index: (compIdx !== '' && compIdx !== null && compIdx !== undefined && Number.isFinite(Number(compIdx)))
+        ? Number(compIdx)
+        : null
     });
   }
 
@@ -192,6 +305,7 @@ function formatOrderPayload_(ctx, order, lines, balances, slot, dest, qrDataUrl,
     amount_due_sen: balances.amount_due,
     refund_owed_sen: balances.refund_owed,
     lines: publicLines,
+    bundles: reconstructOrderBundles_(ctx, order, lines, snapOpt),
     slot: slotOut,
     payment: {
       dest_id: order.dest_id,
@@ -267,7 +381,7 @@ function handleOrderCreate_(ctx, body) {
   var emailNorm = normalizeEmail_(body.email);
   var whatsappNorm = normalizeMalaysiaPhone_(body.whatsapp);
   var slotId = typeof body.slot_id === 'string' ? body.slot_id.trim() : '';
-  var aggLines = aggregateLines_(body.lines);
+  var parsedLines = parseOrderLinesInput_(body.lines);
   var consentVer = typeof body.consent_policy_version === 'string' ? body.consent_policy_version.trim() : '';
   var quotedVersion = body.quoted_version;
   var quotedTotal = body.quoted_total_sen;
@@ -277,7 +391,12 @@ function handleOrderCreate_(ctx, body) {
   if (!emailNorm) fieldErrors.email = 'Invalid email';
   if (!whatsappNorm) fieldErrors.whatsapp = 'Valid Malaysian mobile number required (+601x...)';
   if (!slotId) fieldErrors.slot_id = 'Pickup slot required';
-  if (!aggLines) fieldErrors.lines = 'Valid cart lines with positive integer qty required';
+  if (!parsedLines.ok) {
+    var lineErrKeys = Object.keys(parsedLines.fields);
+    for (var lek = 0; lek < lineErrKeys.length; lek++) {
+      fieldErrors[lineErrKeys[lek]] = parsedLines.fields[lineErrKeys[lek]];
+    }
+  }
   if (!consentVer) fieldErrors.consent_policy_version = 'Privacy policy consent required';
   if (typeof quotedVersion !== 'number' || typeof quotedTotal !== 'number' || !Number.isInteger(quotedTotal) || quotedTotal < 0) {
     fieldErrors.quoted_total_sen = 'Valid quote required';
@@ -286,7 +405,9 @@ function handleOrderCreate_(ctx, body) {
     return { ok: false, error: { code: 'INVALID_INPUT', message: 'Invalid checkout input', detail: { fields: fieldErrors } } };
   }
 
-  var fingerprint = computeCheckoutFingerprint_(aggLines, rawName, whatsappNorm, emailNorm, slotId);
+  var aggLines = parsedLines.standalone;
+  var canonicalBundles = parsedLines.bundles;
+  var fingerprint = computeCheckoutFingerprint_(aggLines, rawName, whatsappNorm, emailNorm, slotId, canonicalBundles);
 
   // 2. Under ScriptLock: check request_id replay FIRST (T06, T07, T09, T51).
   var lockedResult = withScriptLock_({ ctx: ctx }, function (lctx) {
@@ -317,6 +438,7 @@ function handleOrderCreate_(ctx, body) {
     // Server-side contact & volume limits (Section 5.6 / T13, T14, T56).
     var totalUnits = 0;
     for (var q = 0; q < aggLines.length; q++) totalUnits += aggLines[q].qty;
+    for (var qb = 0; qb < canonicalBundles.length; qb++) totalUnits += canonicalBundles[qb].components.length;
     if (totalUnits > cfg.max_units_per_order) {
       return { ok: false, error: { code: 'LIMIT_REACHED', message: 'Maximum units per order exceeded', detail: { limit: 'max_units_per_order' } } };
     }
@@ -325,7 +447,14 @@ function handleOrderCreate_(ctx, body) {
     runRecovery_(lctx);
     orders = readTable_(lctx, 'Orders');
 
-    var targetSkuIds = aggLines.map(function (x) { return x.sku_id; });
+    var targetSkuSet = {};
+    for (var ts = 0; ts < aggLines.length; ts++) targetSkuSet[aggLines[ts].sku_id] = true;
+    for (var tb = 0; tb < canonicalBundles.length; tb++) {
+      for (var tc = 0; tc < canonicalBundles[tb].components.length; tc++) {
+        targetSkuSet[canonicalBundles[tb].components[tc].sku_id] = true;
+      }
+    }
+    var targetSkuIds = Object.keys(targetSkuSet);
     var frozenSkus = getIntegrityFrozenSkus_(lctx);
     var pauseReasons = evaluateLivePauseReasons_(lctx, cfg, orders, frozenSkus, targetSkuIds);
     if (pauseReasons.length > 0) {
@@ -368,11 +497,43 @@ function handleOrderCreate_(ctx, body) {
     for (var m = 0; m < snap.merch.length; m++) {
       merchById[String(snap.merch[m].sku_id)] = snap.merch[m];
     }
+    var merchByItem = indexMerchByItem_(snap.merch);
+    var bundlesById = {};
+    var rawSnapBundles = Array.isArray(snap.bundles) ? snap.bundles : [];
+    for (var sb = 0; sb < rawSnapBundles.length; sb++) {
+      var sbid = String(rawSnapBundles[sb].bundle_id || '').trim();
+      if (sbid) bundlesById[sbid] = rawSnapBundles[sb];
+    }
+    var compsByBundleId = indexBundleComponents_(snap.bundle_components || []);
+
+    var requiredQtyBySku = {};
+    var requiredSkuOrder = [];
+    function addRequiredSku_(skuId, qtyToAdd) {
+      if (!Object.prototype.hasOwnProperty.call(requiredQtyBySku, skuId)) {
+        requiredQtyBySku[skuId] = 0;
+        requiredSkuOrder.push(skuId);
+      }
+      requiredQtyBySku[skuId] += qtyToAdd;
+    }
 
     var unavailableLines = [];
+    var unavailableBundles = [];
+    var unavailableBundleIdxSet = {};
+    function markBundleUnavailable_(instIdx, bundleId, reason) {
+      if (unavailableBundleIdxSet[instIdx]) return;
+      unavailableBundleIdxSet[instIdx] = true;
+      unavailableBundles.push({
+        bundle_id: bundleId,
+        bundle_instance_id: null,
+        reason: reason
+      });
+    }
+
     var serverTotalSen = 0;
     var quoteLines = [];
+    var quoteBundles = [];
     var orderLineDocs = [];
+    var validBundles = [];
 
     for (var i = 0; i < aggLines.length; i++) {
       var reqLine = aggLines[i];
@@ -380,11 +541,8 @@ function handleOrderCreate_(ctx, body) {
       if ((sku && isLishifuSku_(sku)) || reqLine.sku_id.indexOf('理事服') !== -1) {
         return { ok: false, error: { code: 'INVALID_INPUT', message: 'Item cannot be ordered publicly', detail: { fields: { lines: reqLine.sku_id } } } };
       }
-      var avail = availMap[reqLine.sku_id] || { hasPhysical: false, rawAvailable: null, publicAvailable: 0 };
-      var sellable = isSkuSellable_(sku, colsById, frozenSkus, avail);
-      if (!sellable || avail.rawAvailable < reqLine.qty) {
-        unavailableLines.push({ sku_id: reqLine.sku_id, available: avail.publicAvailable });
-      } else {
+      addRequiredSku_(reqLine.sku_id, reqLine.qty);
+      if (sku && parsePriceSen_(sku.price_rm) !== null) {
         var unitSen = parsePriceSen_(sku.price_rm);
         serverTotalSen += unitSen * reqLine.qty;
         quoteLines.push({ sku_id: reqLine.sku_id, unit_price_sen: unitSen, qty: reqLine.qty });
@@ -399,8 +557,138 @@ function handleOrderCreate_(ctx, body) {
       }
     }
 
-    if (unavailableLines.length > 0) {
-      return { ok: false, error: { code: 'UNAVAILABLE', message: 'One or more items are unavailable', detail: { lines: unavailableLines } } };
+    for (var bi = 0; bi < canonicalBundles.length; bi++) {
+      var inst = canonicalBundles[bi];
+      var bRow = bundlesById[inst.bundle_id];
+      var expectedComps = compsByBundleId[inst.bundle_id] || [];
+      var bPriceSen = bRow ? parseBundlePriceSen_(bRow.bundle_price_sen) : null;
+
+      if (!bRow || !isTruthyBool_(bRow.active) || expectedComps.length < 2 || bPriceSen === null) {
+        markBundleUnavailable_(bi, inst.bundle_id, 'inactive');
+        continue;
+      }
+
+      if (inst.components.length !== expectedComps.length) {
+        var compErrFields = {};
+        compErrFields['lines[' + inst.origIndex + '].components'] = 'Component count does not match bundle definition';
+        return { ok: false, error: { code: 'INVALID_INPUT', message: 'Invalid bundle components', detail: { fields: compErrFields } } };
+      }
+
+      var expectedByIdx = {};
+      for (var ec = 0; ec < expectedComps.length; ec++) {
+        expectedByIdx[Number(expectedComps[ec].component_index)] = expectedComps[ec];
+      }
+
+      var compDocs = [];
+      var chosenRetailSum = 0;
+      var minPossibleRetailSen = 0;
+      var bundleInactive = false;
+      var bundleFrozenOrUnavail = false;
+
+      for (var ci = 0; ci < inst.components.length; ci++) {
+        var chosen = inst.components[ci];
+        var expComp = expectedByIdx[chosen.component_index];
+        if (!expComp) {
+          var idxErrFields = {};
+          idxErrFields['lines[' + inst.origIndex + '].components'] = 'Unexpected component_index ' + chosen.component_index;
+          return { ok: false, error: { code: 'INVALID_INPUT', message: 'Invalid bundle components', detail: { fields: idxErrFields } } };
+        }
+        var expItemId = String(expComp.component_item_id || '').trim();
+        var itemRows = merchByItem[expItemId] || [];
+        for (var ir = 0; ir < itemRows.length; ir++) {
+          if (isLishifuSku_(itemRows[ir]) || !isTruthyBool_(itemRows[ir].is_public)) {
+            return { ok: false, error: { code: 'INVALID_INPUT', message: 'Item cannot be ordered publicly', detail: { fields: { lines: expItemId } } } };
+          }
+        }
+        var lowestItemRetail = null;
+        for (var ir2 = 0; ir2 < itemRows.length; ir2++) {
+          if (isVariantCatalogSellable_(itemRows[ir2], colsById)) {
+            var irp = parsePriceSen_(itemRows[ir2].price_rm);
+            if (lowestItemRetail === null || irp < lowestItemRetail) lowestItemRetail = irp;
+          }
+        }
+
+        var chosenSku = merchById[chosen.sku_id];
+        if ((chosenSku && isLishifuSku_(chosenSku)) || chosen.sku_id.indexOf('理事服') !== -1) {
+          return { ok: false, error: { code: 'INVALID_INPUT', message: 'Item cannot be ordered publicly', detail: { fields: { lines: chosen.sku_id } } } };
+        }
+        if (!chosenSku || String(chosenSku.item_id || '').trim() !== expItemId) {
+          var matchErrFields = {};
+          matchErrFields['lines[' + inst.origIndex + '].components'] = 'SKU ' + chosen.sku_id + ' does not belong to component item ' + expItemId;
+          return { ok: false, error: { code: 'INVALID_INPUT', message: 'Invalid bundle component SKU', detail: { fields: matchErrFields } } };
+        }
+        if (!isTruthyBool_(chosenSku.is_public)) {
+          return { ok: false, error: { code: 'INVALID_INPUT', message: 'Item cannot be ordered publicly', detail: { fields: { lines: chosen.sku_id } } } };
+        }
+
+        addRequiredSku_(chosen.sku_id, 1);
+
+        if (!isVariantCatalogSellable_(chosenSku, colsById) || lowestItemRetail === null) {
+          bundleInactive = true;
+        } else if (frozenSkus && frozenSkus[chosen.sku_id]) {
+          bundleFrozenOrUnavail = true;
+        } else {
+          var chosenRetailSen = parsePriceSen_(chosenSku.price_rm);
+          chosenRetailSum += chosenRetailSen;
+          minPossibleRetailSen += lowestItemRetail;
+          compDocs.push({
+            component_index: chosen.component_index,
+            sku_id: chosen.sku_id,
+            retail_sen: chosenRetailSen,
+            name_zh: chosenSku.name_zh || '',
+            name_en: chosenSku.name_en || '',
+            variant_label: chosenSku.variant_label || ''
+          });
+        }
+      }
+
+      if (bundleInactive || (!bundleFrozenOrUnavail && bPriceSen > minPossibleRetailSen)) {
+        markBundleUnavailable_(bi, inst.bundle_id, 'inactive');
+      } else if (bundleFrozenOrUnavail) {
+        markBundleUnavailable_(bi, inst.bundle_id, 'unavailable');
+      } else {
+        serverTotalSen += bPriceSen;
+        quoteBundles.push({
+          bundle_id: inst.bundle_id,
+          price_sen: bPriceSen,
+          savings_sen: chosenRetailSum - bPriceSen
+        });
+        validBundles.push({
+          bundleIndex: bi,
+          bundle_id: inst.bundle_id,
+          price_sen: bPriceSen,
+          compDocs: compDocs
+        });
+      }
+    }
+
+    var failingSkuSet = {};
+    for (var rs = 0; rs < requiredSkuOrder.length; rs++) {
+      var reqSkuId = requiredSkuOrder[rs];
+      var reqSkuObj = merchById[reqSkuId];
+      var reqQty = requiredQtyBySku[reqSkuId];
+      var avail = availMap[reqSkuId] || { hasPhysical: false, rawAvailable: null, publicAvailable: 0 };
+      var sellable = isSkuSellable_(reqSkuObj, colsById, frozenSkus, avail);
+      if (!sellable || avail.rawAvailable < reqQty) {
+        failingSkuSet[reqSkuId] = true;
+        unavailableLines.push({ sku_id: reqSkuId, available: avail.publicAvailable });
+      }
+    }
+
+    for (var vbIdx = 0; vbIdx < validBundles.length; vbIdx++) {
+      var vbCheck = validBundles[vbIdx];
+      for (var vbc = 0; vbc < vbCheck.compDocs.length; vbc++) {
+        if (failingSkuSet[vbCheck.compDocs[vbc].sku_id]) {
+          markBundleUnavailable_(vbCheck.bundleIndex, vbCheck.bundle_id, 'unavailable');
+          break;
+        }
+      }
+    }
+
+    if (unavailableLines.length > 0 || unavailableBundles.length > 0) {
+      var unavailDetail = { lines: unavailableLines };
+      if (unavailableBundles.length > 0) unavailDetail.bundles = unavailableBundles;
+      return { ok: false, error: { code: 'UNAVAILABLE', message: 'One or more items are unavailable', detail: unavailDetail } };
     }
 
     // Slot check under lock (Section 5.8).
@@ -413,14 +701,16 @@ function handleOrderCreate_(ctx, body) {
       return { ok: false, error: { code: 'SLOT_FULL', message: 'Selected pickup slot is full', detail: { slot_id: slotId } } };
     }
 
-    // Quote & catalogue_version check — zero writes on mismatch (Section 5.5 / T12, T50).
+    // Quote & catalogue_version check — zero writes on mismatch (Section 5.5 / T12, T50, T70).
     if (quotedVersion !== snap.version || quotedTotal !== serverTotalSen) {
+      var priceDetail = { version: snap.version, total_sen: serverTotalSen, lines: quoteLines };
+      if (quoteBundles.length > 0) priceDetail.bundles = quoteBundles;
       return {
         ok: false,
         error: {
           code: 'PRICE_CHANGED',
           message: 'Catalogue version or total changed; please confirm the updated quote',
-          detail: { version: snap.version, total_sen: serverTotalSen, lines: quoteLines }
+          detail: priceDetail
         }
       };
     }
@@ -453,8 +743,34 @@ function handleOrderCreate_(ctx, body) {
         name_zh: orderLineDocs[w].name_zh,
         name_en: orderLineDocs[w].name_en,
         variant_label: orderLineDocs[w].variant_label,
-        created_at: lctx.nowIso
+        created_at: lctx.nowIso,
+        bundle_id: '',
+        bundle_instance_id: '',
+        component_index: ''
       });
+    }
+    for (var wb = 0; wb < validBundles.length; wb++) {
+      var vb = validBundles[wb];
+      var bundleInstanceId = orderId + '-B' + (wb + 1);
+      var allocatedArr = allocateBundlePriceSen_(vb.price_sen, vb.compDocs);
+      for (var wc = 0; wc < vb.compDocs.length; wc++) {
+        var cDoc = vb.compDocs[wc];
+        linesToWrite.push({
+          line_id: generateId_('OL'),
+          order_id: orderId,
+          op_id: opId,
+          sku_id: cDoc.sku_id,
+          qty: 1,
+          unit_price_sen: allocatedArr[wc],
+          name_zh: cDoc.name_zh,
+          name_en: cDoc.name_en,
+          variant_label: cDoc.variant_label,
+          created_at: lctx.nowIso,
+          bundle_id: vb.bundle_id,
+          bundle_instance_id: bundleInstanceId,
+          component_index: cDoc.component_index
+        });
+      }
     }
 
     // Commit sequence (Section 5.1 / T05, T49): OrderLines first, Orders header last.
@@ -541,6 +857,7 @@ function handleOrderCreate_(ctx, body) {
       cfg: cfg,
       slot: slot,
       dest: dest,
+      snap: snap,
       ack_message_key: ackMessageKey
     };
   });
@@ -584,7 +901,8 @@ function handleOrderCreate_(ctx, body) {
     outDest,
     qrDataUrl,
     outUploadCount,
-    lockedResult.cfg
+    lockedResult.cfg,
+    lockedResult.snap
   );
 
   return { ok: true, data: { order: payload, token: token } };
@@ -943,12 +1261,23 @@ function confirmPayment_(ctx, params) {
     });
     var availMap = computeAvailability_(ctx, { orders: orders, recordHealth: false });
     var frozenSkus = getIntegrityFrozenSkus_(ctx);
+    var confirmNeededBySku = {};
+    var confirmSkuOrder = [];
     for (var l = 0; l < orderLines.length; l++) {
-      var av = availMap[orderLines[l].sku_id];
-      if (frozenSkus[orderLines[l].sku_id] || !av || !av.hasPhysical || av.rawAvailable < Number(orderLines[l].qty)) {
+      var cSku = String(orderLines[l].sku_id);
+      if (!Object.prototype.hasOwnProperty.call(confirmNeededBySku, cSku)) {
+        confirmNeededBySku[cSku] = 0;
+        confirmSkuOrder.push(cSku);
+      }
+      confirmNeededBySku[cSku] += Number(orderLines[l].qty) || 0;
+    }
+    for (var cl = 0; cl < confirmSkuOrder.length; cl++) {
+      var cSkuId = confirmSkuOrder[cl];
+      var av = availMap[cSkuId];
+      if (frozenSkus[cSkuId] || !av || !av.hasPhysical || av.rawAvailable < confirmNeededBySku[cSkuId]) {
         if (ord.status !== 'expired') updateRowCell_(ctx, 'Orders', ord._rowIndex, 'status', 'expired');
         updateOrderFlag_(ctx, ord, 'refund_owed', true);
-        return { ok: false, error: { code: 'UNAVAILABLE', message: 'Insufficient fresh availability to reinstate expired order; refund required', detail: { sku_id: orderLines[l].sku_id } } };
+        return { ok: false, error: { code: 'UNAVAILABLE', message: 'Insufficient fresh availability to reinstate expired order; refund required', detail: { sku_id: cSkuId } } };
       }
     }
   }
@@ -1096,10 +1425,21 @@ function reinstateOrder_(ctx, params) {
   });
   var availMap = computeAvailability_(ctx, { orders: orders, recordHealth: false });
   var frozenSkus = getIntegrityFrozenSkus_(ctx);
+  var reinstateNeededBySku = {};
+  var reinstateSkuOrder = [];
   for (var l = 0; l < orderLines.length; l++) {
-    var av = availMap[orderLines[l].sku_id];
-    if (frozenSkus[orderLines[l].sku_id] || !av || !av.hasPhysical || av.rawAvailable < Number(orderLines[l].qty)) {
-      return { ok: false, error: { code: 'UNAVAILABLE', message: 'Insufficient fresh availability to reinstate order', detail: { sku_id: orderLines[l].sku_id } } };
+    var rSku = String(orderLines[l].sku_id);
+    if (!Object.prototype.hasOwnProperty.call(reinstateNeededBySku, rSku)) {
+      reinstateNeededBySku[rSku] = 0;
+      reinstateSkuOrder.push(rSku);
+    }
+    reinstateNeededBySku[rSku] += Number(orderLines[l].qty) || 0;
+  }
+  for (var rl = 0; rl < reinstateSkuOrder.length; rl++) {
+    var rSkuId = reinstateSkuOrder[rl];
+    var av = availMap[rSkuId];
+    if (frozenSkus[rSkuId] || !av || !av.hasPhysical || av.rawAvailable < reinstateNeededBySku[rSkuId]) {
+      return { ok: false, error: { code: 'UNAVAILABLE', message: 'Insufficient fresh availability to reinstate order', detail: { sku_id: rSkuId } } };
     }
   }
 

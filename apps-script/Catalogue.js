@@ -181,6 +181,172 @@ function isSkuSellable_(sku, collectionsById, frozenSkus, availInfo) {
 }
 
 /**
+ * Parse positive integer sen from Bundles.bundle_price_sen.
+ */
+function parseBundlePriceSen_(val) {
+  if (val === '' || val === null || val === undefined) return null;
+  var n = Number(val);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) return null;
+  return n;
+}
+
+/**
+ * Check if a SKU variant is structurally sellable in the catalogue (ignores live stock/freeze).
+ */
+function isVariantCatalogSellable_(sku, collectionsById) {
+  if (!sku || isLishifuSku_(sku)) return false;
+  if (!isTruthyBool_(sku.is_public) || !isTruthyBool_(sku.active)) return false;
+  var col = collectionsById[String(sku.collection_id || '')];
+  if (!col || !isTruthyBool_(col.active)) return false;
+  if (parsePriceSen_(sku.price_rm) === null) return false;
+  return true;
+}
+
+/**
+ * Group Merch rows by trimmed item_id.
+ */
+function indexMerchByItem_(merchRows) {
+  var map = {};
+  for (var i = 0; i < (merchRows || []).length; i++) {
+    var m = merchRows[i];
+    var itemId = String(m.item_id || '').trim();
+    if (!itemId) continue;
+    if (!map[itemId]) map[itemId] = [];
+    map[itemId].push(m);
+  }
+  return map;
+}
+
+/**
+ * Group BundleComponents rows by trimmed bundle_id, sorted by component_index ascending.
+ */
+function indexBundleComponents_(componentRows) {
+  var map = {};
+  for (var i = 0; i < (componentRows || []).length; i++) {
+    var c = componentRows[i];
+    var bid = String(c.bundle_id || '').trim();
+    if (!bid) continue;
+    if (!map[bid]) map[bid] = [];
+    map[bid].push(c);
+  }
+  var keys = Object.keys(map);
+  for (var k = 0; k < keys.length; k++) {
+    map[keys[k]].sort(function (a, b) {
+      return (Number(a.component_index) || 0) - (Number(b.component_index) || 0);
+    });
+  }
+  return map;
+}
+
+/**
+ * Evaluate a bundle for public GET ?op=catalogue (CONTRACT.md §2.1).
+ * Returns allowlisted bundle object, or null if inactive/unsellable/invalid (omission rule).
+ */
+function evaluateBundleCatalogEntry_(bundleRow, compRows, merchByItem, collectionsById, frozenSkus, availMap) {
+  if (!bundleRow || !isTruthyBool_(bundleRow.active)) return null;
+  var priceSen = parseBundlePriceSen_(bundleRow.bundle_price_sen);
+  if (priceSen === null) return null;
+  if (!Array.isArray(compRows) || compRows.length < 2) return null;
+
+  var outComponents = [];
+  var itemCounts = {};
+  var optionsByItem = {};
+  var minRetailSen = 0;
+
+  for (var i = 0; i < compRows.length; i++) {
+    var comp = compRows[i];
+    var compIdx = Number(comp.component_index);
+    if (!Number.isInteger(compIdx) || compIdx !== i + 1) return null;
+
+    var itemId = String(comp.component_item_id || '').trim();
+    var itemRows = merchByItem[itemId] || [];
+    if (itemRows.length === 0) return null;
+
+    var hasPublicRow = false;
+    var hasActiveCollectionRow = false;
+    var sellableOptions = [];
+    var lowestOptionSen = null;
+
+    for (var r = 0; r < itemRows.length; r++) {
+      var sku = itemRows[r];
+      if (isLishifuSku_(sku) || !isTruthyBool_(sku.is_public)) {
+        return null;
+      }
+      hasPublicRow = true;
+      var col = collectionsById[String(sku.collection_id || '')];
+      if (col && isTruthyBool_(col.active)) {
+        hasActiveCollectionRow = true;
+      }
+      if (isVariantCatalogSellable_(sku, collectionsById)) {
+        var unitPriceSen = parsePriceSen_(sku.price_rm);
+        var avail = availMap[sku.sku_id];
+        var liveAvail = (frozenSkus && frozenSkus[sku.sku_id]) || !avail || !avail.hasPhysical
+          ? 0
+          : avail.publicAvailable;
+        sellableOptions.push({
+          sku_id: sku.sku_id,
+          variant_label: sku.variant_label || '',
+          unit_price_sen: unitPriceSen,
+          available: liveAvail
+        });
+        if (lowestOptionSen === null || unitPriceSen < lowestOptionSen) {
+          lowestOptionSen = unitPriceSen;
+        }
+      }
+    }
+
+    if (!hasPublicRow || !hasActiveCollectionRow || sellableOptions.length === 0 || lowestOptionSen === null) {
+      return null;
+    }
+
+    minRetailSen += lowestOptionSen;
+    itemCounts[itemId] = (itemCounts[itemId] || 0) + 1;
+    optionsByItem[itemId] = sellableOptions;
+    outComponents.push({
+      component_index: compIdx,
+      item_id: itemId,
+      label_zh: comp.slot_label_zh || '',
+      label_en: comp.slot_label_en || '',
+      options: sellableOptions
+    });
+  }
+
+  if (priceSen > minRetailSen) return null;
+  var savingsSen = minRetailSen - priceSen;
+
+  var bundleAvailable = true;
+  var distinctItems = Object.keys(itemCounts);
+  for (var d = 0; d < distinctItems.length; d++) {
+    var iid = distinctItems[d];
+    var needed = itemCounts[iid];
+    var opts = optionsByItem[iid] || [];
+    var totalItemAvail = 0;
+    for (var o = 0; o < opts.length; o++) {
+      totalItemAvail += opts[o].available;
+    }
+    if (totalItemAvail < needed) {
+      bundleAvailable = false;
+      break;
+    }
+  }
+
+  return pickAllowlistedBundle_({
+    bundle_id: String(bundleRow.bundle_id || '').trim(),
+    name_zh: bundleRow.name_zh || '',
+    name_en: bundleRow.name_en || '',
+    description_zh: bundleRow.description_zh || '',
+    description_en: bundleRow.description_en || '',
+    sort: Number(bundleRow.sort_order) || 0,
+    price_sen: priceSen,
+    min_retail_sen: minRetailSen,
+    savings_sen: savingsSen,
+    sellable: true,
+    available: bundleAvailable,
+    components: outComponents
+  });
+}
+
+/**
  * Evaluate live pause reasons from current data (Section 5.13).
  * Returns internal reasons array (never exposed publicly in SHOP_PAUSED detail).
  */
@@ -275,6 +441,8 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
         var parsedSnap = JSON.parse(latest.json);
         if (parsedSnap && typeof parsedSnap === 'object') {
           parsedSnap.version = snapVersion;
+          if (!Array.isArray(parsedSnap.bundles)) parsedSnap.bundles = [];
+          if (!Array.isArray(parsedSnap.bundle_components)) parsedSnap.bundle_components = [];
           if (!bypassCache) {
             try {
               var snapStr = JSON.stringify(parsedSnap);
@@ -293,6 +461,8 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
 
   var merchRows = readTable_(ctx, 'Merch');
   var colRows = readTable_(ctx, 'Collections');
+  var bundleRows = readTable_(ctx, 'Bundles');
+  var bundleCompRows = readTable_(ctx, 'BundleComponents');
   var textRows = readTable_(ctx, 'Text');
   var sgRows = readTable_(ctx, 'SizeGuides');
   var annRows = readTable_(ctx, 'Announcements');
@@ -325,6 +495,8 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
     version: snapVersion,
     merch: merchRows,
     collections: colRows,
+    bundles: bundleRows,
+    bundle_components: bundleCompRows,
     text: textMap,
     size_guides: sizeGuides,
     announcements: annRows
@@ -338,6 +510,32 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
     } catch (_) { /* ignore >100KB */ }
   }
   return built;
+}
+
+/**
+ * Retrieve a specific published snapshot version (for order.get bundle metadata).
+ */
+function getCatalogueSnapshotByVersion_(ctx, version) {
+  var targetVer = Number(version);
+  if (Number.isFinite(targetVer) && targetVer > 0) {
+    var snapshots = readTable_(ctx, 'Snapshots');
+    for (var i = snapshots.length - 1; i >= 0; i--) {
+      if (Number(snapshots[i].version) === targetVer && snapshots[i].json) {
+        try {
+          var parsed = JSON.parse(snapshots[i].json);
+          if (parsed && typeof parsed === 'object') {
+            parsed.version = targetVer;
+            if (!Array.isArray(parsed.bundles)) parsed.bundles = [];
+            if (!Array.isArray(parsed.bundle_components)) parsed.bundle_components = [];
+            return parsed;
+          }
+        } catch (_) {
+          // fall through
+        }
+      }
+    }
+  }
+  return getCurrentCatalogueSnapshot_(ctx, false);
 }
 
 /**
@@ -410,6 +608,28 @@ function getPublicCatalogue_(ctx) {
     }));
   }
 
+  var merchByItem = indexMerchByItem_(snap.merch);
+  var compsByBundle = indexBundleComponents_(snap.bundle_components || []);
+  var rawBundles = Array.isArray(snap.bundles) ? snap.bundles : [];
+  var publicBundles = [];
+  for (var b = 0; b < rawBundles.length; b++) {
+    var bRow = rawBundles[b];
+    var bid = String(bRow.bundle_id || '').trim();
+    var entry = evaluateBundleCatalogEntry_(
+      bRow,
+      compsByBundle[bid] || [],
+      merchByItem,
+      collectionsById,
+      frozenSkus,
+      availMap
+    );
+    if (entry) publicBundles.push(entry);
+  }
+  publicBundles.sort(function (a, b) {
+    if (a.sort !== b.sort) return a.sort - b.sort;
+    return String(a.bundle_id).localeCompare(String(b.bundle_id));
+  });
+
   // Announcements: show_from inclusive, show_until exclusive (Section 5.14).
   var publicAnns = [];
   for (var a = 0; a < snap.announcements.length; a++) {
@@ -461,6 +681,7 @@ function getPublicCatalogue_(ctx) {
     shop: { state: shopState, message: shopMsg },
     collections: publicCollections,
     skus: publicSkus,
+    bundles: publicBundles,
     announcements: publicAnns,
     slots: publicSlots,
     size_guides: snap.size_guides,
