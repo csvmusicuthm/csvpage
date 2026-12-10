@@ -946,4 +946,135 @@ test('UI Polish & Safety: status-chip/order-heading CSS, replace_receipt wording
   assert.ok(Array.isArray(snap.merch) && snap.merch.length > 0);
 });
 
+test('Phase 2 optimization pass: lazy openById, single-RPC readTable_, 100KB cache guard, complete cache invalidation, and tighter lock scope', () => {
+  const rt = createPhase1Runtime();
+  seedStandardShop(rt);
+
+  // 1) Unknown doPost op & invalid pre-lock inputs touch zero openById() and zero getValues()
+  const open0 = rt.stats.openByIdCalls;
+  const val0 = rt.stats.getValuesCalls;
+  const prop0 = rt.stats.getPropertiesCalls;
+
+  const unk = rt.callPost({ op: 'staff.secretAdmin' });
+  assert.equal(unk.ok, false);
+  assert.equal(unk.error.code, 'UNKNOWN_OP');
+  assert.equal(rt.stats.getPropertiesCalls, prop0, 'Unknown op must not call getProperties()');
+
+  const badCreate = rt.callPost({ op: 'order.create', request_id: '' });
+  assert.equal(badCreate.ok, false);
+  assert.equal(badCreate.error.code, 'INVALID_INPUT');
+
+  const heicUpload = rt.callPost({ op: 'order.uploadReceipt', order_id: 'ORD-1', token: 'TOK', mime_type: 'image/heic', file_base64: 'AAAA' });
+  assert.equal(heicUpload.ok, false);
+  assert.equal(heicUpload.error.code, 'FILE_REJECTED');
+
+  assert.equal(rt.stats.openByIdCalls, open0, 'Pre-lock rejections & unknown ops must skip openById()');
+  assert.equal(rt.stats.getValuesCalls, val0, 'Pre-lock rejections & unknown ops must skip getValues()');
+
+  // 2) Single-RPC cold readTable_ takes exactly 1 getValuesCalls (header + data in one call)
+  const coldCtx = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
+  assert.equal(rt.stats.openByIdCalls, open0, 'createExecContext_ must defer openById() until sheet access');
+  const valBeforeRead = rt.stats.getValuesCalls;
+  const merchRows = rt.vm.readTable_(coldCtx, 'Merch');
+  assert.ok(merchRows.length > 0);
+  assert.equal(rt.stats.getValuesCalls - valBeforeRead, 1, 'Cold readTable_ must combine header + data into 1 getValues()');
+
+  // 3) 95KB UTF-8 guard skips CacheService.put cleanly for oversized payloads
+  let putCalled = 0;
+  const origCache = rt.vm.CacheService.getScriptCache;
+  rt.vm.CacheService.getScriptCache = () => {
+    const inner = origCache();
+    return {
+      get: (k) => inner.get(k),
+      put: (k, v, ttl) => { putCalled++; return inner.put(k, v, ttl); },
+      remove: (k) => inner.remove(k)
+    };
+  };
+  rt.vm.putCachedCatalogueEnvelopeJson_('x'.repeat(96000));
+  assert.equal(putCalled, 0, 'Oversized payload (>95KB) must bypass CacheService.put');
+  rt.vm.CacheService.getScriptCache = origCache;
+
+  // 4) executeStockOperation_ and setConfigValue_(shop_open) invalidate catalogue cache
+  const warmCat1 = rt.callGet('catalogue');
+  assert.equal(warmCat1.ok, true);
+  assert.equal(warmCat1.data.skus.find((s) => s.sku_id === 'SG-TEE-M').available, 10);
+
+  rt.vm.executeStockOperation_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }), {
+    type: 'adjust',
+    ref: 'ADJ-OPT-1',
+    entries: [{ sku_id: 'SG-TEE-M', delta: -3, reason: 'audit' }]
+  });
+  const afterStockCat = rt.callGet('catalogue');
+  assert.equal(afterStockCat.data.skus.find((s) => s.sku_id === 'SG-TEE-M').available, 7);
+
+  rt.vm.setConfigValue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }), 'shop_open', 'false');
+  const afterCfgCat = rt.callGet('catalogue');
+  assert.equal(afterCfgCat.data.shop.state, 'closed');
+  rt.vm.setConfigValue_(rt.vm.createExecContext_({ nowMs: rt.getNowMs() }), 'shop_open', 'true');
+
+  // 5) Tighter lock scope: order.create, order.uploadReceipt (reusing tab handles), order.reschedule, order.cancel
+  const created = rt.callPost({
+    op: 'order.create',
+    request_id: 'req-p2-opt-1',
+    quoted_version: 1,
+    quoted_total_sen: 4500,
+    lines: [{ sku_id: 'SG-TEE-M', qty: 1 }],
+    name: 'Opt Buyer',
+    whatsapp: '012-3456789',
+    email: 'opt@example.com',
+    slot_id: 'S1',
+    consent_policy_version: '2026-10-a'
+  });
+  assert.equal(created.ok, true);
+
+  // Replay preserves exact order & token with outside-lock read-only assembly
+  const replay = rt.callPost({
+    op: 'order.create',
+    request_id: 'req-p2-opt-1',
+    quoted_version: 1,
+    quoted_total_sen: 4500,
+    lines: [{ sku_id: 'SG-TEE-M', qty: 1 }],
+    name: 'Opt Buyer',
+    whatsapp: '012-3456789',
+    email: 'opt@example.com',
+    slot_id: 'S1',
+    consent_policy_version: '2026-10-a'
+  });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.data.order.order_id, created.data.order.order_id);
+  assert.equal(replay.data.token, created.data.token);
+
+  const pngB64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9]).toString('base64');
+  const sheetsBeforeUp = rt.stats.getSheetByNameCalls;
+  const uploaded = rt.callPost({
+    op: 'order.uploadReceipt',
+    order_id: created.data.order.order_id,
+    token: created.data.token,
+    mime_type: 'image/png',
+    file_base64: pngB64
+  });
+  assert.equal(uploaded.ok, true);
+  assert.equal(uploaded.data.order.display_state, 'awaiting_verification');
+  assert.equal(rt.stats.driveWritesInsideLock, 0);
+  // Step 3 reuses ctx tab handles across all 10 unique tabs touched (Config, Orders, UploadLog, TransitionLog, OrderLines, Allocations, BankTransactions, Operations, Slots, PaymentDestinations)
+  assert.ok(rt.stats.getSheetByNameCalls - sheetsBeforeUp <= 10, 'uploadReceipt must reuse tab handles across Step 1 and Step 3');
+
+  const reqCancel = rt.callPost({
+    op: 'order.requestCancel',
+    order_id: created.data.order.order_id,
+    token: created.data.token
+  });
+  assert.equal(reqCancel.ok, true);
+  assert.ok(reqCancel.data.order.flags.includes('cancel_requested'));
+
+  const resched = rt.callPost({
+    op: 'order.reschedule',
+    order_id: created.data.order.order_id,
+    token: created.data.token,
+    slot_id: 'S2'
+  });
+  assert.equal(resched.ok, true);
+  assert.equal(resched.data.order.slot.slot_id, 'S2');
+});
+
 

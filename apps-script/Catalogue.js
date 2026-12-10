@@ -7,6 +7,22 @@
 var CATALOGUE_CACHE_KEY_ = 'p1_catalogue_static_v1';
 var CATALOGUE_FULL_CACHE_KEY_ = 'p1_catalogue_full_v1';
 var CATALOGUE_FULL_CACHE_TTL_SEC_ = 60;
+var CATALOGUE_CACHE_MAX_BYTES_ = 95000;
+
+function utf8ByteLength_(str) {
+  var s = String(str || '');
+  var bytes = 0;
+  for (var i = 0; i < s.length; i++) {
+    var code = s.charCodeAt(i);
+    if (code <= 0x7f) bytes += 1;
+    else if (code <= 0x7ff) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
 
 function getCachedCatalogueEnvelopeJson_() {
   try {
@@ -18,7 +34,9 @@ function getCachedCatalogueEnvelopeJson_() {
 
 function putCachedCatalogueEnvelopeJson_(jsonStr) {
   try {
-    CacheService.getScriptCache().put(CATALOGUE_FULL_CACHE_KEY_, String(jsonStr), CATALOGUE_FULL_CACHE_TTL_SEC_);
+    var payload = String(jsonStr);
+    if (utf8ByteLength_(payload) > CATALOGUE_CACHE_MAX_BYTES_) return;
+    CacheService.getScriptCache().put(CATALOGUE_FULL_CACHE_KEY_, payload, CATALOGUE_FULL_CACHE_TTL_SEC_);
   } catch (_) { /* ignore oversized or cache errors */ }
 }
 
@@ -258,7 +276,12 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
         if (parsedSnap && typeof parsedSnap === 'object') {
           parsedSnap.version = snapVersion;
           if (!bypassCache) {
-            try { cache.put(CATALOGUE_CACHE_KEY_, JSON.stringify(parsedSnap), 60); } catch (_) { /* ignore >100KB */ }
+            try {
+              var snapStr = JSON.stringify(parsedSnap);
+              if (utf8ByteLength_(snapStr) <= CATALOGUE_CACHE_MAX_BYTES_) {
+                cache.put(CATALOGUE_CACHE_KEY_, snapStr, 60);
+              }
+            } catch (_) { /* ignore >100KB */ }
           }
           return parsedSnap;
         }
@@ -307,7 +330,12 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
     announcements: annRows
   };
   if (!bypassCache) {
-    try { cache.put(CATALOGUE_CACHE_KEY_, JSON.stringify(built), 60); } catch (_) { /* ignore >100KB */ }
+    try {
+      var builtStr = JSON.stringify(built);
+      if (utf8ByteLength_(builtStr) <= CATALOGUE_CACHE_MAX_BYTES_) {
+        cache.put(CATALOGUE_CACHE_KEY_, builtStr, 60);
+      }
+    } catch (_) { /* ignore >100KB */ }
   }
   return built;
 }

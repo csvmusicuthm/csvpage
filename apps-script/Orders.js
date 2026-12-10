@@ -297,45 +297,19 @@ function handleOrderCreate_(ctx, body) {
         if (existing.fingerprint !== fingerprint) {
           return { ok: false, error: { code: 'REQUEST_CONFLICT', message: 'Request ID already used with different checkout details', detail: {} } };
         }
-        var existingLines = readTable_(lctx, 'OrderLines').filter(function (ln) {
-          return ln.order_id === existing.order_id && ln.op_id === existing.op_id;
-        });
-        var existingEff = effectiveStatus_(existing, lctx.nowMs);
-        var existingBalances = computeEffectiveOrderBalances_(lctx, existing, existingEff);
-        var existingUploads = countCompletedUploads_(lctx, existing.order_id);
-        var existingCfg = readConfig_(lctx);
-        var existingSlot = findSlot_(lctx, existing.slot_id);
-        var existingDest = findDestination_(lctx, existing.dest_id);
         return {
           ok: true,
           replay: true,
           order: existing,
-          lines: existingLines,
-          balances: existingBalances,
-          uploadCount: existingUploads,
-          cfg: existingCfg,
-          slot: existingSlot,
-          dest: existingDest
+          cfg: readConfig_(lctx)
         };
       }
     }
-
-    // Run recovery under lock before stock-changing checks (Section 5.1).
-    runRecovery_(lctx);
-    orders = readTable_(lctx, 'Orders');
 
     var cfg = readConfig_(lctx);
     if (!cfg.shop_open) {
       return { ok: false, error: { code: 'SHOP_CLOSED', message: cfg.closed_message, detail: {} } };
     }
-
-    var targetSkuIds = aggLines.map(function (x) { return x.sku_id; });
-    var frozenSkus = getIntegrityFrozenSkus_(lctx);
-    var pauseReasons = evaluateLivePauseReasons_(lctx, cfg, orders, frozenSkus, targetSkuIds);
-    if (pauseReasons.length > 0) {
-      return { ok: false, error: { code: 'SHOP_PAUSED', message: cfg.paused_message, detail: {} } };
-    }
-
     if (consentVer !== cfg.policy_version) {
       return { ok: false, error: { code: 'INVALID_INPUT', message: 'Outdated privacy/policy version', detail: { fields: { consent_policy_version: cfg.policy_version } } } };
     }
@@ -345,6 +319,17 @@ function handleOrderCreate_(ctx, body) {
     for (var q = 0; q < aggLines.length; q++) totalUnits += aggLines[q].qty;
     if (totalUnits > cfg.max_units_per_order) {
       return { ok: false, error: { code: 'LIMIT_REACHED', message: 'Maximum units per order exceeded', detail: { limit: 'max_units_per_order' } } };
+    }
+
+    // Run recovery under lock before stock-changing checks (Section 5.1).
+    runRecovery_(lctx);
+    orders = readTable_(lctx, 'Orders');
+
+    var targetSkuIds = aggLines.map(function (x) { return x.sku_id; });
+    var frozenSkus = getIntegrityFrozenSkus_(lctx);
+    var pauseReasons = evaluateLivePauseReasons_(lctx, cfg, orders, frozenSkus, targetSkuIds);
+    if (pauseReasons.length > 0) {
+      return { ok: false, error: { code: 'SHOP_PAUSED', message: cfg.paused_message, detail: {} } };
     }
 
     var pendingForContact = 0;
@@ -565,7 +550,22 @@ function handleOrderCreate_(ctx, body) {
   }
   if (!lockedResult.ok) return lockedResult;
 
-  // 3. Outside ScriptLock: fetch/cache QR data URL, opt-in instant send, and assemble response.
+  // 3. Outside ScriptLock: replay read-only assembly, QR data URL, opt-in instant send.
+  var outLines = lockedResult.lines;
+  var outBalances = lockedResult.balances;
+  var outUploadCount = lockedResult.uploadCount;
+  var outSlot = lockedResult.slot;
+  var outDest = lockedResult.dest;
+  if (lockedResult.replay) {
+    outLines = readTable_(ctx, 'OrderLines').filter(function (ln) {
+      return ln.order_id === lockedResult.order.order_id && ln.op_id === lockedResult.order.op_id;
+    });
+    var replayEff = effectiveStatus_(lockedResult.order, ctx.nowMs);
+    outBalances = computeEffectiveOrderBalances_(ctx, lockedResult.order, replayEff);
+    outUploadCount = countCompletedUploads_(ctx, lockedResult.order.order_id);
+    outSlot = findSlot_(ctx, lockedResult.order.slot_id);
+    outDest = findDestination_(ctx, lockedResult.order.dest_id);
+  }
   if (!lockedResult.replay && lockedResult.ack_message_key &&
       typeof isEmailQueueOnly_ === 'function' && !isEmailQueueOnly_(ctx) &&
       typeof trySendSingleEmailNow_ === 'function') {
@@ -573,17 +573,17 @@ function handleOrderCreate_(ctx, body) {
       trySendSingleEmailNow_(ctx, lockedResult.ack_message_key);
     } catch (_) { /* Email reconciler / worker (5.10) retries */ }
   }
-  var qrDataUrl = getDestinationQrDataUrl_(ctx, lockedResult.dest);
+  var qrDataUrl = getDestinationQrDataUrl_(ctx, outDest);
   var token = deriveOrderToken_(lockedResult.order.order_id, lockedResult.order.token_version, ctx.props.server_secret, lockedResult.cfg.secret_epoch);
   var payload = formatOrderPayload_(
     ctx,
     lockedResult.order,
-    lockedResult.lines,
-    lockedResult.balances,
-    lockedResult.slot,
-    lockedResult.dest,
+    outLines,
+    outBalances,
+    outSlot,
+    outDest,
     qrDataUrl,
-    lockedResult.uploadCount,
+    outUploadCount,
     lockedResult.cfg
   );
 
@@ -630,10 +630,10 @@ function handleOrderCancel_(ctx, body) {
 
     var ord = auth.order;
     var eff = effectiveStatus_(ord, lctx.nowMs);
-    var slot = findSlot_(lctx, ord.slot_id);
-    var currentBalances = computeEffectiveOrderBalances_(lctx, ord, eff);
     if (eff !== 'pending_payment') {
-      var pubState = computeDisplayState_(ord, eff, currentBalances, slot, lctx.nowMs);
+      var errSlot = findSlot_(lctx, ord.slot_id);
+      var currentBalances = computeEffectiveOrderBalances_(lctx, ord, eff);
+      var pubState = computeDisplayState_(ord, eff, currentBalances, errSlot, lctx.nowMs);
       return { ok: false, error: { code: 'INVALID_STATE', message: 'Order can only be cancelled while awaiting payment', detail: { display_state: pubState } } };
     }
 
@@ -662,7 +662,7 @@ function handleOrderCancel_(ctx, body) {
     });
     invalidateCatalogueResponseCache_();
 
-    return { ok: true, order: ord, balances: balances, slot: slot, cfg: cfg };
+    return { ok: true, order: ord, balances: balances, cfg: cfg };
   });
 
   if (res && res.busy) return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };
@@ -670,9 +670,10 @@ function handleOrderCancel_(ctx, body) {
 
   var lines = readTable_(ctx, 'OrderLines').filter(function (ln) { return ln.order_id === res.order.order_id && ln.op_id === res.order.op_id; });
   var uploadCount = countCompletedUploads_(ctx, res.order.order_id);
+  var slot = findSlot_(ctx, res.order.slot_id);
   var dest = findDestination_(ctx, res.order.dest_id);
   var qrDataUrl = getDestinationQrDataUrl_(ctx, dest);
-  return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, res.balances, res.slot, dest, qrDataUrl, uploadCount, res.cfg) } };
+  return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, res.balances, slot, dest, qrDataUrl, uploadCount, res.cfg) } };
 }
 
 /**
@@ -687,10 +688,10 @@ function handleOrderRequestCancel_(ctx, body) {
     var ord = auth.order;
     var eff = effectiveStatus_(ord, lctx.nowMs);
     var flags = parseFlags_(ord.flags);
-    var balances = computeEffectiveOrderBalances_(lctx, ord, eff);
-    var slot = findSlot_(lctx, ord.slot_id);
     if (eff !== 'payment_submitted' || flags.indexOf('cancel_requested') !== -1) {
-      var pubState = computeDisplayState_(ord, eff, balances, slot, lctx.nowMs);
+      var errBalances = computeEffectiveOrderBalances_(lctx, ord, eff);
+      var errSlot = findSlot_(lctx, ord.slot_id);
+      var pubState = computeDisplayState_(ord, eff, errBalances, errSlot, lctx.nowMs);
       return { ok: false, error: { code: 'INVALID_STATE', message: 'Cancel request not allowed in current state', detail: { display_state: pubState } } };
     }
 
@@ -707,17 +708,19 @@ function handleOrderRequestCancel_(ctx, body) {
       reason: 'cancel_requested'
     });
 
-    return { ok: true, order: ord, balances: balances, slot: slot, cfg: cfg };
+    return { ok: true, order: ord, eff: eff, cfg: cfg };
   });
 
   if (res && res.busy) return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };
   if (!res.ok) return res;
 
   var lines = readTable_(ctx, 'OrderLines').filter(function (ln) { return ln.order_id === res.order.order_id && ln.op_id === res.order.op_id; });
+  var balances = computeEffectiveOrderBalances_(ctx, res.order, res.eff);
+  var slot = findSlot_(ctx, res.order.slot_id);
   var uploadCount = countCompletedUploads_(ctx, res.order.order_id);
   var dest = findDestination_(ctx, res.order.dest_id);
   var qrDataUrl = getDestinationQrDataUrl_(ctx, dest);
-  return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, res.balances, res.slot, dest, qrDataUrl, uploadCount, res.cfg) } };
+  return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, balances, slot, dest, qrDataUrl, uploadCount, res.cfg) } };
 }
 
 /**
@@ -738,10 +741,10 @@ function handleOrderReschedule_(ctx, body) {
     var eff = effectiveStatus_(ord, lctx.nowMs);
     var flags = parseFlags_(ord.flags);
     var currentSlot = findSlot_(lctx, ord.slot_id);
-    var balances = computeEffectiveOrderBalances_(lctx, ord, eff);
 
     if (eff !== 'pending_payment' && eff !== 'payment_submitted' && eff !== 'paid') {
-      var pubState = computeDisplayState_(ord, eff, balances, currentSlot, lctx.nowMs);
+      var errBalances = computeEffectiveOrderBalances_(lctx, ord, eff);
+      var pubState = computeDisplayState_(ord, eff, errBalances, currentSlot, lctx.nowMs);
       return { ok: false, error: { code: 'INVALID_STATE', message: 'Cannot reschedule in current state', detail: { display_state: pubState } } };
     }
 
@@ -789,17 +792,18 @@ function handleOrderReschedule_(ctx, body) {
     });
     invalidateCatalogueResponseCache_();
 
-    return { ok: true, order: ord, balances: balances, slot: targetSlot, cfg: cfg };
+    return { ok: true, order: ord, eff: eff, slot: targetSlot, cfg: cfg };
   });
 
   if (res && res.busy) return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };
   if (!res.ok) return res;
 
   var lines = readTable_(ctx, 'OrderLines').filter(function (ln) { return ln.order_id === res.order.order_id && ln.op_id === res.order.op_id; });
+  var balances = computeEffectiveOrderBalances_(ctx, res.order, res.eff);
   var uploadCount = countCompletedUploads_(ctx, res.order.order_id);
   var dest = findDestination_(ctx, res.order.dest_id);
   var qrDataUrl = getDestinationQrDataUrl_(ctx, dest);
-  return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, res.balances, res.slot, dest, qrDataUrl, uploadCount, res.cfg) } };
+  return { ok: true, data: { order: formatOrderPayload_(ctx, res.order, lines, balances, res.slot, dest, qrDataUrl, uploadCount, res.cfg) } };
 }
 
 /**
@@ -1099,7 +1103,6 @@ function reinstateOrder_(ctx, params) {
     }
   }
 
-  var cfg = readConfig_(ctx);
   var patch = {
     status: target,
     closed_at: '',
@@ -1363,6 +1366,9 @@ function recordReceiptSubmittedForP1_(ctx, orderId) {
     });
   } else if (eff === 'expired' || eff === 'cancelled') {
     updateOrderFlag_(ctx, ord, 'late_receipt', true);
+  }
+  if (typeof invalidateCatalogueResponseCache_ === 'function') {
+    invalidateCatalogueResponseCache_();
   }
   return { ok: true, data: { order_id: orderId } };
 }

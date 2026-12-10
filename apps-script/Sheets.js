@@ -175,32 +175,49 @@ function escapeFormula_(val) {
   return val;
 }
 
+function getBook_(ctx) {
+  if (!ctx) return null;
+  if (ctx._book) return ctx._book;
+  var id = ctx._spreadsheetId || '';
+  ctx._book = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  return ctx._book;
+}
+
 /**
- * Create a per-execution context: reads ScriptProperties once and caches
- * spreadsheet/tab handles and header maps for the duration of the execution.
+ * Create a per-execution context: reads ScriptProperties once and lazily opens
+ * the spreadsheet on first sheet access, caching tab handles and header maps.
  */
 function createExecContext_(opts) {
   var options = opts || {};
   var nowMs = typeof options.nowMs === 'number' && Number.isFinite(options.nowMs)
     ? options.nowMs
     : Date.now();
-  var props = PropertiesService.getScriptProperties().getProperties();
-  var spreadsheetId = options.spreadsheetId || props.SPREADSHEET_ID || '';
-  var book = options.spreadsheet
-    ? options.spreadsheet
-    : (spreadsheetId ? SpreadsheetApp.openById(spreadsheetId) : SpreadsheetApp.getActiveSpreadsheet());
+  var parent = options.reuseFrom || null;
+  var props = parent && parent.props
+    ? parent.props
+    : PropertiesService.getScriptProperties().getProperties();
+  var spreadsheetId = options.spreadsheetId || (parent ? parent._spreadsheetId : (props.SPREADSHEET_ID || ''));
+  var initialBook = options.spreadsheet || (parent ? parent._book : null);
 
-  return {
+  var ctx = {
     nowMs: nowMs,
     nowIso: new Date(nowMs).toISOString(),
     lockHeld: Boolean(options.lockHeld),
     props: props,
-    book: book,
-    sheets: {},
-    headers: {},
-    headerMaps: {},
+    _spreadsheetId: spreadsheetId,
+    _book: initialBook,
+    sheets: parent && parent.sheets ? parent.sheets : {},
+    headers: parent && parent.headers ? parent.headers : {},
+    headerMaps: parent && parent.headerMaps ? parent.headerMaps : {},
     rowCache: {}
   };
+  Object.defineProperty(ctx, 'book', {
+    enumerable: true,
+    configurable: true,
+    get: function () { return getBook_(ctx); },
+    set: function (val) { ctx._book = val; }
+  });
+  return ctx;
 }
 
 /**
@@ -286,6 +303,28 @@ function serializeFlags_(flags) {
   return out.length > 0 ? JSON.stringify(out) : '';
 }
 
+function validateAndCacheHeaderRow_(ctx, tabName, sheet, headerRow) {
+  var expected = TAB_SCHEMAS_[tabName];
+  if (!expected) {
+    throw new Error('Unknown sheet schema: ' + tabName);
+  }
+  var row = headerRow || [];
+  var headers = [];
+  var colMap = {};
+  for (var i = 0; i < expected.length; i++) {
+    var actual = String(row[i] || '').trim();
+    if (actual !== expected[i]) {
+      throw new Error('Header mismatch on ' + tabName + ' col ' + (i + 1) + ': expected ' + expected[i] + ', got ' + actual);
+    }
+    headers.push(actual);
+    colMap[actual] = i;
+  }
+  ctx.sheets[tabName] = sheet;
+  ctx.headers[tabName] = headers;
+  ctx.headerMaps[tabName] = colMap;
+  return { sheet: sheet, headers: headers, colMap: colMap };
+}
+
 /**
  * Return validated sheet handle and header index map, cached per execution.
  */
@@ -297,7 +336,7 @@ function getTabHandle_(ctx, tabName) {
       colMap: ctx.headerMaps[tabName]
     };
   }
-  var sheet = ctx.book.getSheetByName(tabName);
+  var sheet = getBook_(ctx).getSheetByName(tabName);
   if (!sheet) {
     throw new Error('Missing required sheet tab: ' + tabName);
   }
@@ -308,20 +347,7 @@ function getTabHandle_(ctx, tabName) {
   }
   var width = Math.max(lastCol, expected.length);
   var headerRow = lastCol > 0 ? sheet.getRange(1, 1, 1, width).getValues()[0] : [];
-  var headers = [];
-  var colMap = {};
-  for (var i = 0; i < expected.length; i++) {
-    var actual = String(headerRow[i] || '').trim();
-    if (actual !== expected[i]) {
-      throw new Error('Header mismatch on ' + tabName + ' col ' + (i + 1) + ': expected ' + expected[i] + ', got ' + actual);
-    }
-    headers.push(actual);
-    colMap[actual] = i;
-  }
-  ctx.sheets[tabName] = sheet;
-  ctx.headers[tabName] = headers;
-  ctx.headerMaps[tabName] = colMap;
-  return { sheet: sheet, headers: headers, colMap: colMap };
+  return validateAndCacheHeaderRow_(ctx, tabName, sheet, headerRow);
 }
 
 /**
@@ -400,13 +426,39 @@ function readTable_(ctx, tabName) {
   if (ctx && ctx.rowCache && Object.prototype.hasOwnProperty.call(ctx.rowCache, tabName)) {
     return ctx.rowCache[tabName].map(function (r) { return Object.assign({}, r); });
   }
-  var handle = getTabHandle_(ctx, tabName);
-  var lastRow = handle.sheet.getLastRow();
-  if (lastRow <= 1) {
-    if (ctx && ctx.rowCache) ctx.rowCache[tabName] = [];
-    return [];
+  var handle;
+  var values;
+  if (!ctx.sheets[tabName]) {
+    var expected = TAB_SCHEMAS_[tabName];
+    if (!expected) {
+      throw new Error('Unknown sheet schema: ' + tabName);
+    }
+    var sheet = getBook_(ctx).getSheetByName(tabName);
+    if (!sheet) {
+      throw new Error('Missing required sheet tab: ' + tabName);
+    }
+    var lastRowCold = sheet.getLastRow();
+    var lastColCold = sheet.getLastColumn();
+    if (lastRowCold === 0) {
+      validateAndCacheHeaderRow_(ctx, tabName, sheet, []);
+    }
+    var widthCold = Math.max(lastColCold, expected.length);
+    var allValues = sheet.getRange(1, 1, lastRowCold, widthCold).getValues();
+    handle = validateAndCacheHeaderRow_(ctx, tabName, sheet, allValues[0]);
+    if (lastRowCold <= 1) {
+      if (ctx && ctx.rowCache) ctx.rowCache[tabName] = [];
+      return [];
+    }
+    values = allValues.slice(1);
+  } else {
+    handle = getTabHandle_(ctx, tabName);
+    var lastRow = handle.sheet.getLastRow();
+    if (lastRow <= 1) {
+      if (ctx && ctx.rowCache) ctx.rowCache[tabName] = [];
+      return [];
+    }
+    values = handle.sheet.getRange(2, 1, lastRow - 1, handle.headers.length).getValues();
   }
-  var values = handle.sheet.getRange(2, 1, lastRow - 1, handle.headers.length).getValues();
   var rows = [];
   for (var r = 0; r < values.length; r++) {
     var raw = values[r];
@@ -540,6 +592,21 @@ function readConfig_(ctx) {
   return cfg;
 }
 
+var CATALOGUE_CONFIG_KEYS_ = {
+  shop_open: true,
+  manual_pause: true,
+  abuse_pause: true,
+  policy_version: true,
+  paused_message: true,
+  closed_message: true,
+  last_recovery_run_at: true,
+  last_email_reconciler_run_at: true,
+  last_worker_run_at: true,
+  enforce_worker_heartbeat: true,
+  worker_stale_hours: true,
+  staff_backlog_days: true
+};
+
 /**
  * Persist a Config key/value pair (update existing row or append new row).
  */
@@ -548,13 +615,20 @@ function setConfigValue_(ctx, key, value) {
   if (!k) return;
   var valStr = value === undefined || value === null ? '' : String(value);
   var rows = readTable_(ctx, 'Config');
+  var updated = false;
   for (var i = 0; i < rows.length; i++) {
     if (String(rows[i].key || '').trim() === k) {
       updateRowCell_(ctx, 'Config', rows[i]._rowIndex, 'value', valStr);
-      return;
+      updated = true;
+      break;
     }
   }
-  appendRows_(ctx, 'Config', [{ key: k, value: valStr }]);
+  if (!updated) {
+    appendRows_(ctx, 'Config', [{ key: k, value: valStr }]);
+  }
+  if (CATALOGUE_CONFIG_KEYS_[k] && typeof invalidateCatalogueResponseCache_ === 'function') {
+    invalidateCatalogueResponseCache_();
+  }
 }
 
 /**

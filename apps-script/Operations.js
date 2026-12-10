@@ -162,6 +162,9 @@ function executeStockOperation_(ctx, params) {
   updateRowCell_(ctx, 'Operations', opStartRow, 'committed_at', ctx.nowIso);
 
   maybeCrash_('after_op_commit', { op_id: opId, type: type, ref: ref });
+  if (typeof invalidateCatalogueResponseCache_ === 'function') {
+    invalidateCatalogueResponseCache_();
+  }
 
   return { ok: true, op_id: opId, already_committed: false };
 }
@@ -447,11 +450,14 @@ function runRecovery_(ctx, opts) {
 
   var mOrderKeys = Object.keys(moneyOrderIds);
   if (mOrderKeys.length > 0 && typeof computeOrderBalances_ === 'function' && typeof effectiveStatus_ === 'function') {
+    var mEffAllocs = typeof getEffectiveAllocations_ === 'function' && typeof getOpsStatusMap_ === 'function'
+      ? getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops))
+      : allocs;
     for (var mo = 0; mo < mOrderKeys.length; mo++) {
       var mOrd = ordersById[mOrderKeys[mo]];
       if (!mOrd) continue;
       var mEff = effectiveStatus_(mOrd, ctx.nowMs);
-      var mBal = computeOrderBalances_(mOrd, mEff, allocs, txns, ops);
+      var mBal = computeOrderBalances_(mOrd, mEff, mEffAllocs);
       var mFlags = parseFlags_(mOrd.flags);
 
       if (mEff === 'pending_payment' && mBal.gross_paid > 0) {

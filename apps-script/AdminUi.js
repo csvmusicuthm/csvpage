@@ -350,6 +350,7 @@ function computeAdminSummary_(ctx) {
 
   var twoDaysMs = 2 * 86400000;
   var actionableOrders = [];
+  var effAllocs = getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops));
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
@@ -357,7 +358,7 @@ function computeAdminSummary_(ctx) {
     if (eff === 'collected') counts.collected++;
     if (ord.closed_at) continue;
 
-    var bal = computeOrderBalances_(ord, eff, allocs, txns, ops);
+    var bal = computeOrderBalances_(ord, eff, effAllocs);
     var slot = slotsById[ord.slot_id] || null;
     var disp = computeDisplayState_(ord, eff, bal, slot, ctx.nowMs);
     var flags = parseFlags_(ord.flags);
@@ -809,12 +810,13 @@ function buildAdminActionUpdate_(ctx, orderId) {
   var targetOrd = null;
   var targetId = String(orderId || '').trim();
   var twoDaysMs = 2 * 86400000;
+  var effAllocs = getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops));
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
     if (targetId && ord.order_id === targetId) targetOrd = ord;
     var eff = effectiveStatus_(ord, ctx.nowMs);
-    var bal = computeOrderBalances_(ord, eff, allocs, txns, ops);
+    var bal = computeOrderBalances_(ord, eff, effAllocs);
     var slot = slotsById[ord.slot_id] || null;
     var disp = computeDisplayState_(ord, eff, bal, slot, ctx.nowMs);
     var flags = parseFlags_(ord.flags);
@@ -926,10 +928,11 @@ function adminGetWorkspaceState(filter) {
 
   var counts = { awaiting_verification: 0, ready_for_pickup: 0, needs_attention: 0, all: 0 };
   var cards = [];
+  var effAllocs = getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops));
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
-    var card = buildAdminOrderCard_(ord, ctx, allocs, txns, ops, slotsById, linesByOrder, uploadsByOrder);
+    var card = buildAdminOrderCard_(ord, ctx, effAllocs, null, null, slotsById, linesByOrder, uploadsByOrder);
 
     counts.all++;
     if (card.queues.awaiting_verification) counts.awaiting_verification++;
@@ -1405,7 +1408,7 @@ function adminExecuteAction(request) {
       };
     }
 
-    var rcSweepRes = sweepCommands_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
+    var rcSweepRes = sweepCommands_(createExecContext_({ nowMs: ctx.nowMs, reuseFrom: ctx }));
     if (rcSweepRes && rcSweepRes.busy) {
       return {
         ok: false,
@@ -1414,7 +1417,7 @@ function adminExecuteAction(request) {
         message: 'REJECTED (BUSY): Sheet is busy with another operation; please try again.'
       };
     }
-    var rcPostCtx = createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book });
+    var rcPostCtx = createExecContext_({ nowMs: ctx.nowMs, reuseFrom: ctx });
     refreshDashboard_(rcPostCtx);
 
     var payPolled = pollCommandRow_(rcPostCtx, paySpec.tab, rcQueueRes.pay.rowId, rcQueueRes.pay.payloadHash, rcQueueRes.pay.rowIndex);
@@ -1479,7 +1482,7 @@ function adminExecuteAction(request) {
   }
 
   // Owner context: sweep immediately (outside lock for sync_photos) and refresh Dashboard.
-  var sweepRes = sweepCommands_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
+  var sweepRes = sweepCommands_(createExecContext_({ nowMs: ctx.nowMs, reuseFrom: ctx }));
   if (sweepRes && sweepRes.busy) {
     return {
       ok: false,
@@ -1488,7 +1491,7 @@ function adminExecuteAction(request) {
       message: 'REJECTED (BUSY): Sheet is busy with another operation; please try again.'
     };
   }
-  var postCtx = createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book });
+  var postCtx = createExecContext_({ nowMs: ctx.nowMs, reuseFrom: ctx });
   refreshDashboard_(postCtx);
 
   var polled = pollCommandRow_(postCtx, spec.tab, queueRes.rowId, queueRes.payloadHash, queueRes.rowIndex);

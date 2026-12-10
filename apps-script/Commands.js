@@ -209,12 +209,12 @@ function sweepCommands_(ctx) {
       return sweepCommands_(lockedCtx);
     });
     if (sweepRes && sweepRes.ok && sweepRes.data && sweepRes.data.sync_photos_requested && typeof syncPhotos_ === 'function') {
-      sweepRes.data.sync_photos_result = syncPhotos_(createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book }));
+      sweepRes.data.sync_photos_result = syncPhotos_(createExecContext_({ nowMs: ctx.nowMs, reuseFrom: ctx }));
     }
     if (sweepRes && sweepRes.ok && sweepRes.data && Array.isArray(sweepRes.data.instant_email_keys) &&
         typeof isEmailQueueOnly_ === 'function' && !isEmailQueueOnly_(ctx) &&
         typeof trySendSingleEmailNow_ === 'function') {
-      var emailCtx = createExecContext_({ nowMs: ctx.nowMs, spreadsheet: ctx.book });
+      var emailCtx = createExecContext_({ nowMs: ctx.nowMs, reuseFrom: ctx });
       for (var ek = 0; ek < sweepRes.data.instant_email_keys.length; ek++) {
         try {
           trySendSingleEmailNow_(emailCtx, sweepRes.data.instant_email_keys[ek]);

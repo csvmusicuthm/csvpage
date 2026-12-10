@@ -78,23 +78,22 @@ function doPost(e) {
     }
 
     var op = typeof body.op === 'string' ? body.op.trim() : '';
-    var ctx = createExecContext_();
 
     switch (op) {
       case 'order.create':
-        return resultToEnvelope_(handleOrderCreate_(ctx, body));
+        return resultToEnvelope_(handleOrderCreate_(createExecContext_(), body));
       case 'order.get':
-        return resultToEnvelope_(handleOrderGet_(ctx, body));
+        return resultToEnvelope_(handleOrderGet_(createExecContext_(), body));
       case 'order.cancel':
-        return resultToEnvelope_(handleOrderCancel_(ctx, body));
+        return resultToEnvelope_(handleOrderCancel_(createExecContext_(), body));
       case 'order.requestCancel':
-        return resultToEnvelope_(handleOrderRequestCancel_(ctx, body));
+        return resultToEnvelope_(handleOrderRequestCancel_(createExecContext_(), body));
       case 'order.reschedule':
-        return resultToEnvelope_(handleOrderReschedule_(ctx, body));
+        return resultToEnvelope_(handleOrderReschedule_(createExecContext_(), body));
       case 'order.find':
-        return resultToEnvelope_(handleOrderFind_(ctx, body));
+        return resultToEnvelope_(handleOrderFind_(createExecContext_(), body));
       case 'order.uploadReceipt':
-        return resultToEnvelope_(handleOrderUploadReceipt_(ctx, body));
+        return resultToEnvelope_(handleOrderUploadReceipt_(createExecContext_(), body));
       default:
         return errEnvelope_('UNKNOWN_OP', 'Unsupported operation', {});
     }
