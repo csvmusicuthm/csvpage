@@ -931,7 +931,7 @@ test('UI Polish & Safety: status-chip/order-heading CSS, replace_receipt wording
     orderToken: 'TOK',
     cart: []
   });
-  assert.ok(ordNone.textContent.includes('上传付款截图'));
+  assert.ok(ordNone.textContent.includes('上传付款凭证'));
 
   // 5) Backend CacheService.put throwing (>100KB) does not fail getCurrentCatalogueSnapshot_
   const rt = createPhase1Runtime();

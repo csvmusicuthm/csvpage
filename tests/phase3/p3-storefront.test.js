@@ -1352,11 +1352,11 @@ test('Polish pass: Cart stepper/thumbnail/browse CTA, semantic status chips, dan
   const expectedVariants = {
     paid: 'ok',
     ready_for_pickup: 'ok',
-    collected: 'ok',
-    refunded: 'ok',
+    collected: 'done',
+    refunded: 'info',
     awaiting_payment: 'warn',
     awaiting_verification: 'warn',
-    needs_new_slot: 'warn',
+    needs_new_slot: 'action',
     refund_pending: 'warn',
     expired: 'err',
     cancelled: 'muted'
@@ -1549,11 +1549,15 @@ test('Simplify pass: 3-step flow-steps, Back to shop on checkout, 2-card /pay co
   assert.ok(ordSteps[1].className.includes('is-done'));
   assert.equal(ordSteps[2].attrs['aria-current'], 'step');
 
-  // 4) Catalogue loading skeleton renders .skel-hero before the product grid
+  // 4) Catalogue loading skeleton renders local hero immediately (no .skel-hero) + .skel-logo/.skel-banner/.skel-tile; empty heroSlides falls back to .skel-hero
   const skelTree = Render.renderShopHome(doc, { lang: 'zh', catalogueLoading: true, catalogue: null, cart: [] });
-  assert.ok(skelTree.findOne((n) => n.className.split(/\s+/).includes('skel-hero')));
+  assert.ok(skelTree.findOne((n) => n.attrs.id === 'hero-carousel'));
+  assert.equal(skelTree.findOne((n) => n.className.split(/\s+/).includes('skel-hero')), null);
+  assert.ok(skelTree.findOne((n) => n.className.split(/\s+/).includes('skel-logo')));
   assert.ok(skelTree.findOne((n) => n.className.split(/\s+/).includes('skel-banner')));
   assert.equal(skelTree.findAll((n) => n.className.split(/\s+/).includes('skel-tile')).length, 4);
+  const skelNoHero = Render.renderShopHome(doc, { lang: 'zh', catalogueLoading: true, catalogue: null, cart: [], heroSlides: [] });
+  assert.ok(skelNoHero.findOne((n) => n.className.split(/\s+/).includes('skel-hero')));
 });
 
 test('Bolder hero & minor fixes: home h1 + collection h2, active lang toggle, From RM price range, and localized aria-labels', () => {
@@ -1620,4 +1624,460 @@ test('Bolder hero & minor fixes: home h1 + collection h2, active lang toggle, Fr
   const prodEn = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: null, qty: 1 } }, teeItem);
   const dotEn = prodEn.findOne((n) => n.attrs['data-action'] === 'gallery-dot' && n.attrs['data-index'] === '0');
   assert.equal(dotEn.attrs['aria-label'], 'Product image 1');
+});
+
+test('Pass 1 hardening: semantics, landmarks, labels, slot indicator, qty clamping, focus trap, gallery keyboard/swipe, and native modal-sheet', async () => {
+  const doc = createDomShim();
+  const cat = makeSampleCatalogue({
+    skus: [
+      {
+        sku_id: 'SG-TEE-M',
+        item_id: 'SG-TEE',
+        collection_id: 'shiguang',
+        name_zh: '时光衣',
+        name_en: 'Time Tee',
+        variant_label: 'M',
+        price_sen: 4500,
+        available: 2,
+        sellable: true,
+        images: [
+          { url: '/photos/TEE-1-1200.jpg', alt_zh: '正面', alt_en: 'Front' },
+          { url: '/photos/TEE-2-1200.jpg', alt_zh: '背面', alt_en: 'Back' }
+        ]
+      },
+      {
+        sku_id: 'SG-BAG',
+        item_id: 'SG-BAG',
+        collection_id: 'shiguang',
+        name_zh: '帆布袋',
+        name_en: 'Tote Bag',
+        variant_label: 'Std',
+        price_sen: 3000,
+        available: 5,
+        sellable: true,
+        images: [{ url: '/photos/BAG-1-1200.jpg', alt_zh: '包', alt_en: 'Bag' }]
+      }
+    ]
+  });
+
+  // 1) Landmarks & headings: <main> on shop home, <h1> on /pay and /order loading/error states
+  const homeTree = Render.renderShopHome(doc, { lang: 'en', catalogue: cat, cart: [{ sku_id: 'SG-TEE-M', qty: 2, unit_price_sen: 4500 }] });
+  assert.ok(homeTree.findOne((n) => n.tagName === 'main' && n.className.includes('shop-main')));
+  const cartHeaderBtn = homeTree.findOne((n) => n.attrs['data-action'] === 'open-cart');
+  assert.equal(cartHeaderBtn.attrs['aria-label'], 'Cart (2 items)');
+  const heroWrap = homeTree.findOne((n) => n.className === 'carousel-wrap');
+  assert.equal(heroWrap.attrs['aria-roledescription'], 'carousel');
+  assert.equal(heroWrap.attrs['aria-label'], 'Featured merch carousel');
+
+  const payErrTree = Render.renderPayment(doc, { lang: 'en', catalogue: cat, order: null, cart: [] });
+  assert.ok(payErrTree.findOne((n) => n.tagName === 'h1'));
+  const ordLoadTree = Render.renderOrder(doc, { lang: 'en', catalogue: cat, orderLoading: true, order: null, cart: [] });
+  assert.ok(ordLoadTree.findOne((n) => n.tagName === 'h1'));
+  const ordErrTree = Render.renderOrder(doc, { lang: 'en', catalogue: cat, orderError: 'TOKEN_INVALID', order: null, cart: [] });
+  assert.ok(ordErrTree.findOne((n) => n.tagName === 'h1'));
+
+  // 2) Menu drawer <div role="dialog" id="menu-dialog" tabindex="-1"> + inner <nav>
+  const menuTree = Render.renderMenuDrawer(doc, { lang: 'en', catalogue: cat });
+  const menuDlg = menuTree.findOne((n) => n.attrs.id === 'menu-dialog');
+  assert.ok(menuDlg);
+  assert.equal(menuDlg.tagName, 'div');
+  assert.equal(menuDlg.attrs.role, 'dialog');
+  assert.equal(menuDlg.attrs.tabindex, '-1');
+  assert.ok(menuDlg.findOne((n) => n.tagName === 'nav' && n.className === 'menu-nav'));
+
+  // 3) Product gallery tabindex only for multi-image, qty disabled bounds, cart contextual aria-labels
+  const items = State.groupCatalogueItems(cat);
+  const multiImgItem = items.find((it) => it.item_id === 'SG-TEE');
+  const singleImgItem = items.find((it) => it.item_id === 'SG-BAG');
+
+  const multiProd = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: 'SG-TEE-M', qty: 1 } }, multiImgItem);
+  const multiGal = multiProd.findOne((n) => n.attrs.id === 'product-gallery');
+  assert.equal(multiGal.attrs.tabindex, '0');
+  assert.equal(multiGal.attrs['aria-roledescription'], 'carousel');
+  assert.equal(Boolean(multiProd.findOne((n) => n.attrs['data-action'] === 'product-qty' && n.attrs['data-delta'] === '-1').disabled), true);
+  assert.equal(Boolean(multiProd.findOne((n) => n.attrs['data-action'] === 'product-qty' && n.attrs['data-delta'] === '1').disabled), false);
+
+  const maxProd = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: 'SG-TEE-M', qty: 2 } }, multiImgItem);
+  assert.equal(Boolean(maxProd.findOne((n) => n.attrs['data-action'] === 'product-qty' && n.attrs['data-delta'] === '1').disabled), true);
+
+  const singleProd = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-BAG', skuId: 'SG-BAG', qty: 1 } }, singleImgItem);
+  const singleGal = singleProd.findOne((n) => n.attrs.id === 'product-gallery');
+  assert.equal(singleGal.attrs.tabindex, undefined);
+
+  const cartTree = Render.renderCartSheet(doc, { lang: 'en', catalogue: cat, cart: [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }] });
+  assert.equal(cartTree.findOne((n) => n.attrs['data-action'] === 'remove-cart-line').attrs['aria-label'], 'Remove Time Tee (M)');
+  assert.equal(cartTree.findOne((n) => n.attrs['data-action'] === 'cart-qty' && n.attrs['data-delta'] === '-1').attrs['aria-label'], 'Decrease quantity of Time Tee (M)');
+  assert.equal(cartTree.findOne((n) => n.attrs['data-action'] === 'cart-qty' && n.attrs['data-delta'] === '1').attrs['aria-label'], 'Increase quantity of Time Tee (M)');
+
+  // 4) Checkout <fieldset>/<legend>, .slot-indicator checkmark, aria-invalid/aria-describedby, /pay copy & hidden input, /find label
+  const chkErrTree = Render.renderCheckout(doc, {
+    lang: 'en',
+    catalogue: cat,
+    cart: [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }],
+    form: { slot_id: 'S1' },
+    formErrors: { name: 'Required', slot_id: 'Required' }
+  });
+  assert.ok(chkErrTree.findOne((n) => n.tagName === 'fieldset' && n.className === 'slot-fieldset' && n.attrs['aria-invalid'] === 'true' && n.attrs['aria-describedby'] === 'err-slot_id'));
+  assert.ok(chkErrTree.findOne((n) => n.tagName === 'legend' && n.className === 'f'));
+  assert.equal(chkErrTree.findOne((n) => n.attrs.id === 'chk-name').attrs['aria-invalid'], 'true');
+  assert.equal(chkErrTree.findOne((n) => n.attrs.id === 'chk-name').attrs['aria-describedby'], 'err-name');
+  const selectedSlot = chkErrTree.findOne((n) => n.attrs['data-action'] === 'select-slot' && n.attrs['data-slot-id'] === 'S1');
+  assert.equal(selectedSlot.attrs['aria-pressed'], 'true');
+  assert.equal(selectedSlot.findOne((n) => n.className === 'slot-indicator').textContent, '✓');
+
+  const payTree = Render.renderPayment(doc, {
+    lang: 'en',
+    catalogue: cat,
+    orderToken: 'TOK',
+    order: {
+      order_id: 'ORD-1',
+      display_state: 'awaiting_payment',
+      total_sen: 4500,
+      amount_due_sen: 4500,
+      expires_at: '2026-12-03T00:00:00.000Z',
+      receipt_status: 'none',
+      payment: { dest_id: 'D1', instructions_version: 1, recipient_name: 'Club', qr_data_url: 'data:image/png;base64,iVBORw0KGgo=', fallback_details: 'MBB 123', reference: 'ORD-1' },
+      can: { upload: true }
+    },
+    uploadState: { status: 'idle', progress: 0 },
+    cart: []
+  });
+  const fileInp = payTree.findOne((n) => n.attrs.id === 'receipt-file-input');
+  assert.equal(fileInp.attrs.tabindex, '-1');
+  assert.equal(fileInp.attrs['aria-hidden'], 'true');
+  assert.equal(payTree.findOne((n) => n.tagName === 'img').attrs.alt, 'DuitNow QR code');
+  const copyBtns = payTree.findAll((n) => n.attrs['data-action'] === 'copy-text');
+  assert.deepEqual(copyBtns.map((b) => b.attrs['aria-label']), ['Copy exact amount', 'Copy payment reference', 'Copy bank transfer details']);
+
+  const findTree = Render.renderFindOrder(doc, { lang: 'en', catalogue: cat, recentOrders: [], findError: 'INVALID_INPUT', cart: [] });
+  assert.ok(findTree.findOne((n) => n.tagName === 'label' && n.attrs.for === 'find-contact-input'));
+  assert.equal(findTree.findOne((n) => n.attrs.id === 'find-contact-input').attrs['aria-invalid'], 'true');
+
+  // Reschedule modal marks & disables current slot
+  const reschedTree = Render.renderOrder(doc, {
+    lang: 'en',
+    catalogue: cat,
+    order: {
+      order_id: 'ORD-1',
+      display_state: 'ready_for_pickup',
+      total_sen: 4500,
+      lines: [],
+      slot: { slot_id: 'S1', date: '2026-12-10', start: '18:00', end: '20:00', location: 'Block A' },
+      can: { reschedule: true }
+    },
+    orderModal: 'reschedule',
+    orderToken: 'TOK',
+    cart: []
+  });
+  const curSlotBtn = reschedTree.findOne((n) => n.attrs['data-action'] === 'select-slot' && n.attrs['data-slot-id'] === 'S1');
+  assert.equal(Boolean(curSlotBtn.disabled), true);
+  assert.ok(curSlotBtn.textContent.includes('Current slot'));
+
+  // 5) Interactive tests in app.js: modal-sheet showModal/close/focus return, overlay Tab trap + inert + focus return, gallery ArrowRight + swipe, qty clamp, checkout form reset + error clear
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  try {
+    const domShim = createDomShim();
+    function matchesSelector(node, sel) {
+      if (!node || node.nodeType !== 1) return false;
+      return sel.split(',').some((rawPart) => {
+        const part = rawPart.trim();
+        if (part.startsWith('#')) return node.attrs.id === part.slice(1);
+        if (part.startsWith('.')) return String(node.className || '').split(/\s+/).includes(part.slice(1));
+        if (part === '[role="dialog"]') return node.attrs.role === 'dialog';
+        if (part === '[data-action]') return Boolean(node.attrs['data-action']);
+        if (part === '[data-action], [data-nav]') return Boolean(node.attrs['data-action'] || node.attrs['data-nav']);
+        if (part === 'dialog.modal-sheet') return node.tagName === 'dialog' && String(node.className || '').split(/\s+/).includes('modal-sheet');
+        return false;
+      });
+    }
+    function enhance(node) {
+      if (!node || node.nodeType !== 1) return node;
+      node.contains = (target) => node === target || node.children.some((c) => c.nodeType === 1 && c.contains && c.contains(target));
+      node.querySelector = (sel) => node.findOne((n) => matchesSelector(n, sel));
+      node.querySelectorAll = (sel) => {
+        if (sel.includes('a[href]')) {
+          return node.findAll((n) => {
+            if (!n || n.disabled) return false;
+            if (n.tagName === 'a' && n.attrs && n.attrs.href) return true;
+            if (n.tagName === 'button' || n.tagName === 'select' || n.tagName === 'textarea' || n.tagName === 'summary') return true;
+            if (n.tagName === 'input' && (!n.attrs || (n.attrs.type !== 'hidden' && n.attrs.tabindex !== '-1'))) return true;
+            if (n.attrs && n.attrs.tabindex !== undefined && n.attrs.tabindex !== '-1') return true;
+            return false;
+          });
+        }
+        return node.findAll((n) => matchesSelector(n, sel));
+      };
+      node.closest = (sel) => {
+        let cur = node;
+        while (cur) {
+          if (matchesSelector(cur, sel)) return cur;
+          cur = cur.parentNode || null;
+        }
+        return null;
+      };
+      node.removeAttribute = (k) => {
+        if (k === 'class') node.className = '';
+        else delete node.attrs[k];
+      };
+      node.focus = () => { globalThis.document.activeElement = node; };
+      node.listeners = node.listeners || {};
+      node.addEventListener = (ev, fn) => { node.listeners[ev] = fn; };
+      if (node.tagName === 'dialog') {
+        node.showModalCount = 0;
+        node.closeCount = 0;
+        node.showModal = () => { node.open = true; node.showModalCount++; };
+        node.close = () => { node.open = false; node.closeCount++; };
+      }
+      if (node.attrs && node.attrs.id === 'product-gallery') {
+        node.clientWidth = 260;
+        node.scrollLeft = 0;
+        node.scrollToCalls = [];
+        node.scrollTo = (opts) => { node.scrollLeft = opts.left; node.scrollToCalls.push(opts); };
+      }
+      for (const ch of node.children) enhance(ch);
+      return node;
+    }
+    const origCreate = domShim.createElement;
+    domShim.createElement = (tag) => enhance(origCreate(tag));
+    const origAppend = (p, c) => {
+      if (c) c.parentNode = p;
+    };
+    const wrapAppend = (node) => {
+      const baseAppend = node.appendChild.bind(node);
+      node.appendChild = (ch) => {
+        if (ch) {
+          origAppend(node, ch);
+          if (ch.attrs && ch.attrs.id === 'product-gallery') {
+            ch.clientWidth = 260;
+            ch.scrollLeft = 0;
+            ch.scrollToCalls = [];
+            ch.scrollTo = (opts) => { ch.scrollLeft = opts.left; ch.scrollToCalls.push(opts); };
+          }
+        }
+        return baseAppend(ch);
+      };
+      return node;
+    };
+    const origEnhancedCreate = domShim.createElement;
+    domShim.createElement = (tag) => wrapAppend(origEnhancedCreate(tag));
+
+    const appEl = domShim.createElement('div');
+    appEl.id = 'app';
+    const overlayEl = domShim.createElement('div');
+    overlayEl.id = 'overlay';
+    const docListeners = {};
+    const store = new Map();
+
+    const fakeDoc = Object.assign(domShim, {
+      activeElement: null,
+      hidden: false,
+      documentElement: { lang: 'en' },
+      getElementById: (id) => {
+        if (id === 'app') return appEl;
+        if (id === 'overlay') return overlayEl;
+        return appEl.findOne((n) => n.attrs.id === id) || overlayEl.findOne((n) => n.attrs.id === id) || null;
+      },
+      querySelector: (sel) => (sel === 'meta[name="csv-api-url"]' ? { getAttribute: () => 'https://script.google.com/macros/s/AKfycbTestPass1_123/exec' } : null),
+      querySelectorAll: (sel) => {
+        if (sel === '.gallery-dots .dot-btn') return overlayEl.findAll((n) => String(n.className || '').split(/\s+/).includes('dot-btn'));
+        return [];
+      },
+      addEventListener: (ev, fn) => { docListeners[ev] = fn; }
+    });
+    const fakeWin = {
+      location: { pathname: '/', hash: '' },
+      history: { pushState: () => {}, replaceState: () => {} },
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k)
+      },
+      addEventListener: () => {},
+      scrollTo: () => {},
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      CSVStore: { Config: require('../../web/js/config.js'), I18n, State, Api, Render }
+    };
+    globalThis.document = fakeDoc;
+    globalThis.window = fakeWin;
+    globalThis.fetch = async (_url, opts) => {
+      const b = opts && opts.body ? JSON.parse(opts.body) : { op: 'catalogue' };
+      if (b.op === 'order.create') {
+        return { text: async () => JSON.stringify({ ok: true, data: { order: { order_id: 'ORD-NEW', display_state: 'awaiting_payment', total_sen: 4500, lines: [], payment: {}, can: {} }, token: 'TOK-NEW' } }) };
+      }
+      return { text: async () => JSON.stringify({ ok: true, data: cat }) };
+    };
+
+    delete require.cache[require.resolve('../../web/js/app.js')];
+    const App = require('../../web/js/app.js');
+    await new Promise((r) => setTimeout(r, 15));
+
+    // A) Open product sheet -> #app becomes inert & aria-hidden, gallery ArrowRight scrolls & keeps focus, qty clamps, Tab wraps, Escape returns focus to newly-rendered tile
+    const tileBtn = appEl.findOne((n) => n.attrs['data-action'] === 'open-product' && n.attrs['data-item-id'] === 'SG-TEE');
+    docListeners.click({ target: tileBtn });
+    assert.equal(appEl.inert, true);
+    assert.equal(appEl.attrs['aria-hidden'], 'true');
+
+    const gal = overlayEl.findOne((n) => n.attrs.id === 'product-gallery');
+    gal.focus();
+    let prevented = false;
+    docListeners.keydown({ key: 'ArrowRight', preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(App.state.productSheet.galleryIndex, 1);
+    assert.equal(gal.scrollToCalls.length, 1);
+    assert.equal(gal.scrollToCalls[0].left, 260);
+    assert.equal(fakeDoc.activeElement, gal);
+
+    // Qty clamp [1, maxQty=2]
+    docListeners.click({ target: overlayEl.findOne((n) => n.attrs['data-action'] === 'select-sku' && n.attrs['data-sku-id'] === 'SG-TEE-M') });
+    for (let i = 0; i < 4; i++) {
+      const plus = overlayEl.findOne((n) => n.attrs['data-action'] === 'product-qty' && n.attrs['data-delta'] === '1');
+      if (!plus.disabled) docListeners.click({ target: plus });
+    }
+    assert.equal(App.state.productSheet.qty, 2);
+
+    // Tab wrap inside overlay dialog
+    const closeBtn = overlayEl.findOne((n) => n.attrs['data-action'] === 'close-overlay' && n.className === 'icon-btn');
+    closeBtn.focus();
+    let tabPrevented = false;
+    docListeners.keydown({ key: 'Tab', shiftKey: true, preventDefault: () => { tabPrevented = true; } });
+    assert.equal(tabPrevented, true);
+    assert.equal(fakeDoc.activeElement.attrs['data-action'], 'add-to-cart');
+
+    // Escape closes overlay -> #app un-inerts and focus returns to newly-rendered tile button
+    docListeners.keydown({ key: 'Escape' });
+    assert.equal(appEl.inert, false);
+    assert.equal(appEl.attrs['aria-hidden'], undefined);
+    assert.equal(fakeDoc.activeElement.attrs['data-action'], 'open-product');
+    assert.equal(fakeDoc.activeElement.attrs['data-item-id'], 'SG-TEE');
+
+    // B) Order modal opens via showModal(), enters focus, and returns focus on Escape
+    App.state.route = { page: 'order', itemId: null };
+    App.state.order = { order_id: 'ORD-1', display_state: 'ready_for_pickup', total_sen: 4500, lines: [], slot: { slot_id: 'S2' }, can: { reschedule: true } };
+    App.state.orderToken = 'TOK';
+    App.render();
+    const reschedTrigger = appEl.findOne((n) => n.attrs['data-action'] === 'open-reschedule');
+    docListeners.click({ target: reschedTrigger });
+    const modalDlg = appEl.findOne((n) => n.attrs.id === 'order-modal-dialog');
+    assert.ok(modalDlg);
+    assert.equal(modalDlg.showModalCount, 1);
+    assert.equal(modalDlg.contains(fakeDoc.activeElement), true);
+    docListeners.keydown({ key: 'Escape' });
+    assert.equal(App.state.orderModal, null);
+    assert.equal(fakeDoc.activeElement.attrs['data-action'], 'open-reschedule');
+
+    // C) Checkout error clearing in place & form reset on success
+    App.state.route = { page: 'checkout', itemId: null };
+    App.state.cart = [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }];
+    App.state.form = { name: '', whatsapp: '0123456789', email: 'a@b.com', slot_id: 'S1', consent: true };
+    await App.submitCheckout(false);
+    assert.equal(App.state.formErrors.name, '必填');
+    const nameInp = appEl.findOne((n) => n.attrs.id === 'chk-name');
+    nameInp.value = 'Alice';
+    docListeners.input({ target: nameInp });
+    assert.equal(App.state.formErrors.name, undefined);
+    assert.equal(appEl.findOne((n) => n.attrs.id === 'err-name'), null);
+
+    await App.submitCheckout(false);
+    assert.deepEqual(App.state.form, { name: '', whatsapp: '', email: '', slot_id: '', consent: false });
+    assert.deepEqual(App.state.formErrors, {});
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+    delete require.cache[require.resolve('../../web/js/app.js')];
+  }
+});
+
+test('Pass 2 hardening: skel-hero source order, image sizes, font preloads, 44px targets, sticky footer, wrap rows, copy & status chips', () => {
+  const Config = require('../../web/js/config.js');
+  const webRoot = path.resolve(__dirname, '../../web');
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(webRoot, 'css/styles.css'), 'utf8');
+  const doc = createDomShim();
+
+  // 1) Font preloads in index.html + standardized meta description
+  assert.match(html, /<link\s+rel="preload"\s+as="font"\s+type="font\/woff2"\s+href="\/fonts\/dm-sans-400\.woff2"\s+crossorigin>/);
+  assert.match(html, /<link\s+rel="preload"\s+as="font"\s+type="font\/woff2"\s+href="\/fonts\/fredoka-600\.woff2"\s+crossorigin>/);
+  assert.match(html, /仅限校内自取/);
+
+  // 2) .skel-hero base rule precedes @media (max-width: 640px) and @media (min-width: 900px) (only 1 max-width: 640px block)
+  assert.equal((css.match(/@media\s*\(max-width:\s*640px\)/g) || []).length, 1);
+  const skelBaseIdx = css.indexOf('.skel-hero {');
+  const mq640Idx = css.indexOf('@media (max-width: 640px)');
+  assert.ok(skelBaseIdx > 0 && skelBaseIdx < mq640Idx, 'Base .skel-hero must appear before @media (max-width: 640px)');
+  assert.match(css, /#app > div\s*\{[^}]*flex:\s*1 0 auto;[^}]*display:\s*flex;/s);
+  assert.match(css, /\.cartbar\s*\{[^}]*env\(safe-area-inset-bottom\)/s);
+  assert.match(css, /\.dot-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
+  assert.match(css, /\.step\.step-sm button\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/s);
+  assert.match(css, /\.icon-btn-sm\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/s);
+  assert.match(css, /\.status-chip\.action\s*\{/);
+  assert.match(css, /\.status-chip\.done\s*\{/);
+  assert.match(css, /\.status-chip\.info\s*\{/);
+
+  // 3) pictureEl emits responsive sizes for tile, hero, gallery, and cart-thumb
+  const cat = makeSampleCatalogue();
+  const homeTree = Render.renderShopHome(doc, { lang: 'en', catalogue: cat, cart: [] });
+  const tileSrc = homeTree.findOne((n) => n.tagName === 'source' && n.attrs.type === 'image/webp');
+  assert.equal(tileSrc.attrs.sizes, '(min-width: 900px) 280px, (min-width: 640px) 33vw, 50vw');
+
+  const prodHeroTree = Render.renderShopHome(doc, { lang: 'en', catalogue: cat, cart: [], heroSlides: [] });
+  const heroPic = prodHeroTree.findOne((n) => n.attrs.id === 'hero-carousel');
+  if (heroPic) {
+    const heroSrc = heroPic.findOne((n) => n.tagName === 'source' && n.attrs.type === 'image/webp');
+    if (heroSrc) assert.equal(heroSrc.attrs.sizes, '100vw');
+  }
+
+  const teeItem = State.groupCatalogueItems(cat)[0];
+  const prodSheet = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: 'SG-TEE-M', qty: 1 } }, teeItem);
+  assert.equal(prodSheet.findOne((n) => n.tagName === 'source' && n.attrs.type === 'image/webp').attrs.sizes, '260px');
+
+  const cartSheet = Render.renderCartSheet(doc, { lang: 'en', catalogue: cat, cart: [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }] });
+  assert.equal(cartSheet.findOne((n) => n.tagName === 'source' && n.attrs.type === 'image/webp').attrs.sizes, '52px');
+
+  // 4) HERO_SLIDES[1] non-cotton wording + standardized copy + /pay & /order wrap rows
+  assert.equal(/纯棉|cotton/i.test(Config.HERO_SLIDES[1].subtitle_zh + ' ' + Config.HERO_SLIDES[1].subtitle_en), false);
+  assert.equal(Config.HERO_SLIDES[1].cta_zh, Config.HERO_SLIDES[0].cta_zh);
+  assert.equal(/路牌|signpost/i.test(Config.HERO_SLIDES[2].alt_zh + ' ' + Config.HERO_SLIDES[2].alt_en), false);
+  assert.equal(I18n.t('en', 'faq_a_lost_link').includes('(/find)'), false);
+  assert.match(I18n.t('en', 'find_order_sub'), /email your order link/i);
+
+  const payTree = Render.renderPayment(doc, {
+    lang: 'en',
+    catalogue: cat,
+    orderToken: 'TOK',
+    order: {
+      order_id: 'ORD-1',
+      display_state: 'awaiting_payment',
+      total_sen: 4500,
+      amount_due_sen: 4500,
+      expires_at: '2026-12-03T00:00:00.000Z',
+      receipt_status: 'none',
+      payment: { dest_id: 'D1', instructions_version: 1, recipient_name: 'Club', qr_data_url: 'data:image/png;base64,iVBORw0KGgo=', fallback_details: 'MBB 123', reference: 'ORD-1' },
+      can: { upload: true }
+    },
+    uploadState: { status: 'idle', progress: 0 },
+    cart: []
+  });
+  assert.equal(payTree.findAll((n) => String(n.className || '').includes('pay-copy-row')).length, 3);
+
+  // 5) /order header wrap row, paid/needs_new_slot pickup-code timing note, and needs_new_slot banner
+  const needsSlotOrder = Render.renderOrder(doc, {
+    lang: 'en',
+    catalogue: cat,
+    orderToken: 'TOK',
+    order: {
+      order_id: 'ORD-SLOT-1',
+      display_state: 'needs_new_slot',
+      total_sen: 4500,
+      pickup_code: '482910',
+      lines: [],
+      can: { reschedule: true }
+    },
+    cart: []
+  });
+  assert.ok(needsSlotOrder.findOne((n) => n.className === 'order-header-row'));
+  assert.ok(needsSlotOrder.findOne((n) => n.attrs['data-banner'] === 'needs-new-slot'));
+  assert.ok(needsSlotOrder.findOne((n) => n.className === 'pickup-code-subtle').textContent.includes('Payment is confirmed'));
 });

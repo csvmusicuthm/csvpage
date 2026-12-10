@@ -42,11 +42,13 @@
     recentOrders: []
   };
 
-  var lastFocusedEl = null;
+  var lastOverlayFocusKey = null;
+  var lastOrderModalFocusKey = null;
   var uploadRedirectTimer = null;
   var carouselTimer = null;
   var carouselScrollDebounce = null;
   var carouselResizeDebounce = null;
+  var galleryScrollDebounce = null;
   var carouselInteracting = false;
   var isComposing = false;
   var deferredRender = false;
@@ -268,6 +270,102 @@
     }
   }
 
+  function focusElementSafe(el) {
+    if (!el || typeof el.focus !== 'function') return false;
+    try {
+      el.focus({ preventScroll: true });
+    } catch (_) {
+      try { el.focus(); } catch (__) { return false; }
+    }
+    return true;
+  }
+
+  function captureFocusKey(el) {
+    if (!el || typeof el.getAttribute !== 'function') return null;
+    var id = el.id || el.getAttribute('id') || '';
+    var action = el.getAttribute('data-action') || '';
+    var nav = el.getAttribute('data-nav') || '';
+    if (!id && !action && !nav) return null;
+    return {
+      id: id || null,
+      action: action || null,
+      nav: nav || null,
+      itemId: el.getAttribute('data-item-id') || null,
+      skuId: el.getAttribute('data-sku-id') || null,
+      slotId: el.getAttribute('data-slot-id') || null,
+      delta: el.getAttribute('data-delta') || null,
+      index: el.getAttribute('data-index') || null
+    };
+  }
+
+  function findElementByFocusKey(rootEl, key) {
+    if (!rootEl || !key) return null;
+    if (key.id && typeof rootEl.querySelector === 'function') {
+      var byId = rootEl.querySelector('#' + key.id);
+      if (byId && !byId.disabled) return byId;
+    }
+    if (typeof rootEl.querySelectorAll === 'function') {
+      var candidates = rootEl.querySelectorAll('[data-action], [data-nav]');
+      for (var i = 0; i < candidates.length; i++) {
+        var el = candidates[i];
+        if (!el || typeof el.getAttribute !== 'function' || el.disabled) continue;
+        if (key.action !== null && key.action !== undefined && el.getAttribute('data-action') !== String(key.action)) continue;
+        if (key.nav !== null && key.nav !== undefined && el.getAttribute('data-nav') !== String(key.nav)) continue;
+        if (key.itemId !== null && key.itemId !== undefined && el.getAttribute('data-item-id') !== String(key.itemId)) continue;
+        if (key.skuId !== null && key.skuId !== undefined && el.getAttribute('data-sku-id') !== String(key.skuId)) continue;
+        if (key.slotId !== null && key.slotId !== undefined && el.getAttribute('data-slot-id') !== String(key.slotId)) continue;
+        if (key.delta !== null && key.delta !== undefined && el.getAttribute('data-delta') !== String(key.delta)) continue;
+        if (key.index !== null && key.index !== undefined && el.getAttribute('data-index') !== String(key.index)) continue;
+        return el;
+      }
+    }
+    if (typeof rootEl.findOne === 'function') {
+      return rootEl.findOne(function (el) {
+        if (!el || !el.attrs || el.disabled) return false;
+        if (key.id && el.attrs.id === key.id) return true;
+        if (key.action && el.attrs['data-action'] !== key.action) return false;
+        if (key.nav && el.attrs['data-nav'] !== key.nav) return false;
+        if (!key.action && !key.nav) return false;
+        if (key.itemId && el.attrs['data-item-id'] !== String(key.itemId)) return false;
+        if (key.skuId && el.attrs['data-sku-id'] !== String(key.skuId)) return false;
+        if (key.slotId && el.attrs['data-slot-id'] !== String(key.slotId)) return false;
+        if (key.delta && el.attrs['data-delta'] !== String(key.delta)) return false;
+        if (key.index && el.attrs['data-index'] !== String(key.index)) return false;
+        return true;
+      });
+    }
+    return null;
+  }
+
+  function getFocusableElements(container) {
+    if (!container) return [];
+    var selector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+    var raw = [];
+    if (typeof container.querySelectorAll === 'function') {
+      raw = container.querySelectorAll(selector);
+    } else if (typeof container.findAll === 'function') {
+      raw = container.findAll(function (n) {
+        if (!n || n.disabled) return false;
+        var tag = n.tagName;
+        if (tag === 'a' && n.attrs && n.attrs.href) return true;
+        if (tag === 'button' || tag === 'select' || tag === 'textarea' || tag === 'summary') return true;
+        if (tag === 'input' && (!n.attrs || (n.attrs.type !== 'hidden' && n.attrs.tabindex !== '-1'))) return true;
+        if (n.attrs && n.attrs.tabindex !== undefined && n.attrs.tabindex !== '-1') return true;
+        return false;
+      });
+    }
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var el = raw[i];
+      if (!el || el.disabled) continue;
+      var hidden = typeof el.getAttribute === 'function' ? el.getAttribute('aria-hidden') : (el.attrs && el.attrs['aria-hidden']);
+      var tabIdx = typeof el.getAttribute === 'function' ? el.getAttribute('tabindex') : (el.attrs && el.attrs.tabindex);
+      if (hidden === 'true' || tabIdx === '-1') continue;
+      out.push(el);
+    }
+    return out;
+  }
+
   function captureOverlayState(overlayEl) {
     if (!overlayEl || typeof overlayEl.querySelector !== 'function') return null;
     var dlg = overlayEl.querySelector('[role="dialog"]');
@@ -279,15 +377,21 @@
     if (typeof document !== 'undefined' && document.activeElement) {
       var active = document.activeElement;
       var insideOverlay = typeof overlayEl.contains === 'function' ? overlayEl.contains(active) : true;
-      if (insideOverlay && active.getAttribute) {
-        var action = active.getAttribute('data-action');
-        if (action) {
-          activeControl = {
-            action: action,
-            skuId: active.getAttribute('data-sku-id') || null,
-            delta: active.getAttribute('data-delta') || null,
-            index: active.getAttribute('data-index') || null
-          };
+      if (insideOverlay) {
+        var activeId = active.id || (active.getAttribute && active.getAttribute('id')) || '';
+        if (activeId === 'product-gallery') {
+          activeControl = { id: 'product-gallery' };
+        } else if (active.getAttribute) {
+          var action = active.getAttribute('data-action');
+          if (action) {
+            activeControl = {
+              action: action,
+              skuId: active.getAttribute('data-sku-id') || null,
+              slotId: active.getAttribute('data-slot-id') || null,
+              delta: active.getAttribute('data-delta') || null,
+              index: active.getAttribute('data-index') || null
+            };
+          }
         }
       }
     }
@@ -295,14 +399,20 @@
   }
 
   function findMatchingOverlayControl(overlayEl, ctrl) {
-    if (!overlayEl || !ctrl || !ctrl.action) return null;
+    if (!overlayEl || !ctrl) return null;
+    if (ctrl.id && typeof overlayEl.querySelector === 'function') {
+      var byId = overlayEl.querySelector('#' + ctrl.id);
+      if (byId && !byId.disabled) return byId;
+    }
+    if (!ctrl.action) return null;
     if (typeof overlayEl.querySelectorAll === 'function') {
       var candidates = overlayEl.querySelectorAll('[data-action]');
       for (var i = 0; i < candidates.length; i++) {
         var el = candidates[i];
-        if (!el || !el.getAttribute) continue;
+        if (!el || !el.getAttribute || el.disabled) continue;
         if (el.getAttribute('data-action') !== ctrl.action) continue;
         if (ctrl.skuId !== null && ctrl.skuId !== undefined && el.getAttribute('data-sku-id') !== String(ctrl.skuId)) continue;
+        if (ctrl.slotId !== null && ctrl.slotId !== undefined && el.getAttribute('data-slot-id') !== String(ctrl.slotId)) continue;
         if (ctrl.delta !== null && ctrl.delta !== undefined && el.getAttribute('data-delta') !== String(ctrl.delta)) continue;
         if (ctrl.index !== null && ctrl.index !== undefined && el.getAttribute('data-index') !== String(ctrl.index)) continue;
         return el;
@@ -311,11 +421,88 @@
     if (typeof overlayEl.querySelector === 'function') {
       var sel = '[data-action="' + ctrl.action + '"]';
       if (ctrl.skuId !== null && ctrl.skuId !== undefined) sel += '[data-sku-id="' + ctrl.skuId + '"]';
+      if (ctrl.slotId !== null && ctrl.slotId !== undefined) sel += '[data-slot-id="' + ctrl.slotId + '"]';
       if (ctrl.delta !== null && ctrl.delta !== undefined) sel += '[data-delta="' + ctrl.delta + '"]';
       if (ctrl.index !== null && ctrl.index !== undefined) sel += '[data-index="' + ctrl.index + '"]';
-      return overlayEl.querySelector(sel);
+      var found = overlayEl.querySelector(sel);
+      return found && !found.disabled ? found : null;
     }
     return null;
+  }
+
+  function captureOrderModalState(appEl) {
+    if (!appEl || typeof appEl.querySelector !== 'function') return null;
+    var dlg = appEl.querySelector('#order-modal-dialog') || appEl.querySelector('dialog.modal-sheet');
+    if (!dlg) return null;
+    var dialogId = dlg.id || (dlg.getAttribute && dlg.getAttribute('id')) || '';
+    var activeControl = null;
+    if (typeof document !== 'undefined' && document.activeElement) {
+      var active = document.activeElement;
+      var insideModal = typeof dlg.contains === 'function' ? dlg.contains(active) : true;
+      if (insideModal && active.getAttribute) {
+        var action = active.getAttribute('data-action');
+        if (action) {
+          activeControl = {
+            action: action,
+            slotId: active.getAttribute('data-slot-id') || null
+          };
+        }
+      }
+    }
+    return { dialogId: dialogId, activeControl: activeControl };
+  }
+
+  function closeOrderModal() {
+    var appEl = typeof document !== 'undefined' && typeof document.getElementById === 'function' ? document.getElementById('app') : null;
+    if (appEl && typeof appEl.querySelector === 'function') {
+      var dlg = appEl.querySelector('#order-modal-dialog') || appEl.querySelector('dialog.modal-sheet');
+      if (dlg && typeof dlg.close === 'function' && dlg.open) {
+        try { dlg.close(); } catch (_) { /* ignore */ }
+      }
+    }
+    state.orderModal = null;
+    render();
+    if (appEl && lastOrderModalFocusKey) {
+      var target = findElementByFocusKey(appEl, lastOrderModalFocusKey);
+      focusElementSafe(target);
+      lastOrderModalFocusKey = null;
+    }
+  }
+
+  function syncOrderModal(appEl, prevSnap, opts) {
+    if (!appEl) return false;
+    var dlg = typeof appEl.querySelector === 'function'
+      ? (appEl.querySelector('#order-modal-dialog') || appEl.querySelector('dialog.modal-sheet'))
+      : (typeof appEl.findOne === 'function' ? appEl.findOne(function (n) { return n.tagName === 'dialog'; }) : null);
+    if (!dlg) return false;
+    if (typeof dlg.showModal === 'function') {
+      dlg.open = false;
+      if (typeof dlg.removeAttribute === 'function') dlg.removeAttribute('open');
+      try {
+        if (!dlg.open) dlg.showModal();
+      } catch (_) {
+        dlg.open = true;
+      }
+    }
+    if (typeof dlg.addEventListener === 'function') {
+      dlg.addEventListener('cancel', function (e) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        closeOrderModal();
+      });
+      dlg.addEventListener('click', function (e) {
+        if (e.target === dlg) closeOrderModal();
+      });
+    }
+    var sameDialog = Boolean(prevSnap && prevSnap.dialogId && (dlg.id || (dlg.getAttribute && dlg.getAttribute('id'))) === prevSnap.dialogId);
+    if (sameDialog) {
+      var desired = (opts && opts.focusControl) ? opts.focusControl : prevSnap.activeControl;
+      var match = findMatchingOverlayControl(dlg, desired);
+      if (match && focusElementSafe(match)) return true;
+      return focusElementSafe(dlg);
+    }
+    var focusables = getFocusableElements(dlg);
+    if (focusables.length > 0 && focusElementSafe(focusables[0])) return true;
+    return focusElementSafe(dlg);
   }
 
   function hasAvailableSlot(catalogue, slotId) {
@@ -350,6 +537,7 @@
     if (!appEl) return;
 
     var focusSnap = captureActiveInputState(appEl);
+    var orderModalSnap = captureOrderModalState(appEl);
     var overlaySnap = overlayEl ? captureOverlayState(overlayEl) : null;
 
     clearNode(appEl);
@@ -366,11 +554,14 @@
     else pageNode = Render.renderShopHome(document, state);
     appEl.appendChild(pageNode);
 
+    var orderModalTookFocus = syncOrderModal(appEl, orderModalSnap, opts);
     var overlayTookFocus = false;
     if (overlayEl) {
       clearNode(overlayEl);
       var ov = Render.renderOverlay(document, state);
       if (ov) {
+        appEl.inert = true;
+        if (typeof appEl.setAttribute === 'function') appEl.setAttribute('aria-hidden', 'true');
         overlayEl.appendChild(ov);
         var dlg = overlayEl.querySelector('[role="dialog"]');
         var dlgId = dlg ? (dlg.id || (dlg.getAttribute && dlg.getAttribute('id')) || '') : '';
@@ -382,29 +573,32 @@
           }
           var desiredControl = (opts && opts.focusControl) ? opts.focusControl : overlaySnap.activeControl;
           var focusTarget = findMatchingOverlayControl(overlayEl, desiredControl) || dlg;
-          if (focusTarget && typeof focusTarget.focus === 'function') {
-            try {
-              focusTarget.focus({ preventScroll: true });
-            } catch (_) {
-              try { focusTarget.focus(); } catch (__) { /* ignore */ }
-            }
+          if (focusElementSafe(focusTarget)) {
             overlayTookFocus = true;
           }
           if (nextBody && typeof overlaySnap.bodyScrollTop === 'number') {
             nextBody.scrollTop = overlaySnap.bodyScrollTop;
           }
-        } else if (dlg && typeof dlg.focus === 'function') {
-          dlg.focus();
+        } else if (focusElementSafe(dlg)) {
           overlayTookFocus = true;
         }
+      } else {
+        appEl.inert = false;
+        if (typeof appEl.removeAttribute === 'function') appEl.removeAttribute('aria-hidden');
+        else if (appEl.attrs) delete appEl.attrs['aria-hidden'];
       }
     }
 
-    if (!overlayTookFocus) {
-      restoreActiveInputState(appEl, focusSnap);
+    if (!overlayTookFocus && !orderModalTookFocus) {
+      if (opts && opts.focusAppControl) {
+        focusElementSafe(findElementByFocusKey(appEl, opts.focusAppControl));
+      } else {
+        restoreActiveInputState(appEl, focusSnap);
+      }
     }
 
     bindHeroCarousel();
+    bindProductGallery();
   }
 
   function scrollToHashAnchor(fragment) {
@@ -439,6 +633,108 @@
     }
   }
 
+  function updateProductGalleryDots(activeIdx) {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+    var dots = document.querySelectorAll('.gallery-dots .dot-btn');
+    for (var i = 0; i < dots.length; i++) {
+      var idx = Number(dots[i].getAttribute('data-index'));
+      dots[i].setAttribute('aria-current', idx === activeIdx ? 'true' : 'false');
+    }
+  }
+
+  function scrollProductGalleryTo(index, smooth) {
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    var track = document.getElementById('product-gallery');
+    if (!track) return;
+    var count = track.children ? track.children.length : 0;
+    if (count === 0) return;
+    var nextIdx = ((Number(index) || 0) % count + count) % count;
+    var behavior = (smooth && !prefersReducedMotion()) ? 'smooth' : 'auto';
+    var width = track.clientWidth || 0;
+    if (width > 0 && typeof track.scrollTo === 'function') {
+      track.scrollTo({ left: nextIdx * width, behavior: behavior });
+    } else if (track.children[nextIdx] && typeof track.children[nextIdx].scrollIntoView === 'function') {
+      track.children[nextIdx].scrollIntoView({ behavior: behavior, inline: 'start', block: 'nearest' });
+    } else if (width > 0) {
+      track.scrollLeft = nextIdx * width;
+    }
+  }
+
+  function bindProductGallery() {
+    if (galleryScrollDebounce) {
+      clearTimeout(galleryScrollDebounce);
+      galleryScrollDebounce = null;
+    }
+    if (!state.productSheet || typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    var track = document.getElementById('product-gallery');
+    if (!track) return;
+    var count = track.children ? track.children.length : 0;
+    if (count > 0) {
+      var activeIdx = Math.max(0, Math.min(state.productSheet.galleryIndex || 0, count - 1));
+      state.productSheet.galleryIndex = activeIdx;
+      updateProductGalleryDots(activeIdx);
+      if (track.clientWidth > 0) {
+        track.scrollLeft = activeIdx * track.clientWidth;
+      }
+    }
+    if (typeof track.addEventListener === 'function' && count > 1) {
+      track.addEventListener('scroll', function () {
+        if (galleryScrollDebounce) clearTimeout(galleryScrollDebounce);
+        galleryScrollDebounce = setTimeout(function () {
+          galleryScrollDebounce = null;
+          if (!state.productSheet || !track.clientWidth) return;
+          var c = track.children ? track.children.length : 0;
+          if (c === 0) return;
+          var idx = Math.max(0, Math.min(Math.round(track.scrollLeft / track.clientWidth), c - 1));
+          if (idx !== state.productSheet.galleryIndex) {
+            state.productSheet.galleryIndex = idx;
+            updateProductGalleryDots(idx);
+          }
+        }, 80);
+      }, { passive: true });
+    }
+  }
+
+  function getProductSheetMaxQty() {
+    if (!state.productSheet || !state.catalogue) return 1;
+    var items = State.groupCatalogueItems(state.catalogue);
+    var item = items.find(function (it) { return it.item_id === state.productSheet.itemId; });
+    if (!item) return 1;
+    var sku = item.variants.find(function (v) { return v.sku_id === state.productSheet.skuId; }) || (item.variants.length === 1 ? item.variants[0] : null);
+    if (sku) return Math.max(1, Number(sku.available) || 0);
+    return Math.max(1, item.totalAvailable || 1);
+  }
+
+  function clearFieldErrorInPlace(field, inputEl) {
+    if (!field || !state.formErrors || !state.formErrors[field]) return;
+    delete state.formErrors[field];
+    var remainingKeys = Object.keys(state.formErrors).filter(function (k) { return k !== '_top' && k !== '_code'; });
+    if (remainingKeys.length === 0) {
+      delete state.formErrors._top;
+      delete state.formErrors._code;
+    }
+    if (inputEl) {
+      if (inputEl.classList && typeof inputEl.classList.remove === 'function') {
+        inputEl.classList.remove('bad');
+      } else if (typeof inputEl.className === 'string') {
+        inputEl.className = inputEl.className.split(/\s+/).filter(function (c) { return c && c !== 'bad'; }).join(' ');
+      }
+      if (typeof inputEl.removeAttribute === 'function') {
+        inputEl.removeAttribute('aria-invalid');
+        inputEl.removeAttribute('aria-describedby');
+      } else if (inputEl.attrs) {
+        delete inputEl.attrs['aria-invalid'];
+        delete inputEl.attrs['aria-describedby'];
+      }
+    }
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      var errEl = document.getElementById('err-' + field);
+      if (errEl && errEl.parentNode && typeof errEl.parentNode.removeChild === 'function') {
+        errEl.parentNode.removeChild(errEl);
+      }
+    }
+  }
+
   function closeOverlays() {
     state.cartOpen = false;
     state.menuOpen = false;
@@ -448,9 +744,11 @@
       state.route = { page: 'shop', itemId: null };
     }
     render();
-    if (lastFocusedEl && typeof lastFocusedEl.focus === 'function') {
-      lastFocusedEl.focus();
-      lastFocusedEl = null;
+    var appEl = typeof document !== 'undefined' && typeof document.getElementById === 'function' ? document.getElementById('app') : null;
+    if (appEl && lastOverlayFocusKey) {
+      var target = findElementByFocusKey(appEl, lastOverlayFocusKey);
+      focusElementSafe(target);
+      lastOverlayFocusKey = null;
     }
   }
 
@@ -612,6 +910,8 @@
       persistRecentOrder(res.data.order, res.data.token);
       state.cart = [];
       saveCart();
+      state.form = { name: '', whatsapp: '', email: '', slot_id: '', consent: false };
+      state.formErrors = {};
       Api.clearCheckoutRecovery(root);
       Api.clearCachedCatalogue(root);
       loadCatalogue();
@@ -703,6 +1003,8 @@
       state.menuOpen = false;
       state.cartOpen = false;
       state.productSheet = null;
+      lastOverlayFocusKey = null;
+      lastOrderModalFocusKey = null;
       var href = nav.getAttribute('href') || nav.getAttribute('data-nav') || '/';
       var hashIdx = href.indexOf('#');
       var path = hashIdx !== -1 ? href.slice(0, hashIdx) : href;
@@ -720,11 +1022,11 @@
       try { root.localStorage.setItem(LANG_KEY, state.lang); } catch (_) { /* ignore */ }
       render();
     } else if (act === 'open-cart') {
-      lastFocusedEl = btn;
+      lastOverlayFocusKey = captureFocusKey(btn);
       state.cartOpen = true;
       render();
     } else if (act === 'open-menu') {
-      lastFocusedEl = btn;
+      lastOverlayFocusKey = captureFocusKey(btn);
       state.menuOpen = true;
       render();
     } else if (act === 'close-overlay') {
@@ -739,7 +1041,7 @@
         }
       }
     } else if (act === 'open-product') {
-      lastFocusedEl = btn;
+      lastOverlayFocusKey = captureFocusKey(btn);
       var itemId = btn.getAttribute('data-item-id');
       state.productSheet = { itemId: itemId, skuId: null, qty: 1, galleryIndex: 0 };
       try { root.history.pushState(null, '', '/shop/' + encodeURIComponent(itemId)); } catch (_) { /* ignore */ }
@@ -747,14 +1049,12 @@
       render();
     } else if (act === 'gallery-dot' && state.productSheet) {
       state.productSheet.galleryIndex = Number(btn.getAttribute('data-index')) || 0;
-      render();
-      var galTrack = document.getElementById('product-gallery');
-      if (galTrack && galTrack.children[state.productSheet.galleryIndex] && typeof galTrack.children[state.productSheet.galleryIndex].scrollIntoView === 'function') {
-        galTrack.children[state.productSheet.galleryIndex].scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
-      }
+      updateProductGalleryDots(state.productSheet.galleryIndex);
+      scrollProductGalleryTo(state.productSheet.galleryIndex, true);
     } else if (act === 'select-sku' && state.productSheet) {
       var skuId = btn.getAttribute('data-sku-id');
       state.productSheet.skuId = skuId;
+      state.productSheet.qty = Math.max(1, Math.min(state.productSheet.qty || 1, getProductSheetMaxQty()));
       state.productSheet.msg = null;
       render({ focusControl: { action: 'select-sku', skuId: skuId } });
     } else if (act === 'toggle-size-guide' && state.productSheet) {
@@ -763,7 +1063,8 @@
     } else if (act === 'product-qty' && state.productSheet) {
       var deltaRaw = btn.getAttribute('data-delta');
       var delta = Number(deltaRaw) || 0;
-      state.productSheet.qty = Math.max(1, (state.productSheet.qty || 1) + delta);
+      var maxQty = getProductSheetMaxQty();
+      state.productSheet.qty = Math.max(1, Math.min((state.productSheet.qty || 1) + delta, maxQty));
       render({ focusControl: { action: 'product-qty', delta: String(deltaRaw) } });
     } else if (act === 'add-to-cart' && state.productSheet && state.catalogue) {
       var items = State.groupCatalogueItems(state.catalogue);
@@ -817,12 +1118,17 @@
       state.cartOpen = false;
       navigate('/checkout');
     } else if (act === 'select-slot') {
+      var pickedSlotId = btn.getAttribute('data-slot-id');
       if (state.orderModal === 'reschedule') {
-        state.rescheduleSlotId = btn.getAttribute('data-slot-id');
+        var currentSlotId = state.order && state.order.slot && state.order.slot.slot_id;
+        if (pickedSlotId === currentSlotId) return;
+        state.rescheduleSlotId = pickedSlotId;
+        render({ focusControl: { action: 'select-slot', slotId: pickedSlotId } });
       } else {
-        state.form.slot_id = btn.getAttribute('data-slot-id');
+        state.form.slot_id = pickedSlotId;
+        clearFieldErrorInPlace('slot_id');
+        render({ focusAppControl: { action: 'select-slot', slotId: pickedSlotId } });
       }
-      render();
     } else if (act === 'submit-checkout' || act === 'retry-checkout') {
       submitCheckout(false);
     } else if (act === 'confirm-price-change') {
@@ -842,21 +1148,24 @@
       var inp = document.getElementById('receipt-file-input');
       if (inp) inp.click();
     } else if (act === 'open-reschedule') {
+      lastOrderModalFocusKey = captureFocusKey(btn);
       state.orderModal = 'reschedule';
       state.rescheduleSlotId = null;
       render();
     } else if (act === 'open-cancel') {
+      lastOrderModalFocusKey = captureFocusKey(btn);
       state.orderModal = 'cancel';
       render();
     } else if (act === 'open-request-cancel') {
+      lastOrderModalFocusKey = captureFocusKey(btn);
       state.orderModal = 'request_cancel';
       render();
     } else if (act === 'close-order-modal') {
-      state.orderModal = null;
-      render();
+      closeOrderModal();
     } else if (act === 'confirm-reschedule' && state.order && state.orderToken && state.rescheduleSlotId) {
       Api.rescheduleOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken, state.rescheduleSlotId).then(function (r) {
         state.orderModal = null;
+        lastOrderModalFocusKey = null;
         if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); loadCatalogue(); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
@@ -864,6 +1173,7 @@
     } else if (act === 'confirm-cancel' && state.order && state.orderToken) {
       Api.cancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
         state.orderModal = null;
+        lastOrderModalFocusKey = null;
         if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); loadCatalogue(); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
@@ -871,6 +1181,7 @@
     } else if (act === 'confirm-request-cancel' && state.order && state.orderToken) {
       Api.requestCancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
         state.orderModal = null;
+        lastOrderModalFocusKey = null;
         if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
@@ -916,8 +1227,13 @@
   document.addEventListener('input', function (e) {
     var field = e.target.getAttribute('data-field');
     if (!field) return;
-    if (field === 'findContact') state.findContact = e.target.value;
-    else state.form[field] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (field === 'findContact') {
+      state.findContact = e.target.value;
+      state.findError = null;
+    } else {
+      state.form[field] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+      clearFieldErrorInPlace(field, e.target);
+    }
   });
 
   document.addEventListener('change', function (e) {
@@ -930,21 +1246,55 @@
     var field = e.target.getAttribute('data-field');
     if (field === 'consent') {
       state.form.consent = e.target.checked;
+      if (state.form.consent) clearFieldErrorInPlace('consent', e.target);
     }
   });
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
-      if (state.orderModal) { state.orderModal = null; render(); }
+      if (state.orderModal) closeOrderModal();
       else if (state.cartOpen || state.menuOpen || state.productSheet) closeOverlays();
+    } else if (e.key === 'Tab') {
+      var activeDlg = null;
+      if (state.cartOpen || state.menuOpen || state.productSheet) {
+        var ovEl = typeof document.getElementById === 'function' ? document.getElementById('overlay') : null;
+        if (ovEl && typeof ovEl.querySelector === 'function') activeDlg = ovEl.querySelector('[role="dialog"]');
+      } else if (state.orderModal) {
+        var appEl = typeof document.getElementById === 'function' ? document.getElementById('app') : null;
+        if (appEl && typeof appEl.querySelector === 'function') {
+          activeDlg = appEl.querySelector('#order-modal-dialog') || appEl.querySelector('dialog.modal-sheet');
+        }
+      }
+      if (!activeDlg) return;
+      var focusables = getFocusableElements(activeDlg);
+      if (focusables.length === 0) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        focusElementSafe(activeDlg);
+        return;
+      }
+      var activeEl = document.activeElement;
+      var first = focusables[0];
+      var last = focusables[focusables.length - 1];
+      var inside = activeEl && (activeDlg === activeEl || (typeof activeDlg.contains === 'function' && activeDlg.contains(activeEl)));
+      if (!inside || (e.shiftKey && (activeEl === first || activeEl === activeDlg))) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        focusElementSafe(e.shiftKey ? last : first);
+      } else if (!e.shiftKey && activeEl === last) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        focusElementSafe(first);
+      }
     } else if (state.productSheet && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      var gal = document.getElementById('product-gallery');
-      if (gal && (document.activeElement === gal || gal.contains(document.activeElement))) {
-        var count = gal.children.length || 1;
-        state.productSheet.galleryIndex = e.key === 'ArrowRight'
-          ? (state.productSheet.galleryIndex + 1) % count
-          : (state.productSheet.galleryIndex - 1 + count) % count;
-        render();
+      var gal = typeof document.getElementById === 'function' ? document.getElementById('product-gallery') : null;
+      if (gal && (document.activeElement === gal || (typeof gal.contains === 'function' && gal.contains(document.activeElement)))) {
+        var count = gal.children ? gal.children.length : 0;
+        if (count > 1) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          state.productSheet.galleryIndex = e.key === 'ArrowRight'
+            ? (state.productSheet.galleryIndex + 1) % count
+            : (state.productSheet.galleryIndex - 1 + count) % count;
+          updateProductGalleryDots(state.productSheet.galleryIndex);
+          scrollProductGalleryTo(state.productSheet.galleryIndex, true);
+        }
       }
     }
   });
