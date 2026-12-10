@@ -1,0 +1,60 @@
+=== 1. CLUB IDENTITY (Home / About) ===
+Club Name (EN): UTHM CSV Music Club
+Club Name (ZH): 敦大心语轩音乐坊
+Affiliation: 敦华旗下社团之一 (A music club under UTHM Chinese Society / 敦华)
+
+CSV Acronym / Core Values (Feature prominently on /about):
+- C: CHERISH (珍爱)
+- S: SERENDIPITY (机缘)
+- V: VALOUR (勇气)
+
+Official Club Intro (ZH):
+敦华旗下社团之一，致力于推动大学里的音乐文化，凝聚着热爱音乐的学子们。
+我们的使命是激发广大学生对音乐的兴趣，同时展现莘莘学子们惊人的音乐才华。
+加入我们，一起感受音乐的魅力吧！
+
+What the club does:
+- Promotes campus music culture and brings together music-loving UTHM students
+- Stages large-scale campus concerts, outdoor music festivals, and live band showcases
+- Runs instrument classes (乐器班), music camps, freshmen welcome nights, and team-building outings
+
+=== 2. DEPARTMENTS / TEAMS (About) ===
+- Band / Music Team (乐团): Live performances, concerts, campus showcases, and instrument classes
+- Activity Department (活动部): Planning and running concerts, camps, orientation, and club events
+- Multimedia Department (多媒体部): Event photography, posters, videos, and social media
+- Committee / Admin (理事会): Club operations, coordination, and finance
+
+=== 3. SIGNATURE & PAST EVENTS (Events) ===
+1. 时光音乐节 (Era Sound Music Festival) — Large-scale outdoor night music festival on campus with live bands and a packed audience
+2. Concert 9.0 《韶华》校园演唱会 — Annual flagship campus concert showcasing live bands and student vocalists
+3. CSV Billboard 4.0 — Live stage showcase / music event bringing performers and campus audiences together
+4. 敦大音乐季 (UTHM Music Season) — Campus music gathering and community showcase
+5. 第一届音乐营《共鸣》 (1st Music Camp: Resonance) — Multi-day music camp for bonding, learning, and collaboration
+6. 常规活动 (Regular Club Activities):
+   - 新生见面会 (Freshmen Welcome Meet)
+   - 乐器班 (Instrument Classes / Workshops)
+   - Team Building (Club outings & retreats)
+
+=== 4. MERCH STORE BLURB (Store Route -> https://csv-store.pages.dev) ===
+Short intro: Official UTHM CSV Music Club merchandise, including Era Sound (《时光》) editions. Browse online and pay via DuitNow QR.
+Campus pickup note: UTHM campus pickup only (校内自取)
+
+=== 5. JOIN / RECRUITMENT (/join) ===
+Current intake status: CLOSED (intakeOpen: false)
+When intake usually opens: [TODO: e.g., start of each semester]
+Who can join: Open to all UTHM students who love music—beginners welcome (we run instrument classes / 乐器班)
+Roles / areas: Vocals, guitar, bass, drums, keyboard, activity crew, multimedia
+Application link placeholder: [TODO: Google Form / Instagram DM]
+
+FAQ ideas:
+- Q: Do I need to know how to play an instrument to join?
+  A: No prior experience required—we hold instrument classes (乐器班) and also welcome students interested in event planning or multimedia.
+- Q: What kind of activities does CSV Music Club organize?
+  A: Major campus concerts (Concert 9.0《韶华》), outdoor festivals (时光音乐节), CSV Billboard, music camps (《共鸣》), instrument classes, and team building.
+- Q: When does recruitment open?
+  A: [TODO]
+
+=== 6. SOCIALS & CONTACT (Footer) ===
+Instagram: @[TODO]
+Email: [TODO]
+Campus Location: Universiti Tun Hussein Onn Malaysia (UTHM), Parit Raja, Batu Pahat, Johor

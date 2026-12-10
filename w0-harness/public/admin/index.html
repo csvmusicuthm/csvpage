@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>CSV Store Admin — W0 Feasibility Harness</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+  <main class="container">
+    <header class="card">
+      <h1>CSV Store Admin — W0 Feasibility Harness</h1>
+      <p class="muted">Test deployment only (csv-w0-test). Strict CSP: no inline script/style; dynamic text via textContent.</p>
+      <div class="status-row">
+        <span>Session:</span>
+        <strong id="session-status">Checking...</strong>
+        <span class="muted" id="session-detail"></span>
+      </div>
+    </header>
+
+    <section class="card" aria-labelledby="auth-heading">
+      <h2 id="auth-heading">1. Custom Auth (W0.3)</h2>
+      <form id="login-form" class="row">
+        <label>
+          <span>Admin ID</span>
+          <input id="admin-id" name="admin_id" type="text" autocomplete="username" value="admin_beta" required>
+        </label>
+        <label>
+          <span>Passcode</span>
+          <input id="passcode" name="passcode" type="password" autocomplete="current-password" required>
+        </label>
+        <div class="actions">
+          <button type="submit" id="btn-login">Sign In</button>
+          <button type="button" id="btn-logout">Sign Out</button>
+          <button type="button" id="btn-me">Check Session (/api/admin/me)</button>
+          <button type="button" id="btn-expired-test">Test Expired Session fetch()</button>
+        </div>
+      </form>
+      <pre id="auth-log" class="log-box">Ready.</pre>
+    </section>
+
+    <section class="card" aria-labelledby="receipt-heading">
+      <h2 id="receipt-heading">2. Receipt Viewer &amp; CSP Check (W0.4 / W0.5)</h2>
+      <div class="actions">
+        <button type="button" data-fixture="jpg">Load Fixture JPG</button>
+        <button type="button" data-fixture="png">Load Fixture PNG</button>
+        <button type="button" data-fixture="pdf">Load 2-Page Fixture PDF</button>
+        <button type="button" data-fixture="html">Test Disallowed MIME (text/html)</button>
+      </div>
+      <div class="row drive-row">
+        <label>
+          <span>Or Drive file_id (W0.4 after GAS wired)</span>
+          <input id="drive-file-id" type="text" placeholder="Drive file_id">
+        </label>
+        <button type="button" id="btn-load-drive">Load Drive Receipt</button>
+      </div>
+
+      <div class="actions pdf-actions">
+        <button type="button" id="btn-open-blob-tab">Open Current Blob in New Tab</button>
+        <a id="link-direct-tab" class="btn-link" href="/api/admin/receipt?fixture=pdf" target="_blank" rel="noopener">Open Direct /api/admin/receipt in New Tab</a>
+        <a id="link-download" class="btn-link" href="/api/admin/receipt?fixture=pdf&download=1">Download (Content-Disposition: attachment)</a>
+      </div>
+
+      <pre id="receipt-meta" class="log-box">No receipt loaded yet.</pre>
+
+      <div class="viewer-grid">
+        <div class="viewer-panel">
+          <h3>Image Viewer (&lt;img src="blob:..."&gt;)</h3>
+          <img id="receipt-img" alt="Receipt image preview" class="hidden">
+          <p id="img-placeholder" class="muted">No image loaded.</p>
+        </div>
+
+        <div class="viewer-panel">
+          <h3>PDF Method 1: &lt;iframe src="blob:..."&gt;</h3>
+          <iframe id="receipt-iframe" title="Receipt PDF iframe" class="pdf-frame hidden"></iframe>
+          <p id="iframe-placeholder" class="muted">No PDF loaded.</p>
+        </div>
+
+        <div class="viewer-panel">
+          <h3>PDF Method 2: &lt;object type="application/pdf" data="blob:..."&gt;</h3>
+          <div id="object-host" class="pdf-frame-host">
+            <p class="muted">No PDF loaded.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="csp-heading">
+      <h2 id="csp-heading">3. CSP Violation Monitor</h2>
+      <p class="muted">Expected: 0 violations on all actions.</p>
+      <div class="status-row">
+        <span>Violations observed:</span>
+        <strong id="csp-count">0</strong>
+      </div>
+      <pre id="csp-log" class="log-box">No CSP violations.</pre>
+    </section>
+  </main>
+  <script defer src="/admin/admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "name": "csv-store-reels-promo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "15-second Instagram Reels promo for UTHM CSV Music Club Merch Store",
+  "scripts": {
+    "dev": "remotion studio",
+    "render": "remotion render ReelsPromo out/csv-store-reel.mp4",
+    "render:cover": "remotion still ReelsCover out/csv-store-cover.png",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.548",
+    "@remotion/google-fonts": "4.0.548",
+    "@remotion/media": "4.0.548",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@types/react": "19.0.10",
+    "typescript": "5.8.3"
+  }
+}

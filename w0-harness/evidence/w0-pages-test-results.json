@@ -1,0 +1,112 @@
+{
+  "target": "https://csv-w0-test.pages.dev",
+  "executed_at": "2026-12-07T04:23:14.813Z",
+  "checks": {
+    "admin_csp": {
+      "status": 200,
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self' blob:; object-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self';",
+      "cache_control": "no-store, no-store",
+      "referrer_policy": "no-referrer, no-referrer",
+      "x_content_type_options": "nosniff, nosniff",
+      "inline_script": false,
+      "inline_style": false
+    },
+    "unauthenticated": {
+      "me_status": 401,
+      "me_code": "UNAUTHORIZED",
+      "forged_status": 401,
+      "receipt_status": 401
+    },
+    "pbkdf2_login": {
+      "status": 200,
+      "iterations": 100000,
+      "verify_ms": 0,
+      "rtt_ms": 233,
+      "cookie_flags_verified": {
+        "httpOnly": true,
+        "secure": true,
+        "sameSiteStrict": true,
+        "hostPrefix": true
+      }
+    },
+    "receipt_fixtures": {
+      "jpg": {
+        "status": 200,
+        "content_type": "image/jpeg",
+        "x_content_type_options": "nosniff",
+        "cache_control": "no-store",
+        "content_disposition": "inline; filename=\"w0-fixture.jpg\"",
+        "bytes": 134
+      },
+      "png": {
+        "status": 200,
+        "content_type": "image/png",
+        "x_content_type_options": "nosniff",
+        "cache_control": "no-store",
+        "content_disposition": "inline; filename=\"w0-fixture.png\"",
+        "bytes": 71
+      },
+      "pdf": {
+        "status": 200,
+        "content_type": "application/pdf",
+        "x_content_type_options": "nosniff",
+        "cache_control": "no-store",
+        "content_disposition": "inline; filename=\"w0-fixture-2page.pdf\"",
+        "bytes": 999
+      },
+      "html": {
+        "status": 415,
+        "code": "UNSUPPORTED_MEDIA_TYPE"
+      },
+      "pdf_download": {
+        "status": 200,
+        "content_disposition": "attachment; filename=\"w0-fixture-2page.pdf\""
+      }
+    },
+    "csrf": {
+      "missing_token_status": 403,
+      "wrong_token_status": 403,
+      "bad_origin_status": 403,
+      "valid_logout_status": 200
+    },
+    "expired_session_fetch": {
+      "immediate_status": 200,
+      "expired_status": 401,
+      "expired_code": "SESSION_EXPIRED",
+      "redirected": false
+    },
+    "kv_lockout": {
+      "alpha_parallel_statuses": [
+        401,
+        401,
+        401,
+        401
+      ],
+      "alpha_sequential": [
+        {
+          "status": 401,
+          "retry_after": null,
+          "code": "INVALID_CREDENTIALS"
+        },
+        {
+          "status": 429,
+          "retry_after": "10",
+          "code": "ACCOUNT_LOCKED"
+        },
+        {
+          "status": 429,
+          "retry_after": "10",
+          "code": "ACCOUNT_LOCKED"
+        },
+        {
+          "status": 429,
+          "retry_after": "10",
+          "code": "ACCOUNT_LOCKED"
+        }
+      ],
+      "locked_observed": true,
+      "beta_same_ip_status": 200,
+      "beta_verify_ms": 0
+    }
+  }
+}
