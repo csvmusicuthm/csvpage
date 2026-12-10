@@ -60,17 +60,7 @@
       svg.setAttribute('stroke-linecap', 'round');
       svg.setAttribute('stroke-linejoin', 'round');
       svg.setAttribute('aria-hidden', 'true');
-      if (name === 'note') {
-        svg.setAttribute('width', '16');
-        svg.setAttribute('height', '16');
-        var p1 = doc.createElementNS(SVG_NS, 'path');
-        p1.setAttribute('d', 'M9 18V6l10-2v12');
-        var c1 = doc.createElementNS(SVG_NS, 'circle');
-        c1.setAttribute('cx', '6.5'); c1.setAttribute('cy', '18'); c1.setAttribute('r', '2.5');
-        var c2 = doc.createElementNS(SVG_NS, 'circle');
-        c2.setAttribute('cx', '16.5'); c2.setAttribute('cy', '16'); c2.setAttribute('r', '2.5');
-        svg.appendChild(p1); svg.appendChild(c1); svg.appendChild(c2);
-      } else if (name === 'bag') {
+      if (name === 'bag') {
         svg.setAttribute('width', '22');
         svg.setAttribute('height', '22');
         var b1 = doc.createElementNS(SVG_NS, 'path');
@@ -216,7 +206,7 @@
       return svg;
     }
 
-    function pictureEl(url, altText, className, eager, sizesAttr) {
+    function pictureEl(url, altText, className, eager, sizesAttr, dims) {
       var sources = State.buildPhotoSources(url);
       if (!sources) return null;
       var pic = el('picture', null);
@@ -227,13 +217,18 @@
           sizes: sizesAttr || '(min-width: 900px) 280px, (min-width: 640px) 33vw, 50vw'
         }));
       }
-      pic.appendChild(el('img', {
+      var imgAttrs = {
         src: sources.fallbackSrc,
         alt: altText || '',
         loading: eager ? 'eager' : 'lazy',
         decoding: 'async',
         className: className || ''
-      }));
+      };
+      if (dims && dims.width && dims.height) {
+        imgAttrs.width = String(dims.width);
+        imgAttrs.height = String(dims.height);
+      }
+      pic.appendChild(el('img', imgAttrs));
       return pic;
     }
 
@@ -703,13 +698,20 @@
             className: 'slide-img',
             src: s.img,
             alt: localAlt,
+            width: s.width > 0 ? String(s.width) : null,
+            height: s.height > 0 ? String(s.height) : null,
             loading: idx === 0 ? 'eager' : 'lazy',
             fetchpriority: idx === 0 ? 'high' : null,
             decoding: 'async'
           });
           var localMedia = s.img_mobile
             ? d.el('picture', null,
-                d.el('source', { media: '(max-width: 640px)', srcset: s.img_mobile }),
+                d.el('source', {
+                  media: '(max-width: 640px)',
+                  srcset: s.img_mobile,
+                  width: s.mobileWidth > 0 ? String(s.mobileWidth) : null,
+                  height: s.mobileHeight > 0 ? String(s.mobileHeight) : null
+                }),
                 localImgNode
               )
             : localImgNode;
@@ -963,6 +965,7 @@
                 alt: '',
                 width: bannerCfg.logoWidth ? String(bannerCfg.logoWidth) : null,
                 height: bannerCfg.logoHeight ? String(bannerCfg.logoHeight) : null,
+                loading: 'lazy',
                 decoding: 'async'
               })
             )
@@ -981,6 +984,7 @@
               alt: '',
               width: bannerCfg.mobileWidth ? String(bannerCfg.mobileWidth) : null,
               height: bannerCfg.mobileHeight ? String(bannerCfg.mobileHeight) : null,
+              loading: 'lazy',
               decoding: 'async'
             })
           ),
@@ -1043,7 +1047,6 @@
     var cat = state.catalogue || {};
     var text = cat.text || {};
     var sheet = state.productSheet || { itemId: item.item_id, skuId: null, qty: 1, galleryIndex: 0 };
-    var hasMultipleSizes = item.variants.length > 1 || (item.variants[0] && item.variants[0].variant_label && item.variants.length > 1);
     var selectedSku = null;
     for (var i = 0; i < item.variants.length; i++) {
       if (item.variants[i].sku_id === sheet.skuId) { selectedSku = item.variants[i]; break; }
@@ -1249,7 +1252,7 @@
         firstImg = itemImageByItemId[sku.item_id];
       }
       var thumbMedia = firstImg
-        ? d.pictureEl(firstImg.url, lang === 'zh' ? (firstImg.alt_zh || title) : (firstImg.alt_en || title), '', true, '52px')
+        ? d.pictureEl(firstImg.url, lang === 'zh' ? (firstImg.alt_zh || title) : (firstImg.alt_en || title), '', true, '52px', { width: 52, height: 65 })
         : null;
 
       return d.el('div', { className: 'card cart-line' },
@@ -1818,9 +1821,6 @@
         var targetPath = item.status === 'awaiting_payment' ? '/pay' : '/order';
         var href = targetPath + State.buildOrderFragment(item.order_id, item.token);
         var ctaKey = item.status === 'awaiting_payment' ? 'recent_pay_now' : 'recent_open_order';
-        var statusLabel = State.ALL_DISPLAY_STATES.indexOf(item.status) !== -1
-          ? I18n.t(lang, 'o_' + item.status, null, text)
-          : String(item.status || '');
         return d.el('div', { className: 'recent-order-row stack-sm', 'data-order-id': item.order_id },
           d.el('div', { className: 'recent-order-head' },
             d.el('b', { className: 'mono', text: item.order_id }),
@@ -1922,7 +1922,6 @@
   }
 
   function renderOverlay(doc, state) {
-    var d = createDomHelper(doc);
     if (state.menuOpen) return renderMenuDrawer(doc, state);
     if (state.cartOpen) return renderCartSheet(doc, state);
     if (state.productSheet && state.catalogue) {

@@ -39,6 +39,10 @@
     {
       img: '/img/herobanner/SGHeroBanner_1.webp',
       img_mobile: '/img/herobanner/SGHeroBannerM_1.webp',
+      width: 1920,
+      height: 760,
+      mobileWidth: 1080,
+      mobileHeight: 1080,
       alt_zh: '时光音乐节周边 T 恤正反面穿搭展示',
       alt_en: 'Era Sound merch tee front and back lookbook',
       eyebrow_zh: '敦大心语轩音乐坊 · 限量周边',
@@ -55,6 +59,10 @@
     {
       img: '/img/herobanner/SGHeroBanner_2.webp',
       img_mobile: '/img/herobanner/SGHeroBannerM_3.webp',
+      width: 1920,
+      height: 760,
+      mobileWidth: 1080,
+      mobileHeight: 1080,
       alt_zh: '时光音乐节周边 T 恤楼梯街拍展示',
       alt_en: 'Era Sound merch tee editorial look on stairs',
       eyebrow_zh: '《时光》穿搭志',
@@ -71,6 +79,10 @@
     {
       img: '/img/herobanner/SGHeroBanner_3.webp',
       img_mobile: '/img/herobanner/SGHeroBannerM_4.webp',
+      width: 1920,
+      height: 760,
+      mobileWidth: 1080,
+      mobileHeight: 1080,
       alt_zh: '时光音乐节周边黑 Tee 黑白双人街拍展示',
       alt_en: 'Era Sound black merch tee monochrome duo lookbook',
       eyebrow_zh: '限量现货',

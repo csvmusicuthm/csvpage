@@ -2081,3 +2081,73 @@ test('Pass 2 hardening: skel-hero source order, image sizes, font preloads, 44px
   assert.ok(needsSlotOrder.findOne((n) => n.attrs['data-banner'] === 'needs-new-slot'));
   assert.ok(needsSlotOrder.findOne((n) => n.className === 'pickup-code-subtle').textContent.includes('Payment is confirmed'));
 });
+
+test('Phase 1 optimization pass: LCP hero preloads, lazy collection banners, hero/cart dimensions, .pcode mono fix, and dead CSS/JS/i18n pruning', () => {
+  const webRoot = path.resolve(__dirname, '../../web');
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(webRoot, 'css/styles.css'), 'utf8');
+  const doc = createDomShim();
+
+  // 1) Responsive LCP hero image preloads in index.html
+  assert.match(html, /<link\s+rel="preload"\s+as="image"\s+type="image\/webp"\s+href="\/img\/herobanner\/SGHeroBannerM_1\.webp"\s+media="\(max-width:\s*640px\)"\s+fetchpriority="high">/);
+  assert.match(html, /<link\s+rel="preload"\s+as="image"\s+type="image\/webp"\s+href="\/img\/herobanner\/SGHeroBanner_1\.webp"\s+media="\(min-width:\s*641px\)"\s+fetchpriority="high">/);
+
+  // 2) Hero dimensions + below-the-fold collection banners lazy-loaded
+  const cat = makeSampleCatalogue({
+    collections: [{ collection_id: 'erasound', title_zh: '时光', title_en: 'Era Sound', sort: 1 }],
+    skus: [{
+      sku_id: 'SG-TEE-M', item_id: 'SG-TEE', collection_id: 'erasound',
+      name_zh: '时光衣', name_en: 'Time Tee', variant_label: 'M',
+      price_sen: 4500, available: 4, sellable: true,
+      images: [
+        { url: '/photos/PHOTO-1-1200.jpg', alt_zh: '正面', alt_en: 'Front' },
+        { url: '/photos/PHOTO-2-1200.jpg', alt_zh: '背面', alt_en: 'Back' }
+      ]
+    }]
+  });
+  const homeTree = Render.renderShopHome(doc, { lang: 'en', catalogue: cat, cart: [] });
+  const heroPic = homeTree.findOne((n) => n.className.includes('slide-local')).findOne((n) => n.tagName === 'picture');
+  const heroMobSrc = heroPic.findOne((n) => n.tagName === 'source');
+  const heroImg = heroPic.findOne((n) => n.tagName === 'img');
+  assert.equal(heroImg.attrs.width, '1920');
+  assert.equal(heroImg.attrs.height, '760');
+  assert.equal(heroMobSrc.attrs.width, '1080');
+  assert.equal(heroMobSrc.attrs.height, '1080');
+
+  const bgImg = homeTree.findOne((n) => n.className === 'room-bg-img');
+  const logoImg = homeTree.findOne((n) => n.className === 'room-logo-img');
+  assert.equal(bgImg.attrs.loading, 'lazy');
+  assert.equal(logoImg.attrs.loading, 'lazy');
+
+  // 3) Product Sheet slide 0 & Cart Sheet thumbnails eager + Cart Sheet explicit 52x65
+  const teeItem = State.groupCatalogueItems(cat)[0];
+  const prodSheet = Render.renderProductSheet(doc, { lang: 'en', catalogue: cat, productSheet: { itemId: 'SG-TEE', skuId: 'SG-TEE-M', qty: 1 } }, teeItem);
+  const prodImgs = prodSheet.findAll((n) => n.tagName === 'img');
+  assert.equal(prodImgs[0].attrs.loading, 'eager');
+  assert.equal(prodImgs[1].attrs.loading, 'lazy');
+
+  const cartSheet = Render.renderCartSheet(doc, { lang: 'en', catalogue: cat, cart: [{ sku_id: 'SG-TEE-M', qty: 1, unit_price_sen: 4500 }] });
+  const cartImg = cartSheet.findOne((n) => n.className === 'cart-thumb').findOne((n) => n.tagName === 'img');
+  assert.equal(cartImg.attrs.loading, 'eager');
+  assert.equal(cartImg.attrs.width, '52');
+  assert.equal(cartImg.attrs.height, '65');
+
+  // 4) .pcode does not override .mono font-family with font: shorthand
+  const pcodeMatch = css.match(/\.pcode\s*\{([^}]*)\}/);
+  assert.ok(pcodeMatch);
+  assert.equal(/\bfont\s*:/.test(pcodeMatch[1]), false, '.pcode must not use font shorthand that overrides .mono');
+
+  // 5) Pruned dead CSS tokens/selectors & dead i18n keys (zh/en parity preserved)
+  assert.equal(css.includes('--glass-sheet'), false);
+  assert.equal(css.includes('--ink-border'), false);
+  assert.equal(css.includes('.ann-photo-card'), false);
+  assert.equal(/(?:^|\n)\.chip\b/.test(css), false);
+  assert.equal(css.includes('.row-wrap'), false);
+
+  const zhKeys = Object.keys(I18n.I18N.zh).sort();
+  const enKeys = Object.keys(I18n.I18N.en).sort();
+  assert.deepEqual(zhKeys, enKeys);
+  for (const deadKey of ['contact_email_label', 'subtotal', 'view_order', 'uploading', 'contact_heading', 'retry', 'refresh', 'remove_item']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(I18n.I18N.zh, deadKey), false, `Dead key ${deadKey} should be removed`);
+  }
+});
