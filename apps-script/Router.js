@@ -59,8 +59,9 @@ function doGet(e) {
 }
 
 /**
- * Public POST handler: strict buyer operation whitelist only (Section 5.6).
- * Staff/money/recovery operations are NEVER routed here.
+ * Public POST handler: strict buyer operation whitelist + proxy_secret-gated
+ * `/admin` namespace (`admin.*` per CONTRACT.md §2.9).
+ * Unauthenticated staff/money/recovery operations are NEVER exposed here.
  */
 function doPost(e) {
   try {
@@ -94,6 +95,12 @@ function doPost(e) {
         return resultToEnvelope_(handleOrderFind_(createExecContext_(), body));
       case 'order.uploadReceipt':
         return resultToEnvelope_(handleOrderUploadReceipt_(createExecContext_(), body));
+      case 'admin.workspace':
+        return resultToEnvelope_(handleAdminWorkspace_(createExecContext_(), body));
+      case 'admin.receipt':
+        return resultToEnvelope_(handleAdminReceipt_(createExecContext_(), body));
+      case 'admin.command':
+        return resultToEnvelope_(handleAdminCommand_(createExecContext_(), body));
       default:
         return errEnvelope_('UNKNOWN_OP', 'Unsupported operation', {});
     }

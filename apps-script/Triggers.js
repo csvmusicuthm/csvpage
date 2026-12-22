@@ -209,12 +209,18 @@ function triggerRetentionCleanup() {
 }
 
 /**
- * Scheduled daily 08:00 MYT worker: always-sent committee digest email.
+ * Scheduled daily 08:00 MYT worker: GitHub token expiry probe (outside ScriptLock)
+ * followed by always-sent committee digest email.
  */
 function triggerDailyDigest() {
   var ctx = createExecContext_();
   var compat = checkSchemaCompatibility_(ctx);
   if (!compat.ok) return compat;
+  if (typeof probeGithubTokenExpiry_ === 'function') {
+    safeTriggerStep_(ctx, 'probeGithubTokenExpiry', function () {
+      return probeGithubTokenExpiry_(ctx);
+    });
+  }
   return sendDailyDigest_(ctx);
 }
 

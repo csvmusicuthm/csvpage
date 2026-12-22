@@ -280,6 +280,7 @@ function createPhase1Runtime(opts = {}) {
   let activeUserEmail = opts.activeUserEmail || 'editor@example.com';
   let effectiveUserEmail = opts.effectiveUserEmail !== undefined ? opts.effectiveUserEmail : null;
   const ghRepoFiles = new Map();
+  let ghRateLimitMock = null;
   let driveWriteFail = false;
   let driveDeleteFail = false;
   let setPropertyFail = false;
@@ -647,6 +648,17 @@ function createPhase1Runtime(opts = {}) {
       fetch: (url, fetchOpts = {}) => {
         if (stats.lockHeldNow) stats.urlFetchInsideLock++;
         const method = String(fetchOpts.method || 'get').toLowerCase();
+        if (url === 'https://api.github.com/rate_limit') {
+          if (typeof ghRateLimitMock === 'function') {
+            return ghRateLimitMock(url, fetchOpts);
+          }
+          const farFuture = new Date(fakeNowMs + 90 * 86400000).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
+          return {
+            getResponseCode: () => 200,
+            getContentText: () => JSON.stringify({ resources: { core: { remaining: 5000 } } }),
+            getAllHeaders: () => ({ 'github-authentication-token-expiration': farFuture })
+          };
+        }
         if (url.startsWith('https://api.github.com/repos/')) {
           const pathPart = url.split('/contents/')[1];
           if (method === 'put') {
@@ -723,6 +735,7 @@ function createPhase1Runtime(opts = {}) {
     setLockFailCount: (n) => { lockFailCount = Number(n); },
     setFlushThrow: (v) => { flushShouldThrow = Boolean(v); },
     setDriveWriteFail: (v) => { driveWriteFail = Boolean(v); },
+    setGithubRateLimitMock: (fn) => { ghRateLimitMock = fn || null; },
     setDriveDeleteFail: (v) => { driveDeleteFail = Boolean(v); },
     setPropertyFail: (v) => { setPropertyFail = Boolean(v); },
     setEnforceProtections: (v) => { enforceProtections = Boolean(v); },

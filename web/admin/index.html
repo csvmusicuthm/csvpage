@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>CSV Music Store — Admin Hub</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+  <header class="adm-hdr">
+    <div class="adm-wrap adm-row adm-between">
+      <div class="adm-brand">
+        <strong>CSV Store Admin</strong>
+        <span id="adm-shop-badge" class="adm-pill" hidden></span>
+      </div>
+      <div class="adm-row">
+        <span id="adm-user-label" class="adm-muted adm-sm"></span>
+        <button id="btn-refresh" type="button" class="adm-btn adm-btn-alt" hidden>Refresh</button>
+        <button id="btn-logout" type="button" class="adm-btn adm-btn-alt" hidden>Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="adm-wrap adm-stack">
+    <section id="login-view" class="adm-card adm-login adm-stack" hidden>
+      <h1>Committee Sign In</h1>
+      <p class="adm-muted adm-sm">Sign in with your committee Admin ID and passcode.</p>
+      <div id="login-err" class="adm-notice adm-err" role="alert" hidden></div>
+      <form id="login-form" class="adm-stack">
+        <label class="adm-field">
+          <span>Admin ID</span>
+          <input id="login-id" type="text" autocomplete="username" required>
+        </label>
+        <label class="adm-field">
+          <span>Passcode</span>
+          <input id="login-pass" type="password" autocomplete="current-password" required>
+        </label>
+        <button id="login-submit" type="submit" class="adm-btn">Sign in</button>
+      </form>
+    </section>
+
+    <section id="hub-view" class="adm-stack" hidden>
+      <div id="token-banner" class="adm-notice" role="alert" hidden></div>
+      <div id="hub-status" class="adm-notice adm-info" role="status" hidden></div>
+
+      <nav class="adm-tabs" aria-label="Admin sections">
+        <button type="button" class="adm-tab is-active" data-tab="overview">Overview &amp; Health</button>
+        <button type="button" class="adm-tab" data-tab="orders">Orders Queue</button>
+        <button type="button" class="adm-tab" data-tab="stock">Stock View</button>
+      </nav>
+
+      <div id="panel-overview" class="adm-stack">
+        <div class="adm-row adm-between adm-wrap-row">
+          <div class="adm-muted adm-sm" id="ov-meta"></div>
+          <button id="btn-publish" type="button" class="adm-btn">Sync Store Now</button>
+        </div>
+        <div id="ov-kpis" class="adm-kpi-grid"></div>
+        <section class="adm-card adm-stack">
+          <h2>Open Health Alerts</h2>
+          <div id="ov-alerts" class="adm-stack-sm"></div>
+        </section>
+      </div>
+
+      <div id="panel-orders" class="adm-stack" hidden>
+        <div class="adm-row adm-between adm-wrap-row">
+          <div class="adm-row adm-wrap-row" id="order-queue-filters">
+            <button type="button" class="adm-chip is-active" data-queue="awaiting_verification">Awaiting Verification</button>
+            <button type="button" class="adm-chip" data-queue="ready_for_pickup">Ready for Pickup</button>
+            <button type="button" class="adm-chip" data-queue="needs_attention">Needs Attention</button>
+            <button type="button" class="adm-chip" data-queue="all">All Orders</button>
+          </div>
+          <input id="order-search" type="search" class="adm-search" placeholder="Search order ID or buyer name">
+        </div>
+        <div id="orders-list" class="adm-stack"></div>
+      </div>
+
+      <div id="panel-stock" class="adm-stack" hidden>
+        <section class="adm-card adm-table-wrap">
+          <table class="adm-table">
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>Item</th>
+                <th>Public</th>
+                <th>Physical</th>
+                <th>Reserved</th>
+                <th>Allocated</th>
+                <th>Available</th>
+                <th>Flags</th>
+              </tr>
+            </thead>
+            <tbody id="stock-tbody"></tbody>
+          </table>
+        </section>
+      </div>
+    </section>
+
+    <dialog id="receipt-dialog" class="adm-dialog">
+      <div class="adm-dialog-head adm-row adm-between">
+        <strong id="receipt-title">Receipt</strong>
+        <button id="receipt-close" type="button" class="adm-btn adm-btn-alt">Close</button>
+      </div>
+      <div id="receipt-body" class="adm-dialog-body"></div>
+      <div class="adm-dialog-foot adm-row">
+        <a id="receipt-newtab" class="adm-btn adm-btn-alt" target="_blank" rel="noopener noreferrer">Open in New Tab</a>
+        <a id="receipt-download" class="adm-btn">Download</a>
+      </div>
+    </dialog>
+  </main>
+
+  <script src="/admin/admin.js" defer></script>
+</body>
+</html>

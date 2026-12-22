@@ -544,10 +544,16 @@ function evaluateOperationalHealth_(ctx) {
     clearHealth_(ctx, 'worker_stale');
   }
 
-  // GitHub publishing token expiry warning (30 days ahead — Section 5.9).
-  var ghExpRaw = String(cfg.github_token_expires_at || ctx.props.GITHUB_TOKEN_EXPIRES_AT || '').trim();
+  // GitHub publishing token expiry warning (30 days ahead — Section 5.9;
+  // Script Properties takes precedence over Config per v1.2 §6.3 / D37 / T79).
+  var ghProbeStatus = String((ctx.props && ctx.props.GITHUB_TOKEN_PROBE_STATUS) || '').trim();
+  var ghExpRaw = String((ctx.props && ctx.props.GITHUB_TOKEN_EXPIRES_AT) || cfg.github_token_expires_at || '').trim();
   var ghWarn = false;
-  if (ghExpRaw) {
+  if (ghProbeStatus === 'expired_401') {
+    ghWarn = true;
+    upsertHealth_(ctx, 'github_token_expiry', 'publishing', 'critical', 'GITHUB_TOKEN',
+      'GitHub publishing token expired or revoked (HTTP 401)');
+  } else if (ghExpRaw) {
     var ghExpMs = Date.parse(ghExpRaw);
     var warnWindowMs = (cfg.github_token_warn_days || 30) * dayMs;
     if (!Number.isFinite(ghExpMs) || ctx.nowMs >= ghExpMs) {
@@ -593,6 +599,171 @@ function evaluateOperationalHealth_(ctx) {
       open_alerts: openAlerts.length
     }
   };
+}
+
+/**
+ * Normalize GitHub's `github-authentication-token-expiration` response header
+ * (e.g. `2027-02-01 00:00:00 UTC` or `2027-02-01 08:00:00 +0800`) to ISO-8601 UTC.
+ */
+function normalizeGithubExpiryHeader_(rawHeader) {
+  var s = String(rawHeader || '').trim();
+  if (!s) return null;
+  var isoCandidate = s;
+  // Convert `YYYY-MM-DD HH:MM:SS UTC` -> `YYYY-MM-DDTHH:MM:SSZ`
+  var mUtc = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s*UTC$/i);
+  if (mUtc) {
+    isoCandidate = mUtc[1] + 'T' + mUtc[2] + 'Z';
+  } else {
+    // Convert `YYYY-MM-DD HH:MM:SS +0800` -> `YYYY-MM-DDTHH:MM:SS+08:00`
+    var mOff = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s*([+-])(\d{2}):?(\d{2})$/);
+    if (mOff) {
+      isoCandidate = mOff[1] + 'T' + mOff[2] + mOff[3] + mOff[4] + ':' + mOff[5];
+    }
+  }
+  var ms = Date.parse(isoCandidate);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+/**
+ * Case-insensitive extraction of `github-authentication-token-expiration` header.
+ */
+function extractGithubExpiryHeader_(headers) {
+  if (!headers || typeof headers !== 'object') return '';
+  var keys = Object.keys(headers);
+  for (var i = 0; i < keys.length; i++) {
+    if (String(keys[i]).toLowerCase() === 'github-authentication-token-expiration') {
+      return String(headers[keys[i]] || '').trim();
+    }
+  }
+  return '';
+}
+
+/**
+ * Record GitHub token expiry header observed on any GitHub API response (v1.2 §6.3).
+ */
+function recordGithubTokenResponseMeta_(ctx, statusCode, headers) {
+  var sp = PropertiesService.getScriptProperties();
+  if (statusCode === 401) {
+    sp.setProperty('GITHUB_TOKEN_PROBE_STATUS', 'expired_401');
+    sp.setProperty('GITHUB_TOKEN_PROBE_AT', ctx.nowIso);
+    if (ctx && ctx.props) {
+      ctx.props.GITHUB_TOKEN_PROBE_STATUS = 'expired_401';
+      ctx.props.GITHUB_TOKEN_PROBE_AT = ctx.nowIso;
+    }
+    return { state: 'expired_401', expires_at: null };
+  }
+  if (statusCode >= 200 && statusCode < 300) {
+    var rawHdr = extractGithubExpiryHeader_(headers);
+    var normIso = normalizeGithubExpiryHeader_(rawHdr);
+    if (normIso) {
+      sp.setProperty('GITHUB_TOKEN_EXPIRES_AT', normIso);
+      sp.setProperty('GITHUB_TOKEN_PROBE_STATUS', 'ok');
+      sp.setProperty('GITHUB_TOKEN_PROBE_AT', ctx.nowIso);
+      if (ctx && ctx.props) {
+        ctx.props.GITHUB_TOKEN_EXPIRES_AT = normIso;
+        ctx.props.GITHUB_TOKEN_PROBE_STATUS = 'ok';
+        ctx.props.GITHUB_TOKEN_PROBE_AT = ctx.nowIso;
+      }
+      return { state: 'ok', expires_at: normIso };
+    }
+    sp.setProperty('GITHUB_TOKEN_PROBE_STATUS', 'missing_header');
+    sp.setProperty('GITHUB_TOKEN_PROBE_AT', ctx.nowIso);
+    if (ctx && ctx.props) {
+      ctx.props.GITHUB_TOKEN_PROBE_STATUS = 'missing_header';
+      ctx.props.GITHUB_TOKEN_PROBE_AT = ctx.nowIso;
+    }
+    return { state: 'missing_header', expires_at: null };
+  }
+  return { state: 'error', expires_at: null };
+}
+
+/**
+ * Daily GitHub token expiry probe (`GET https://api.github.com/rate_limit`).
+ * Runs STRICTLY OUTSIDE ScriptLock (v1.2 §6.3, D23, D37, T79).
+ */
+function probeGithubTokenExpiry_(ctx) {
+  var token = String((ctx && ctx.props && ctx.props.GITHUB_TOKEN) || '').trim();
+  if (!token) {
+    return { ok: true, data: { skipped: true, state: 'unconfigured' } };
+  }
+
+  var code = 0;
+  var headers = {};
+  var errMsg = '';
+  try {
+    var resp = UrlFetchApp.fetch('https://api.github.com/rate_limit', {
+      method: 'get',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'csv-music-store'
+      },
+      muteHttpExceptions: true
+    });
+    code = resp.getResponseCode();
+    headers = (typeof resp.getAllHeaders === 'function')
+      ? resp.getAllHeaders()
+      : (typeof resp.getHeaders === 'function' ? resp.getHeaders() : {});
+  } catch (err) {
+    errMsg = String(err && err.message ? err.message : 'NETWORK_ERROR');
+  }
+
+  if (code === 401 || (code >= 200 && code < 300)) {
+    var meta = recordGithubTokenResponseMeta_(ctx, code, headers);
+    if (hasOpenHealthAlert_(ctx, 'github_token_probe_failed')) {
+      withScriptLock_({ ctx: ctx }, function (lctx) {
+        clearHealth_(lctx, 'github_token_probe_failed');
+      });
+    }
+    return { ok: true, data: { http_code: code, state: meta.state, expires_at: meta.expires_at } };
+  }
+
+  // Other failure (network, 403, 5xx): keep last stored expiry date and log in Health.
+  withScriptLock_({ ctx: ctx }, function (lctx) {
+    upsertHealth_(lctx, 'github_token_probe_failed', 'publishing', 'medium', 'GITHUB_TOKEN',
+      'Daily GitHub token expiry probe failed (' + (errMsg || ('HTTP ' + code)) + ')');
+  });
+  return { ok: false, data: { http_code: code, state: 'error', error: errMsg || ('HTTP ' + code) } };
+}
+
+/**
+ * Derive `/admin` Overview 45-day token expiry banner state (v1.2 §2.5, §6.3, T79).
+ */
+function computeGithubTokenBannerState_(ctx, cfg) {
+  var token = String((ctx && ctx.props && ctx.props.GITHUB_TOKEN) || '').trim();
+  var probeStatus = String((ctx && ctx.props && ctx.props.GITHUB_TOKEN_PROBE_STATUS) || '').trim();
+  var expRaw = String((ctx && ctx.props && ctx.props.GITHUB_TOKEN_EXPIRES_AT) || (cfg && cfg.github_token_expires_at) || '').trim();
+  var dayMs = 86400000;
+
+  if (!token && !expRaw && !probeStatus) {
+    return { state: 'unconfigured', show_banner: false, severity: 'none', expires_at: null, days_left: null, probe_status: '' };
+  }
+  if (probeStatus === 'expired_401') {
+    return { state: 'expired', show_banner: true, severity: 'critical', expires_at: expRaw || null, days_left: 0, probe_status: probeStatus };
+  }
+  if (probeStatus === 'missing_header') {
+    return { state: 'missing_header', show_banner: true, severity: 'warning', expires_at: null, days_left: null, probe_status: probeStatus };
+  }
+  if (expRaw) {
+    var expMs = Date.parse(expRaw);
+    if (!Number.isFinite(expMs) || ctx.nowMs >= expMs) {
+      return { state: 'expired', show_banner: true, severity: 'critical', expires_at: expRaw, days_left: 0, probe_status: probeStatus || 'ok' };
+    }
+    var daysLeft = Math.ceil((expMs - ctx.nowMs) / dayMs);
+    if (daysLeft <= 45) {
+      return {
+        state: 'expiring_soon',
+        show_banner: true,
+        severity: daysLeft <= 30 ? 'high' : 'warning',
+        expires_at: expRaw,
+        days_left: daysLeft,
+        probe_status: probeStatus || 'ok'
+      };
+    }
+    return { state: 'ok', show_banner: false, severity: 'none', expires_at: expRaw, days_left: daysLeft, probe_status: probeStatus || 'ok' };
+  }
+  return { state: 'ok', show_banner: false, severity: 'none', expires_at: null, days_left: null, probe_status: probeStatus };
 }
 
 /**

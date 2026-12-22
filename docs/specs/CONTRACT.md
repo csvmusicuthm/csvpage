@@ -1,7 +1,7 @@
 # CSV Music Club Store — Backend API & Domain Contract
 
-**Status:** `FROZEN — Phase 1 Gate Passed (2 December 2026); Amended v4.2-W1 (Bundles) + v4.2-W1.1 (Banner Slots, Media Metadata & Archival) — Frozen (10 December 2026, applied in-place under schema_version = 2)`  
-**Amended:** `v4.2-W1 (bundles)` — reconciled 7 December 2026, frozen 10 December 2026 (supersedes archived draft `CONTRACT_AMENDMENT_v4.2-W1_Bundles.md`); `v4.2-W1.1` in-place addendum authorized by `CSV Store v4.2 Plan v1.2.md` D33 (`schema_version = 2`).  
+**Status:** `FROZEN — Phase 1 Gate Passed (2 December 2026); Amended v4.2-W1 (Bundles) + v4.2-W1.1 (Banners/Archival) + v4.2-W2A (Admin Proxy Namespace)`  
+**Amended:** `v4.2-W1 (bundles)` — frozen 10 Dec 2026; `v4.2-W1.1` in-place addendum (`schema_version = 2`, v1.2 D33); `v4.2-W2A` (`admin.*` proxy-authenticated namespace, v1.1 §2/§4 & v1.2 §6.3).  
 **Authority:** `handoff-v4.md` Sections 0, 4, 5.1–5.8, 5.11, 5.13, 5.14, 6, 7 (wins over any discrepancy with `frontend-handoff.md` per Section 0), `CSV Store v4.2 Plan v1.1.md`, and `CSV Store v4.2 Plan v1.2.md`.  
 **Allowed Overlap (Section 0 Rule 4):** Once frozen, frontend work may begin against fixtures matching this contract; live backend integration still waits for the backend gate.
 
@@ -22,8 +22,7 @@
   - Success: `{ "ok": true, "data": { ... } }`
   - Business/Validation Error: `{ "ok": false, "error": { "code": "<ERROR_CODE>", "message": "<human-readable>", "detail": { ... } } }`
   - **Unknown Outcome:** Any non-JSON reply (Apps Script platform error, timeout, network break) is treated by the client as **"unknown outcome → safe idempotent retry"** using the same `request_id`.
-- **Internal-Only Staff/Ledger Operations (Section 5.6):** All staff, money, and ledger operations (`record_payment`, `record_refund`, `void_entry`, `confirm_payment`, `override_flag`, `mark_reviewed`, `reject_receipt`, `reinstate`, `committee_cancel`, `mark_collected`, `adjust_stock`, `assign_slot`, `reissue_link`, `reissue_instructions`, `set_pause`, `run_recovery`) are **internal server functions only** and are **NEVER** routed through buyer `doPost` ops.
-  - *(Planned W2 Amendment: staff operations from `/admin` will be introduced via a separate `admin.*` namespace gated by a constant-time `proxy_secret` in the POST body + `UNAUTHORIZED_PROXY`, formally amended at W2.)*
+- **Internal-Only Staff/Ledger Operations (Section 5.6):** Buyer `doPost` operations never expose staff, money, or ledger actions. Staff operations from `/admin` use the separate `admin.*` namespace (§2.9) proxied exclusively through Cloudflare Pages Functions (`/api/admin/*`) and gated by constant-time `proxy_secret` verification in the POST JSON body (`UNAUTHORIZED_PROXY` on missing/invalid secret).
 
 ---
 
@@ -305,6 +304,14 @@ Any rounding remainder (`price_sen - sum(allocated_i)`) goes to the **last compo
 
 - Accepts email or Malaysian WhatsApp. Always returns identical generic success message; if matched, enqueues existing link (never rotates token, max 3/order/day) (Sections 5.6, 5.10).
 
+### 2.9 Proxy-Authenticated Admin Operations (`admin.*`, v4.2-W2A)
+
+All `admin.*` operations require `{ "op": "admin.<name>", "proxy_secret": "<ADMIN_PROXY_SECRET>", "admin_id": "<verified_session_admin>", "payload": { ... } }` in the POST JSON body (`text/plain;charset=UTF-8`). Never passed in headers or query strings. Missing/wrong `proxy_secret` returns HTTP 200 `{ "ok": false, "error": { "code": "UNAUTHORIZED_PROXY", ... } }` with zero Sheet/Drive access (`T67`).
+
+- **`admin.workspace` (read-only):** Returns shop status, `revenue_sen` (`Σ net_retained` on non-`is_test` orders), queue counts, 45-day GitHub token expiry banner state (`T79`), open `Health` alerts, Orders queue (with derived balances, `PaymentEntries` pointers, WhatsApp digits without `+`, and receipt metadata), and Stock view.
+- **`admin.receipt` (`T74`):** Verifies `(payload.order_id, payload.file_id)` against completed `UploadLog`, reads Drive bytes **outside `ScriptLock`** (§5.11), enforces MIME allowlist (`image/jpeg`, `image/png`, `application/pdf`) and `max_upload_bytes`, logs every view in `TransitionLog` (`actor = admin:<admin_id>`), and returns `{ order_id, file_id, mime_type, raw_bytes, file_base64, sha256 }` for the Pages Function to stream with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+- **`admin.command` (W2A minimal subset: `publish`):** Records every mutating command once in `CommandLog` (`source = admin`, `payload_hash`) under `ScriptLock`; identical `(command_id, payload_hash)` replays idempotently; differing payload with same `command_id` returns `PAYLOAD_HASH_MISMATCH`.
+
 ---
 
 ## 3. Server-Driven `display_state` & `can.*` Rules (Sections 5.2, 5.4, 5.8)
@@ -349,6 +356,9 @@ Any rounding remainder (`price_sen - sum(allocated_i)`) goes to the **last compo
 | `FILE_REJECTED` | Bad MIME (e.g. HEIC) or exceeds size cap (Phase 2) | `{ "reason": "..." }` |
 | `UPLOAD_LIMIT` | Per-order upload cap reached (Phase 2) | `{ "max": 3 }` |
 | `BUSY` | `ScriptLock` acquisition failed after 30 s + 1 retry | `{}` |
+| `UNAUTHORIZED_PROXY` | Missing or invalid `proxy_secret` on `admin.*` op (`T67`) | `{}` |
+| `PAYLOAD_HASH_MISMATCH` | `admin.command` `command_id` reused with a different payload | `{ "command_id": "..." }` |
+| `NOT_FOUND` | Requested admin receipt file not found or trashed (`T74`) | `{ "order_id": "...", "file_id": "..." }` |
 | `INTERNAL` | Unexpected internal error (sanitized; never leaks secrets) | `{}` |
 
 ---
