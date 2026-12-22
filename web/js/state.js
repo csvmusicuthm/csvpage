@@ -238,6 +238,10 @@
       var id = decodeURIComponent(clean.slice(6));
       return id ? { page: 'shop', itemId: id } : { page: 'shop', itemId: null };
     }
+    if (clean.indexOf('/bundle/') === 0) {
+      var bid = decodeURIComponent(clean.slice(8));
+      return bid ? { page: 'shop', itemId: null, bundleId: bid } : { page: 'shop', itemId: null };
+    }
     if (clean === '/checkout') return { page: 'checkout', itemId: null };
     if (clean === '/pay') return { page: 'pay', itemId: null };
     if (clean === '/order') return { page: 'order', itemId: null };
@@ -408,6 +412,351 @@
     return next;
   }
 
+  function getCartSkuCounts(cart) {
+    var counts = {};
+    var list = Array.isArray(cart) ? cart : [];
+    for (var i = 0; i < list.length; i++) {
+      var entry = list[i];
+      if (!entry) continue;
+      if (entry.type === 'bundle') {
+        var comps = Array.isArray(entry.components) ? entry.components : [];
+        for (var j = 0; j < comps.length; j++) {
+          var sid = comps[j] && comps[j].sku_id ? String(comps[j].sku_id) : '';
+          if (sid) counts[sid] = (counts[sid] || 0) + 1;
+        }
+      } else if (entry.sku_id) {
+        var q = Number(entry.qty) || 0;
+        if (q > 0) counts[entry.sku_id] = (counts[entry.sku_id] || 0) + q;
+      }
+    }
+    return counts;
+  }
+
+  function getBundleComponentRemaining(bundle, selections, componentIndex, optionSkuId, cartCounts) {
+    if (!bundle || !Array.isArray(bundle.components) || !optionSkuId) return 0;
+    var optAvail = 0;
+    var found = false;
+    for (var i = 0; i < bundle.components.length; i++) {
+      var comp = bundle.components[i];
+      if (!comp || !Array.isArray(comp.options)) continue;
+      if (Number(comp.component_index) === Number(componentIndex)) {
+        for (var k = 0; k < comp.options.length; k++) {
+          if (comp.options[k] && comp.options[k].sku_id === optionSkuId) {
+            optAvail = Math.max(0, Number(comp.options[k].available) || 0);
+            found = true;
+            break;
+          }
+        }
+        break;
+      }
+    }
+    if (!found) return 0;
+    var used = (cartCounts && Number(cartCounts[optionSkuId])) || 0;
+    var sel = selections || {};
+    var selKeys = Object.keys(sel);
+    for (var s = 0; s < selKeys.length; s++) {
+      if (Number(selKeys[s]) === Number(componentIndex)) continue;
+      if (sel[selKeys[s]] === optionSkuId) used += 1;
+    }
+    return Math.max(0, optAvail - used);
+  }
+
+  function getDefaultBundleSelections(bundle, cartCounts) {
+    var selections = {};
+    if (!bundle || !Array.isArray(bundle.components)) return selections;
+    var comps = bundle.components.slice().sort(function (a, b) {
+      return (Number(a.component_index) || 0) - (Number(b.component_index) || 0);
+    });
+    for (var i = 0; i < comps.length; i++) {
+      var comp = comps[i];
+      var opts = Array.isArray(comp.options) ? comp.options : [];
+      if (opts.length === 1 && opts[0] && opts[0].sku_id) {
+        var rem = getBundleComponentRemaining(bundle, selections, comp.component_index, opts[0].sku_id, cartCounts);
+        if (rem > 0) {
+          selections[String(comp.component_index)] = opts[0].sku_id;
+        }
+      }
+    }
+    return selections;
+  }
+
+  function computeBundleSelectionPricing(bundle, selections) {
+    if (!bundle) {
+      return { complete: false, priceSen: 0, retailSen: 0, savingsSen: 0, components: [] };
+    }
+    var priceSen = Number(bundle.price_sen) || 0;
+    var comps = Array.isArray(bundle.components)
+      ? bundle.components.slice().sort(function (a, b) { return (Number(a.component_index) || 0) - (Number(b.component_index) || 0); })
+      : [];
+    var sel = selections || {};
+    var chosen = [];
+    var retailSen = 0;
+    var complete = comps.length > 0;
+    for (var i = 0; i < comps.length; i++) {
+      var comp = comps[i];
+      var chosenSkuId = sel[String(comp.component_index)] || sel[comp.component_index] || '';
+      var opt = null;
+      var opts = Array.isArray(comp.options) ? comp.options : [];
+      for (var k = 0; k < opts.length; k++) {
+        if (opts[k] && opts[k].sku_id === chosenSkuId) {
+          opt = opts[k];
+          break;
+        }
+      }
+      if (!opt) {
+        complete = false;
+      } else {
+        retailSen += Number(opt.unit_price_sen) || 0;
+        chosen.push({
+          component_index: Number(comp.component_index),
+          sku_id: opt.sku_id,
+          variant_label: opt.variant_label || '',
+          unit_price_sen: Number(opt.unit_price_sen) || 0,
+          label_zh: comp.label_zh || '',
+          label_en: comp.label_en || ''
+        });
+      }
+    }
+    if (!complete) {
+      var minRetail = Number(bundle.min_retail_sen) || 0;
+      var minSavings = Number(bundle.savings_sen);
+      if (!Number.isFinite(minSavings)) minSavings = Math.max(0, minRetail - priceSen);
+      return {
+        complete: false,
+        priceSen: priceSen,
+        retailSen: minRetail,
+        savingsSen: Math.max(0, minSavings),
+        components: chosen
+      };
+    }
+    return {
+      complete: true,
+      priceSen: priceSen,
+      retailSen: retailSen,
+      savingsSen: Math.max(0, retailSen - priceSen),
+      components: chosen
+    };
+  }
+
+  function buildBundleImages(bundle, catalogue) {
+    if (!bundle || !Array.isArray(bundle.components) || !catalogue || !Array.isArray(catalogue.skus)) {
+      return [];
+    }
+    var itemImgMap = {};
+    for (var i = 0; i < catalogue.skus.length; i++) {
+      var s = catalogue.skus[i];
+      if (!s || !s.item_id || itemImgMap[s.item_id]) continue;
+      if (Array.isArray(s.images)) {
+        for (var j = 0; j < s.images.length; j++) {
+          if (s.images[j] && isSafePhotoPath(s.images[j].url)) {
+            itemImgMap[s.item_id] = s.images[j];
+            break;
+          }
+        }
+      }
+    }
+    var imgs = [];
+    var seenUrl = {};
+    for (var c = 0; c < bundle.components.length; c++) {
+      var comp = bundle.components[c];
+      if (!comp || !comp.item_id) continue;
+      var img = itemImgMap[comp.item_id];
+      if (img && !seenUrl[img.url]) {
+        seenUrl[img.url] = true;
+        imgs.push(img);
+        if (imgs.length >= 4) break;
+      }
+    }
+    return imgs;
+  }
+
+  function computeCartTotals(cart, catalogue) {
+    var list = Array.isArray(cart) ? cart : [];
+    var skusById = {};
+    var bundlesById = {};
+    var skus = (catalogue && Array.isArray(catalogue.skus)) ? catalogue.skus : [];
+    var bundles = (catalogue && Array.isArray(catalogue.bundles)) ? catalogue.bundles : [];
+    for (var i = 0; i < skus.length; i++) skusById[skus[i].sku_id] = skus[i];
+    for (var b = 0; b < bundles.length; b++) bundlesById[bundles[b].bundle_id] = bundles[b];
+
+    var skuCounts = getCartSkuCounts(list);
+    var count = 0;
+    var totalSen = 0;
+    var totalSavingsSen = 0;
+    var hasStockWarning = false;
+
+    var skuIds = Object.keys(skuCounts);
+    for (var k = 0; k < skuIds.length; k++) {
+      var sid = skuIds[k];
+      var sObj = skusById[sid];
+      if (sObj && (!sObj.sellable || skuCounts[sid] > Number(sObj.available))) {
+        hasStockWarning = true;
+      }
+    }
+
+    for (var j = 0; j < list.length; j++) {
+      var line = list[j];
+      if (!line) continue;
+      if (line.type === 'bundle') {
+        count += 1;
+        var bObj = bundlesById[line.bundle_id];
+        var bPrice = bObj && typeof bObj.price_sen === 'number' ? bObj.price_sen : (Number(line.price_sen) || 0);
+        totalSen += bPrice;
+        var comps = Array.isArray(line.components) ? line.components : [];
+        var bRetail = 0;
+        for (var ci = 0; ci < comps.length; ci++) {
+          var cs = skusById[comps[ci].sku_id];
+          bRetail += cs && typeof cs.price_sen === 'number' ? cs.price_sen : (Number(comps[ci].unit_price_sen) || 0);
+        }
+        if (bRetail > bPrice) totalSavingsSen += (bRetail - bPrice);
+        if (catalogue && (!bObj || !bObj.sellable || !bObj.available)) {
+          hasStockWarning = true;
+        }
+      } else {
+        var q = Number(line.qty) || 0;
+        count += q;
+        var s = skusById[line.sku_id];
+        var price = s && typeof s.price_sen === 'number' ? s.price_sen : (Number(line.unit_price_sen) || 0);
+        totalSen += price * q;
+      }
+    }
+
+    return {
+      count: count,
+      totalSen: totalSen,
+      totalSavingsSen: totalSavingsSen,
+      skuCounts: skuCounts,
+      hasStockWarning: hasStockWarning
+    };
+  }
+
+  function buildOrderCreateLines(cart) {
+    var list = Array.isArray(cart) ? cart : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var line = list[i];
+      if (!line) continue;
+      if (line.type === 'bundle') {
+        var comps = Array.isArray(line.components)
+          ? line.components.slice().sort(function (a, b) { return (Number(a.component_index) || 0) - (Number(b.component_index) || 0); })
+          : [];
+        out.push({
+          type: 'bundle',
+          bundle_id: String(line.bundle_id || ''),
+          components: comps.map(function (c) {
+            return { component_index: Number(c.component_index), sku_id: String(c.sku_id || '') };
+          })
+        });
+      } else if (line.sku_id && Number(line.qty) > 0) {
+        out.push({ sku_id: String(line.sku_id), qty: Number(line.qty) });
+      }
+    }
+    return out;
+  }
+
+  function findBundlesForItem(itemId, catalogue) {
+    if (!itemId || !catalogue || !Array.isArray(catalogue.bundles)) return [];
+    var out = [];
+    for (var i = 0; i < catalogue.bundles.length; i++) {
+      var b = catalogue.bundles[i];
+      if (!b || !b.sellable || !b.available || !Array.isArray(b.components)) continue;
+      for (var c = 0; c < b.components.length; c++) {
+        if (b.components[c] && b.components[c].item_id === itemId) {
+          out.push(b);
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  function findCartBundleUpsell(cart, catalogue) {
+    if (!Array.isArray(cart) || cart.length === 0 || !catalogue || !Array.isArray(catalogue.bundles) || catalogue.bundles.length === 0) {
+      return null;
+    }
+    var skusById = {};
+    var skus = Array.isArray(catalogue.skus) ? catalogue.skus : [];
+    for (var i = 0; i < skus.length; i++) skusById[skus[i].sku_id] = skus[i];
+
+    var standaloneItems = {};
+    var cartBundleIds = {};
+    for (var j = 0; j < cart.length; j++) {
+      var l = cart[j];
+      if (!l) continue;
+      if (l.type === 'bundle') {
+        cartBundleIds[l.bundle_id] = true;
+      } else if (l.sku_id && skusById[l.sku_id] && skusById[l.sku_id].item_id) {
+        standaloneItems[skusById[l.sku_id].item_id] = true;
+      }
+    }
+    if (Object.keys(standaloneItems).length === 0) return null;
+
+    var best = null;
+    for (var b = 0; b < catalogue.bundles.length; b++) {
+      var cand = catalogue.bundles[b];
+      if (!cand || !cand.sellable || !cand.available || cartBundleIds[cand.bundle_id]) continue;
+      if (!Array.isArray(cand.components) || !(Number(cand.savings_sen) > 0)) continue;
+      var matchesAny = false;
+      for (var c = 0; c < cand.components.length; c++) {
+        if (cand.components[c] && standaloneItems[cand.components[c].item_id]) {
+          matchesAny = true;
+          break;
+        }
+      }
+      if (matchesAny && (!best || Number(cand.savings_sen) > Number(best.savings_sen))) {
+        best = cand;
+      }
+    }
+    return best;
+  }
+
+  function groupOrderLinesByBundle(order) {
+    var lines = (order && Array.isArray(order.lines)) ? order.lines : [];
+    var bundles = (order && Array.isArray(order.bundles)) ? order.bundles : [];
+    var metaByInstance = {};
+    var orderOfInstances = [];
+    for (var i = 0; i < bundles.length; i++) {
+      var bm = bundles[i];
+      if (bm && bm.bundle_instance_id) {
+        metaByInstance[bm.bundle_instance_id] = bm;
+        orderOfInstances.push(bm.bundle_instance_id);
+      }
+    }
+    var groupedLines = {};
+    var standaloneLines = [];
+    for (var j = 0; j < lines.length; j++) {
+      var ln = lines[j];
+      if (ln && ln.bundle_instance_id) {
+        var instId = String(ln.bundle_instance_id);
+        if (!groupedLines[instId]) {
+          groupedLines[instId] = [];
+          if (orderOfInstances.indexOf(instId) === -1) orderOfInstances.push(instId);
+        }
+        groupedLines[instId].push(ln);
+      } else if (ln) {
+        standaloneLines.push(ln);
+      }
+    }
+    var bundleGroups = [];
+    for (var g = 0; g < orderOfInstances.length; g++) {
+      var id = orderOfInstances[g];
+      var grpLines = (groupedLines[id] || []).slice().sort(function (a, b) {
+        return (Number(a.component_index) || 0) - (Number(b.component_index) || 0);
+      });
+      var meta = metaByInstance[id] || {
+        bundle_instance_id: id,
+        bundle_id: grpLines[0] ? grpLines[0].bundle_id : '',
+        name_zh: grpLines[0] ? grpLines[0].bundle_id : id,
+        name_en: grpLines[0] ? grpLines[0].bundle_id : id,
+        price_sen: grpLines.reduce(function (sum, x) { return sum + (Number(x.unit_price_sen) || 0) * (Number(x.qty) || 1); }, 0),
+        retail_sen: 0,
+        savings_sen: 0
+      };
+      bundleGroups.push({ meta: meta, lines: grpLines });
+    }
+    return { bundleGroups: bundleGroups, standaloneLines: standaloneLines };
+  }
+
   var api = {
     ALL_DISPLAY_STATES: ALL_DISPLAY_STATES,
     ACTIVE_PICKUP_STATES: ACTIVE_PICKUP_STATES,
@@ -430,7 +779,17 @@
     loadRecentOrders: loadRecentOrders,
     buildRecentOrderEntry: buildRecentOrderEntry,
     saveRecentOrder: saveRecentOrder,
-    removeRecentOrder: removeRecentOrder
+    removeRecentOrder: removeRecentOrder,
+    getCartSkuCounts: getCartSkuCounts,
+    getBundleComponentRemaining: getBundleComponentRemaining,
+    getDefaultBundleSelections: getDefaultBundleSelections,
+    computeBundleSelectionPricing: computeBundleSelectionPricing,
+    buildBundleImages: buildBundleImages,
+    computeCartTotals: computeCartTotals,
+    buildOrderCreateLines: buildOrderCreateLines,
+    findBundlesForItem: findBundlesForItem,
+    findCartBundleUpsell: findCartBundleUpsell,
+    groupOrderLinesByBundle: groupOrderLinesByBundle
   };
 
   if (typeof root !== 'undefined') {

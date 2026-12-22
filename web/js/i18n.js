@@ -207,7 +207,17 @@
       qty_dec_named: '减少 {item} 数量',
       qty_inc_named: '增加 {item} 数量',
       find_contact_label: '电邮或 WhatsApp 号码',
-      current_slot: '当前时段'
+      current_slot: '当前时段',
+      bundles_heading: '超值组合套装',
+      bundle_badge: '组合',
+      bundle_save: '省 {amount}',
+      bundle_add: '加入组合',
+      bundle_select_all: '请选齐所有尺码',
+      bundle_includes: '套装包含',
+      bundle_retail_was: '原价 {amount}',
+      bundle_upsell_title: '升级组合省 {amount}',
+      bundle_upsell_cta: '查看组合',
+      bundle_option_sold_out: '已无余量'
     },
     en: {
       brand: 'CSV Music',
@@ -395,7 +405,17 @@
       qty_dec_named: 'Decrease quantity of {item}',
       qty_inc_named: 'Increase quantity of {item}',
       find_contact_label: 'Email or WhatsApp number',
-      current_slot: 'Current slot'
+      current_slot: 'Current slot',
+      bundles_heading: 'Bundle Deals',
+      bundle_badge: 'Bundle',
+      bundle_save: 'Save {amount}',
+      bundle_add: 'Add bundle',
+      bundle_select_all: 'Choose all options',
+      bundle_includes: 'Includes',
+      bundle_retail_was: 'Worth {amount}',
+      bundle_upsell_title: 'Upgrade to a bundle & save {amount}',
+      bundle_upsell_cta: 'View bundle',
+      bundle_option_sold_out: 'Out of stock'
     }
   };
 

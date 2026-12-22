@@ -21,6 +21,7 @@
     cartOpen: false,
     menuOpen: false,
     productSheet: null,
+    bundleSheet: null,
     carouselIndex: 0,
     carouselPaused: false,
     form: { name: '', whatsapp: '', email: '', slot_id: '', consent: false },
@@ -401,6 +402,7 @@
             activeControl = {
               action: action,
               skuId: active.getAttribute('data-sku-id') || null,
+              componentIndex: active.getAttribute('data-component-index') || null,
               slotId: active.getAttribute('data-slot-id') || null,
               delta: active.getAttribute('data-delta') || null,
               index: active.getAttribute('data-index') || null
@@ -426,6 +428,7 @@
         if (!el || !el.getAttribute || el.disabled) continue;
         if (el.getAttribute('data-action') !== ctrl.action) continue;
         if (ctrl.skuId !== null && ctrl.skuId !== undefined && el.getAttribute('data-sku-id') !== String(ctrl.skuId)) continue;
+        if (ctrl.componentIndex !== null && ctrl.componentIndex !== undefined && el.getAttribute('data-component-index') !== String(ctrl.componentIndex)) continue;
         if (ctrl.slotId !== null && ctrl.slotId !== undefined && el.getAttribute('data-slot-id') !== String(ctrl.slotId)) continue;
         if (ctrl.delta !== null && ctrl.delta !== undefined && el.getAttribute('data-delta') !== String(ctrl.delta)) continue;
         if (ctrl.index !== null && ctrl.index !== undefined && el.getAttribute('data-index') !== String(ctrl.index)) continue;
@@ -753,7 +756,8 @@
     state.cartOpen = false;
     state.menuOpen = false;
     state.productSheet = null;
-    if (state.route.page === 'shop' && state.route.itemId) {
+    state.bundleSheet = null;
+    if (state.route.page === 'shop' && (state.route.itemId || state.route.bundleId)) {
       try { root.history.replaceState(null, '', '/'); } catch (_) { /* ignore */ }
       state.route = { page: 'shop', itemId: null };
     }
@@ -793,6 +797,9 @@
       var nextJson = JSON.stringify(res.data);
       state.catalogue = res.data;
       state.catalogueError = null;
+      if (state.bundleSheet && Object.keys(state.bundleSheet.selections || {}).length === 0) {
+        state.bundleSheet = initBundleSheetState(state.bundleSheet.bundleId);
+      }
       var slotsPruned = pruneStaleSelectedSlots(state.catalogue);
       Api.saveCachedCatalogue(res.data, root, apiUrl);
       if (!hadCatalogue || hadError || nextJson !== prevJson || slotsPruned) {
@@ -844,9 +851,20 @@
     render();
   }
 
+  function initBundleSheetState(bundleId) {
+    var bundles = (state.catalogue && Array.isArray(state.catalogue.bundles)) ? state.catalogue.bundles : [];
+    var b = bundles.find(function (x) { return x.bundle_id === bundleId; });
+    var defaults = b ? State.getDefaultBundleSelections(b, State.getCartSkuCounts(state.cart)) : {};
+    return { bundleId: bundleId, selections: defaults, msg: null };
+  }
+
   function syncRouteState() {
     if (state.route.page === 'shop' && state.route.itemId) {
       state.productSheet = { itemId: state.route.itemId, skuId: null, qty: 1, galleryIndex: 0 };
+      state.bundleSheet = null;
+    } else if (state.route.page === 'shop' && state.route.bundleId) {
+      state.bundleSheet = initBundleSheetState(state.route.bundleId);
+      state.productSheet = null;
     } else if (state.route.page === 'order' || state.route.page === 'pay') {
       loadOrderFromFragment();
     } else if (state.route.page === 'find') {
@@ -890,10 +908,7 @@
     var quotedVersion = isReconfirm && state.priceChangedQuote ? state.priceChangedQuote.version : state.catalogue.version;
     var quotedTotal = isReconfirm && state.priceChangedQuote
       ? state.priceChangedQuote.total_sen
-      : state.cart.reduce(function (sum, l) {
-          var s = (state.catalogue.skus || []).find(function (x) { return x.sku_id === l.sku_id; });
-          return sum + (s ? s.price_sen : 0) * l.qty;
-        }, 0);
+      : State.computeCartTotals(state.cart, state.catalogue).totalSen;
 
     state.checkoutStatus = 'checking';
     render();
@@ -902,7 +917,7 @@
       request_id: state.requestId,
       quoted_version: quotedVersion,
       quoted_total_sen: quotedTotal,
-      lines: state.cart.map(function (l) { return { sku_id: l.sku_id, qty: l.qty }; }),
+      lines: State.buildOrderCreateLines(state.cart),
       name: state.form.name.trim(),
       whatsapp: state.form.whatsapp.trim(),
       email: state.form.email.trim(),
@@ -1017,6 +1032,7 @@
       state.menuOpen = false;
       state.cartOpen = false;
       state.productSheet = null;
+      state.bundleSheet = null;
       lastOverlayFocusKey = null;
       lastOrderModalFocusKey = null;
       var href = nav.getAttribute('href') || nav.getAttribute('data-nav') || '/';
@@ -1057,10 +1073,73 @@
     } else if (act === 'open-product') {
       lastOverlayFocusKey = captureFocusKey(btn);
       var itemId = btn.getAttribute('data-item-id');
+      state.bundleSheet = null;
       state.productSheet = { itemId: itemId, skuId: null, qty: 1, galleryIndex: 0 };
       try { root.history.pushState(null, '', '/shop/' + encodeURIComponent(itemId)); } catch (_) { /* ignore */ }
       state.route = { page: 'shop', itemId: itemId };
       render();
+    } else if (act === 'open-bundle') {
+      lastOverlayFocusKey = captureFocusKey(btn);
+      var bundleId = btn.getAttribute('data-bundle-id');
+      state.cartOpen = false;
+      state.productSheet = null;
+      state.bundleSheet = initBundleSheetState(bundleId);
+      try { root.history.pushState(null, '', '/bundle/' + encodeURIComponent(bundleId)); } catch (_) { /* ignore */ }
+      state.route = { page: 'shop', itemId: null, bundleId: bundleId };
+      render();
+    } else if (act === 'select-bundle-sku' && state.bundleSheet && state.catalogue) {
+      var bCompIdx = String(btn.getAttribute('data-component-index') || '');
+      var bSkuId = String(btn.getAttribute('data-sku-id') || '');
+      var bList = Array.isArray(state.catalogue.bundles) ? state.catalogue.bundles : [];
+      var activeBundle = bList.find(function (b) { return b.bundle_id === state.bundleSheet.bundleId; });
+      if (!activeBundle || !bCompIdx || !bSkuId) return;
+      var rem = State.getBundleComponentRemaining(activeBundle, state.bundleSheet.selections, bCompIdx, bSkuId, State.getCartSkuCounts(state.cart));
+      if (rem <= 0 && state.bundleSheet.selections[bCompIdx] !== bSkuId) return;
+      state.bundleSheet.selections[bCompIdx] = bSkuId;
+      state.bundleSheet.msg = null;
+      render({ focusControl: { action: 'select-bundle-sku', componentIndex: bCompIdx, skuId: bSkuId } });
+    } else if (act === 'add-bundle-to-cart' && state.bundleSheet && state.catalogue) {
+      var abList = Array.isArray(state.catalogue.bundles) ? state.catalogue.bundles : [];
+      var targetBundle = abList.find(function (b) { return b.bundle_id === state.bundleSheet.bundleId; });
+      if (!targetBundle || !targetBundle.sellable || !targetBundle.available) return;
+      var pricing = State.computeBundleSelectionPricing(targetBundle, state.bundleSheet.selections);
+      if (!pricing.complete) return;
+      var currentCounts = State.getCartSkuCounts(state.cart);
+      var nextCounts = Object.assign({}, currentCounts);
+      var skusById = {};
+      (state.catalogue.skus || []).forEach(function (s) { skusById[s.sku_id] = s; });
+      var exceeds = false;
+      for (var bc = 0; bc < pricing.components.length; bc++) {
+        var cid = pricing.components[bc].sku_id;
+        nextCounts[cid] = (nextCounts[cid] || 0) + 1;
+        var skuObj = skusById[cid];
+        if (!skuObj || !skuObj.sellable || nextCounts[cid] > Number(skuObj.available)) {
+          exceeds = true;
+          break;
+        }
+      }
+      if (exceeds) {
+        state.bundleSheet.msg = I18n.t(state.lang, 'e_UNAVAILABLE', null, state.catalogue.text);
+        render();
+        return;
+      }
+      state.cart.push({
+        type: 'bundle',
+        bundle_id: targetBundle.bundle_id,
+        name_zh: targetBundle.name_zh || '',
+        name_en: targetBundle.name_en || '',
+        price_sen: targetBundle.price_sen,
+        components: pricing.components.map(function (c) {
+          return {
+            component_index: c.component_index,
+            sku_id: c.sku_id,
+            variant_label: c.variant_label,
+            unit_price_sen: c.unit_price_sen
+          };
+        })
+      });
+      saveCart();
+      closeOverlays();
     } else if (act === 'gallery-dot' && state.productSheet) {
       state.productSheet.galleryIndex = Number(btn.getAttribute('data-index')) || 0;
       updateProductGalleryDots(state.productSheet.galleryIndex);
@@ -1086,9 +1165,9 @@
       if (!item) return;
       var sku = item.variants.find(function (v) { return v.sku_id === state.productSheet.skuId; }) || (item.variants.length === 1 ? item.variants[0] : null);
       if (!sku) return;
-      var existing = state.cart.find(function (l) { return l.sku_id === sku.sku_id; });
-      var have = existing ? existing.qty : 0;
-      if (have + state.productSheet.qty > Number(sku.available)) {
+      var existing = state.cart.find(function (l) { return l.type !== 'bundle' && l.sku_id === sku.sku_id; });
+      var haveAll = State.getCartSkuCounts(state.cart)[sku.sku_id] || 0;
+      if (haveAll + state.productSheet.qty > Number(sku.available)) {
         state.productSheet.msg = I18n.t(state.lang, 'e_UNAVAILABLE', null, state.catalogue.text);
         render();
         return;
@@ -1100,7 +1179,7 @@
     } else if (act === 'cart-qty') {
       var qIdx = Number(btn.getAttribute('data-index'));
       var qDelta = Number(btn.getAttribute('data-delta')) || 0;
-      if (qIdx >= 0 && qIdx < state.cart.length && qDelta !== 0) {
+      if (qIdx >= 0 && qIdx < state.cart.length && qDelta !== 0 && state.cart[qIdx].type !== 'bundle') {
         var nextQty = (Number(state.cart[qIdx].qty) || 1) + qDelta;
         if (nextQty <= 0) {
           state.cart.splice(qIdx, 1);
@@ -1111,7 +1190,8 @@
         if (qDelta > 0) {
           var qSkus = (state.catalogue && Array.isArray(state.catalogue.skus)) ? state.catalogue.skus : [];
           var qSku = qSkus.find(function (s) { return s.sku_id === state.cart[qIdx].sku_id; });
-          if (qSku && (!qSku.sellable || nextQty > Number(qSku.available))) {
+          var aggNow = State.getCartSkuCounts(state.cart)[state.cart[qIdx].sku_id] || 0;
+          if (qSku && (!qSku.sellable || aggNow + qDelta > Number(qSku.available))) {
             showToast(I18n.t(state.lang, 'e_UNAVAILABLE', null, state.catalogue && state.catalogue.text));
             render();
             return;

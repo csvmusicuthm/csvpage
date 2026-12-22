@@ -458,18 +458,11 @@
   }
 
   function cartCount(cart) {
-    return (cart || []).reduce(function (sum, l) { return sum + (Number(l.qty) || 0); }, 0);
+    return State.computeCartTotals(cart, null).count;
   }
 
   function cartTotalSen(cart, catalogue) {
-    var byId = {};
-    var skus = (catalogue && Array.isArray(catalogue.skus)) ? catalogue.skus : [];
-    for (var i = 0; i < skus.length; i++) byId[skus[i].sku_id] = skus[i];
-    return (cart || []).reduce(function (sum, l) {
-      var s = byId[l.sku_id];
-      var price = s && typeof s.price_sen === 'number' ? s.price_sen : (Number(l.unit_price_sen) || 0);
-      return sum + price * (Number(l.qty) || 0);
-    }, 0);
+    return State.computeCartTotals(cart, catalogue).totalSen;
   }
 
   function renderHeader(doc, state) {
@@ -913,6 +906,55 @@
     );
   }
 
+  function renderBundleTile(doc, bundle, state) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var cat = state.catalogue || {};
+    var text = cat.text;
+    var title = localizedName(bundle, lang);
+    var soldOut = !bundle.sellable || !bundle.available;
+    var savingsSen = Number(bundle.savings_sen) || 0;
+    var tag = null;
+    if (soldOut) {
+      tag = d.el('span', { className: 'tag sold', text: I18n.t(lang, 'sold_out', null, text) });
+    } else if (savingsSen > 0) {
+      tag = d.el('span', { className: 'tag save', text: I18n.t(lang, 'bundle_save', { amount: I18n.formatRM(savingsSen) }, text) });
+    }
+
+    var imgs = State.buildBundleImages(bundle, cat);
+    var artChild;
+    if (imgs.length >= 2) {
+      artChild = d.el('div', { className: 'bundle-collage' },
+        imgs.slice(0, 2).map(function (im) {
+          return d.pictureEl(im.url, lang === 'zh' ? im.alt_zh : im.alt_en, '', false, '(min-width: 900px) 150px, 25vw');
+        })
+      );
+    } else if (imgs.length === 1) {
+      artChild = d.pictureEl(imgs[0].url, lang === 'zh' ? imgs[0].alt_zh : imgs[0].alt_en, '', false, '(min-width: 900px) 280px, (min-width: 640px) 33vw, 50vw');
+    } else {
+      artChild = title ? title.charAt(0) : '•';
+    }
+
+    return d.el('button', {
+      className: 'tile tile-bundle',
+      type: 'button',
+      'data-action': 'open-bundle',
+      'data-bundle-id': bundle.bundle_id
+    },
+      d.el('div', { className: 'art' },
+        tag,
+        artChild
+      ),
+      d.el('div', { className: 'pname', text: title }),
+      d.el('div', { className: 'price bundle-price-row' },
+        d.el('span', { text: I18n.formatRM(bundle.price_sen) }),
+        savingsSen > 0 && bundle.min_retail_sen > bundle.price_sen
+          ? d.el('span', { className: 'price-strike small muted', text: I18n.formatRM(bundle.min_retail_sen) })
+          : null
+      )
+    );
+  }
+
   function renderShopHome(doc, state) {
     if (state.catalogueLoading && !state.catalogue) {
       return renderShopSkeleton(doc, state);
@@ -1008,6 +1050,19 @@
           )
         ));
       }
+    }
+
+    var allBundles = Array.isArray(cat.bundles)
+      ? cat.bundles.slice().sort(function (a, b) { return (Number(a.sort) || 0) - (Number(b.sort) || 0); })
+      : [];
+    if (allBundles.length > 0) {
+      lastRoomHasBanner = false;
+      rooms.push(d.el('section', { className: 'room room-bundles', id: 'col-bundles' },
+        d.el('div', { className: 'wrap' },
+          d.el('h2', { className: 'banner', text: I18n.t(lang, 'bundles_heading', null, text) }),
+          d.el('div', { className: 'grid' }, allBundles.map(function (b) { return renderBundleTile(doc, b, state); }))
+        )
+      ));
     }
 
     var count = cartCount(state.cart);
@@ -1184,6 +1239,24 @@
           desc ? d.el('p', { className: 'muted', text: desc }) : null,
           item.materials ? d.el('div', { className: 'small muted', text: I18n.t(lang, 'materials', null, text) + ': ' + item.materials }) : null,
           sizeSection,
+          (function () {
+            var matchingBundles = State.findBundlesForItem(item.item_id, cat);
+            if (matchingBundles.length === 0) return null;
+            var best = matchingBundles.slice().sort(function (a, b) { return (Number(b.savings_sen) || 0) - (Number(a.savings_sen) || 0); })[0];
+            if (!best || !(Number(best.savings_sen) > 0)) return null;
+            return d.el('div', { className: 'bundle-upsell row between' },
+              d.el('div', { className: 'stack-xs' },
+                d.el('b', { className: 'small', text: I18n.t(lang, 'bundle_upsell_title', { amount: I18n.formatRM(best.savings_sen) }, text) }),
+                d.el('span', { className: 'small muted', text: localizedName(best, lang) + ' · ' + I18n.formatRM(best.price_sen) })
+              ),
+              d.el('button', {
+                type: 'button',
+                className: 'btn alt btn-sm',
+                'data-action': 'open-bundle',
+                'data-bundle-id': best.bundle_id
+              }, I18n.t(lang, 'bundle_upsell_cta', null, text))
+            );
+          })(),
           d.el('div', { className: 'row between' },
             d.el('b', { text: I18n.t(lang, 'qty', null, text) }),
             d.el('div', { className: 'step' },
@@ -1210,14 +1283,133 @@
     );
   }
 
+  function renderBundleSheet(doc, state, bundle) {
+    var d = createDomHelper(doc);
+    var lang = state.lang;
+    var cat = state.catalogue || {};
+    var text = cat.text || {};
+    var sheet = state.bundleSheet || { bundleId: bundle.bundle_id, selections: {}, msg: null };
+    var selections = sheet.selections || {};
+    var cartCounts = State.getCartSkuCounts(state.cart);
+    var pricing = State.computeBundleSelectionPricing(bundle, selections);
+    var shopState = cat.shop && cat.shop.state;
+    var shopClosedOrPaused = shopState === 'closed' || shopState === 'paused';
+    var bundleSoldOut = !bundle.sellable || !bundle.available;
+    var canAdd = Boolean(pricing.complete && !bundleSoldOut && !shopClosedOrPaused);
+
+    var title = localizedName(bundle, lang);
+    var desc = lang === 'zh' ? (bundle.description_zh || bundle.description_en) : (bundle.description_en || bundle.description_zh);
+    var imgs = State.buildBundleImages(bundle, cat);
+    var mediaStrip = imgs.length > 0
+      ? d.el('div', { className: 'bundle-sheet-media' },
+          imgs.map(function (im, idx) {
+            return d.el('div', { className: 'bundle-media-item' },
+              d.pictureEl(im.url, lang === 'zh' ? im.alt_zh : im.alt_en, '', idx === 0, '180px')
+            );
+          })
+        )
+      : null;
+
+    var comps = Array.isArray(bundle.components)
+      ? bundle.components.slice().sort(function (a, b) { return (Number(a.component_index) || 0) - (Number(b.component_index) || 0); })
+      : [];
+    var itemsById = {};
+    State.groupCatalogueItems(cat).forEach(function (it) { itemsById[it.item_id] = it; });
+
+    var slotGroups = comps.map(function (comp) {
+      var cIdx = String(comp.component_index);
+      var itemObj = itemsById[comp.item_id];
+      var compTitle = (lang === 'zh' ? (comp.label_zh || comp.label_en) : (comp.label_en || comp.label_zh)) ||
+        (itemObj ? localizedName(itemObj, lang) : comp.item_id);
+      var chosenSku = selections[cIdx] || '';
+      var opts = Array.isArray(comp.options) ? comp.options : [];
+      return d.el('div', { className: 'bundle-slot-group stack-sm', 'data-component-index': cIdx },
+        d.el('div', { className: 'row between' },
+          d.el('b', { text: comp.component_index + '. ' + compTitle }),
+          itemObj && compTitle !== localizedName(itemObj, lang)
+            ? d.el('span', { className: 'small muted', text: localizedName(itemObj, lang) })
+            : null
+        ),
+        d.el('div', { className: 'sizes' },
+          opts.map(function (opt) {
+            var remaining = State.getBundleComponentRemaining(bundle, selections, comp.component_index, opt.sku_id, cartCounts);
+            var isSelected = chosenSku === opt.sku_id;
+            var out = remaining <= 0 && !isSelected;
+            var label = (opt.variant_label && opt.variant_label.trim()) ? opt.variant_label : (itemObj ? localizedName(itemObj, lang) : opt.sku_id);
+            return d.el('button', {
+              type: 'button',
+              className: 'size',
+              disabled: out,
+              'data-action': 'select-bundle-sku',
+              'data-component-index': cIdx,
+              'data-sku-id': opt.sku_id,
+              'aria-pressed': isSelected ? 'true' : 'false'
+            },
+              d.el('span', { text: label }),
+              out
+                ? d.el('div', { className: 'small', text: I18n.t(lang, 'bundle_option_sold_out', null, text) })
+                : (remaining <= 5 ? d.el('div', { className: 'small', text: I18n.t(lang, 'only_left', { n: remaining }, text) }) : null)
+            );
+          })
+        )
+      );
+    });
+
+    var addBtnLabel;
+    if (bundleSoldOut) addBtnLabel = I18n.t(lang, 'sold_out', null, text);
+    else if (shopState === 'closed') addBtnLabel = I18n.t(lang, 'shop_closed_btn', null, text);
+    else if (shopState === 'paused') addBtnLabel = I18n.t(lang, 'shop_paused_btn', null, text);
+    else if (!pricing.complete) addBtnLabel = I18n.t(lang, 'bundle_select_all', null, text);
+    else addBtnLabel = I18n.t(lang, 'bundle_add', null, text);
+
+    return d.el('div', null,
+      d.el('div', { className: 'scrim', 'data-action': 'close-overlay' }),
+      d.el('div', { className: 'sheet sheet-product sheet-bundle', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1', id: 'bundle-dialog' },
+        d.el('div', { className: 'sheet-head' },
+          d.el('div', { className: 'grab' }),
+          d.el('div', { className: 'row between' },
+            d.el('div', { className: 'row' },
+              d.el('span', { className: 'bundle-pill', text: I18n.t(lang, 'bundle_badge', null, text) }),
+              d.el('h2', { text: title })
+            ),
+            d.el('button', { type: 'button', className: 'icon-btn', 'data-action': 'close-overlay', 'aria-label': I18n.t(lang, 'close', null, text) }, '✕')
+          )
+        ),
+        d.el('div', { className: 'sheet-body stack' },
+          mediaStrip,
+          desc ? d.el('p', { className: 'muted', text: desc }) : null,
+          d.el('div', { className: 'small muted', text: I18n.t(lang, 'bundle_includes', null, text) }),
+          slotGroups,
+          sheet.msg ? d.el('div', { className: 'notice warn', role: 'status', text: sheet.msg }) : null
+        ),
+        d.el('div', { className: 'sheet-foot' },
+          d.el('div', { className: 'sheet-foot-price' },
+            d.el('b', { className: 'sheet-price', text: I18n.formatRM(pricing.priceSen) }),
+            pricing.savingsSen > 0
+              ? d.el('span', { className: 'small bundle-save-inline', text: I18n.t(lang, 'bundle_save', { amount: I18n.formatRM(pricing.savingsSen) }, text) + (pricing.retailSen > pricing.priceSen ? ' · ' + I18n.t(lang, 'bundle_retail_was', { amount: I18n.formatRM(pricing.retailSen) }, text) : '') })
+              : null
+          ),
+          d.el('button', {
+            type: 'button',
+            className: 'btn sheet-add-btn',
+            disabled: !canAdd,
+            'data-action': 'add-bundle-to-cart'
+          }, addBtnLabel)
+        )
+      )
+    );
+  }
+
   function renderCartSheet(doc, state) {
     var d = createDomHelper(doc);
     var lang = state.lang;
-    var cat = state.catalogue || { skus: [], text: {} };
+    var cat = state.catalogue || { skus: [], bundles: [], text: {} };
     var text = cat.text || {};
     var skusById = {};
+    var bundlesById = {};
     var itemImageByItemId = {};
     var skus = Array.isArray(cat.skus) ? cat.skus : [];
+    var catBundles = Array.isArray(cat.bundles) ? cat.bundles : [];
     for (var i = 0; i < skus.length; i++) {
       var s = skus[i];
       skusById[s.sku_id] = s;
@@ -1230,13 +1422,64 @@
         }
       }
     }
+    for (var b = 0; b < catBundles.length; b++) bundlesById[catBundles[b].bundle_id] = catBundles[b];
 
-    var hasStockWarning = false;
+    var totals = State.computeCartTotals(state.cart, cat);
+    var hasStockWarning = totals.hasStockWarning;
+    var skuCounts = totals.skuCounts;
+
     var lines = (state.cart || []).map(function (line, idx) {
+      if (line && line.type === 'bundle') {
+        var bObj = bundlesById[line.bundle_id];
+        var bTitle = bObj ? localizedName(bObj, lang) : (lang === 'zh' ? (line.name_zh || line.bundle_id) : (line.name_en || line.name_zh || line.bundle_id));
+        var bPrice = bObj && typeof bObj.price_sen === 'number' ? bObj.price_sen : (Number(line.price_sen) || 0);
+        var bComps = Array.isArray(line.components) ? line.components : [];
+        var bRetail = 0;
+        var compLabels = bComps.map(function (c) {
+          var cs = skusById[c.sku_id];
+          bRetail += cs && typeof cs.price_sen === 'number' ? cs.price_sen : (Number(c.unit_price_sen) || 0);
+          var baseName = cs ? localizedName(cs, lang) : (c.sku_id || '');
+          var vLabel = cs ? cs.variant_label : (c.variant_label || '');
+          return baseName + formatVariantSuffix(vLabel);
+        });
+        var bSavings = Math.max(0, bRetail - bPrice);
+        var bImgs = bObj ? State.buildBundleImages(bObj, cat) : [];
+        var bThumb = bImgs[0]
+          ? d.pictureEl(bImgs[0].url, lang === 'zh' ? (bImgs[0].alt_zh || bTitle) : (bImgs[0].alt_en || bTitle), '', true, '52px', { width: 52, height: 65 })
+          : null;
+
+        return d.el('div', { className: 'card cart-line cart-line-bundle' },
+          d.el('div', { className: 'cart-thumb' }, bThumb || (bTitle ? bTitle.charAt(0) : '•')),
+          d.el('div', { className: 'cart-line-body' },
+            d.el('div', { className: 'row between cart-line-top' },
+              d.el('div', { className: 'cart-line-info' },
+                d.el('div', { className: 'row' },
+                  d.el('span', { className: 'bundle-pill', text: I18n.t(lang, 'bundle_badge', null, text) }),
+                  d.el('b', { text: bTitle })
+                ),
+                d.el('div', { className: 'muted small', text: compLabels.join(' · ') }),
+                bSavings > 0 ? d.el('div', { className: 'small bundle-save-inline', text: I18n.t(lang, 'bundle_save', { amount: I18n.formatRM(bSavings) }, text) }) : null
+              ),
+              d.el('button', {
+                type: 'button',
+                className: 'icon-btn icon-btn-sm icon-btn-danger',
+                'data-action': 'remove-cart-line',
+                'data-index': String(idx),
+                'aria-label': I18n.t(lang, 'remove_item_named', { item: bTitle }, text)
+              }, '✕')
+            ),
+            d.el('div', { className: 'row between cart-line-foot' },
+              d.el('span', { className: 'small muted', text: '× 1' }),
+              d.el('b', { className: 'cart-line-sub', text: I18n.formatRM(bPrice) })
+            )
+          )
+        );
+      }
+
       var sku = skusById[line.sku_id];
       var unitSen = sku && typeof sku.price_sen === 'number' ? sku.price_sen : (line.unit_price_sen || 0);
       var avail = sku ? Number(sku.available) : 99;
-      if (sku && (!sku.sellable || line.qty > avail)) hasStockWarning = true;
+      var aggQty = skuCounts[line.sku_id] || line.qty;
       var title = sku ? localizedName(sku, lang) : (line.name_zh || line.sku_id);
       if (sku) title += formatVariantSuffix(sku.variant_label);
       var firstImg = null;
@@ -1283,7 +1526,7 @@
               d.el('b', { text: String(line.qty) }),
               d.el('button', {
                 type: 'button',
-                disabled: Boolean(sku && (!sku.sellable || line.qty >= avail)),
+                disabled: Boolean(sku && (!sku.sellable || aggQty >= avail)),
                 'data-action': 'cart-qty',
                 'data-index': String(idx),
                 'data-delta': '1',
@@ -1295,6 +1538,22 @@
         )
       );
     });
+
+    var upsellBundle = State.findCartBundleUpsell(state.cart, cat);
+    var upsellNode = upsellBundle
+      ? d.el('div', { className: 'bundle-upsell row between' },
+          d.el('div', { className: 'stack-xs' },
+            d.el('b', { className: 'small', text: I18n.t(lang, 'bundle_upsell_title', { amount: I18n.formatRM(upsellBundle.savings_sen) }, text) }),
+            d.el('span', { className: 'small muted', text: localizedName(upsellBundle, lang) + ' · ' + I18n.formatRM(upsellBundle.price_sen) })
+          ),
+          d.el('button', {
+            type: 'button',
+            className: 'btn alt btn-sm',
+            'data-action': 'open-bundle',
+            'data-bundle-id': upsellBundle.bundle_id
+          }, I18n.t(lang, 'bundle_upsell_cta', null, text))
+        )
+      : null;
 
     return d.el('div', null,
       d.el('div', { className: 'scrim', 'data-action': 'close-overlay' }),
@@ -1308,9 +1567,10 @@
           ? d.el('div', { className: 'stack' },
               hasStockWarning ? d.el('div', { className: 'notice warn', role: 'status', text: I18n.t(lang, 'stock_dropped', null, text) }) : null,
               lines,
+              upsellNode,
               d.el('div', { className: 'row between' },
                 d.el('b', { text: I18n.t(lang, 'total', null, text) }),
-                d.el('b', { className: 'amount-sm', text: I18n.formatRM(cartTotalSen(state.cart, cat)) })
+                d.el('b', { className: 'amount-sm', text: I18n.formatRM(totals.totalSen) })
               ),
               d.el('div', { className: 'muted small', text: (text.pickup_bar && text.pickup_bar[lang]) || I18n.t(lang, 'pickup_bar', null, text) }),
               d.el('button', { type: 'button', className: 'btn block', 'data-action': 'go-checkout' }, I18n.t(lang, 'checkout', null, text))
@@ -1365,10 +1625,36 @@
     var f = state.form || {};
     var e = state.formErrors || {};
     var skusById = {};
+    var bundlesById = {};
     (cat.skus || []).forEach(function (s) { skusById[s.sku_id] = s; });
+    (cat.bundles || []).forEach(function (b) { bundlesById[b.bundle_id] = b; });
 
     var quoteTotal = state.priceChangedQuote ? state.priceChangedQuote.total_sen : cartTotalSen(state.cart, cat);
     var quoteLines = (state.cart || []).map(function (l) {
+      if (l && l.type === 'bundle') {
+        var bObj = bundlesById[l.bundle_id];
+        var bPrice = bObj && typeof bObj.price_sen === 'number' ? bObj.price_sen : (Number(l.price_sen) || 0);
+        if (state.priceChangedQuote && Array.isArray(state.priceChangedQuote.bundles)) {
+          var qb = state.priceChangedQuote.bundles.find(function (x) { return x.bundle_id === l.bundle_id; });
+          if (qb && typeof qb.price_sen === 'number') bPrice = qb.price_sen;
+        }
+        var bName = bObj ? localizedName(bObj, lang) : (lang === 'zh' ? (l.name_zh || l.bundle_id) : (l.name_en || l.name_zh || l.bundle_id));
+        var compText = (l.components || []).map(function (c) {
+          var cs = skusById[c.sku_id];
+          var nm = cs ? localizedName(cs, lang) : c.sku_id;
+          return nm + formatVariantSuffix(cs ? cs.variant_label : c.variant_label);
+        }).join(' · ');
+        return d.el('div', { className: 'stack-xs' },
+          d.el('div', { className: 'row between' },
+            d.el('span', null,
+              d.el('span', { className: 'bundle-pill', text: I18n.t(lang, 'bundle_badge', null, text) }),
+              ' ' + bName
+            ),
+            d.el('span', { text: I18n.formatRM(bPrice) })
+          ),
+          compText ? d.el('div', { className: 'small muted', text: compText }) : null
+        );
+      }
       var sku = skusById[l.sku_id];
       var unitSen = sku && typeof sku.price_sen === 'number' ? sku.price_sen : (l.unit_price_sen || 0);
       if (state.priceChangedQuote && Array.isArray(state.priceChangedQuote.lines)) {
@@ -1707,12 +1993,38 @@
         )
       : null;
 
-    var lineNodes = (o.lines || []).map(function (ln) {
+    var grouped = State.groupOrderLinesByBundle(o);
+    var lineNodes = [];
+    grouped.standaloneLines.forEach(function (ln) {
       var nm = localizedName(ln, lang) + formatVariantSuffix(ln.variant_label);
-      return d.el('div', { className: 'row between' },
+      lineNodes.push(d.el('div', { className: 'row between' },
         d.el('span', { text: nm + ' × ' + ln.qty }),
         d.el('span', { text: I18n.formatRM((ln.unit_price_sen || 0) * (ln.qty || 1)) })
-      );
+      ));
+    });
+    grouped.bundleGroups.forEach(function (grp) {
+      var bm = grp.meta;
+      var bName = localizedName(bm, lang);
+      var bSavings = Number(bm.savings_sen) || 0;
+      lineNodes.push(d.el('div', { className: 'bundle-order-group stack-xs', 'data-bundle-instance': bm.bundle_instance_id },
+        d.el('div', { className: 'row between' },
+          d.el('span', null,
+            d.el('span', { className: 'bundle-pill', text: I18n.t(lang, 'bundle_badge', null, text) }),
+            ' ',
+            d.el('b', { text: bName })
+          ),
+          d.el('b', { text: I18n.formatRM(bm.price_sen) })
+        ),
+        bSavings > 0
+          ? d.el('div', { className: 'small bundle-save-inline', text: I18n.t(lang, 'bundle_save', { amount: I18n.formatRM(bSavings) }, text) })
+          : null,
+        d.el('div', { className: 'bundle-order-components stack-xs' },
+          grp.lines.map(function (ln) {
+            var nm = localizedName(ln, lang) + formatVariantSuffix(ln.variant_label);
+            return d.el('div', { className: 'small muted', text: '· ' + nm });
+          })
+        )
+      ));
     });
 
     var modalNode = null;
@@ -1924,6 +2236,10 @@
   function renderOverlay(doc, state) {
     if (state.menuOpen) return renderMenuDrawer(doc, state);
     if (state.cartOpen) return renderCartSheet(doc, state);
+    if (state.bundleSheet && state.catalogue && Array.isArray(state.catalogue.bundles)) {
+      var bundle = state.catalogue.bundles.find(function (b) { return b.bundle_id === state.bundleSheet.bundleId; });
+      if (bundle) return renderBundleSheet(doc, state, bundle);
+    }
     if (state.productSheet && state.catalogue) {
       var items = State.groupCatalogueItems(state.catalogue);
       var item = items.find(function (it) { return it.item_id === state.productSheet.itemId; });
@@ -1947,7 +2263,9 @@
     renderFooter: renderFooter,
     renderMenuDrawer: renderMenuDrawer,
     renderShopHome: renderShopHome,
+    renderBundleTile: renderBundleTile,
     renderProductSheet: renderProductSheet,
+    renderBundleSheet: renderBundleSheet,
     renderCartSheet: renderCartSheet,
     renderCheckout: renderCheckout,
     renderPayment: renderPayment,
