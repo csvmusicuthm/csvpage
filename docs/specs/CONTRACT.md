@@ -1,8 +1,8 @@
 # CSV Music Club Store — Backend API & Domain Contract
 
-**Status:** `FROZEN — Phase 1 Gate Passed (2 December 2026); Amended v4.2-W1 (Bundles) — Frozen (10 December 2026)`  
-**Amended:** `v4.2-W1 (bundles)` — reconciled 7 December 2026, frozen 10 December 2026 (supersedes draft `CONTRACT_AMENDMENT_v4.2-W1_Bundles.md`).  
-**Authority:** `handoff-v4.md` Sections 0, 4, 5.1–5.8, 5.11, 5.13, 5.14, 6, 7 (wins over any discrepancy with `frontend-handoff.md` per Section 0), and `CSV Store v4.2 Plan v1.1.md`.  
+**Status:** `FROZEN — Phase 1 Gate Passed (2 December 2026); Amended v4.2-W1 (Bundles) + v4.2-W1.1 (Banner Slots, Media Metadata & Archival) — Frozen (10 December 2026, applied in-place under schema_version = 2)`  
+**Amended:** `v4.2-W1 (bundles)` — reconciled 7 December 2026, frozen 10 December 2026 (supersedes archived draft `CONTRACT_AMENDMENT_v4.2-W1_Bundles.md`); `v4.2-W1.1` in-place addendum authorized by `CSV Store v4.2 Plan v1.2.md` D33 (`schema_version = 2`).  
+**Authority:** `handoff-v4.md` Sections 0, 4, 5.1–5.8, 5.11, 5.13, 5.14, 6, 7 (wins over any discrepancy with `frontend-handoff.md` per Section 0), `CSV Store v4.2 Plan v1.1.md`, and `CSV Store v4.2 Plan v1.2.md`.  
 **Allowed Overlap (Section 0 Rule 4):** Once frozen, frontend work may begin against fixtures matching this contract; live backend integration still waits for the backend gate.
 
 ---
@@ -38,12 +38,18 @@ Returns allowlisted public catalogue, collections, bundles, active announcements
 - **Allowlist & Exclusions (Section 5.6):**
   - `skus[]`: returns only `sku_id, item_id, collection_id, name_zh, name_en, variant_label, price_sen, available, description_zh, description_en, materials, size_guide_key, images, sellable`. Never exposes `physical`, `reserved`, `allocated`, `shortage`, holders, notes, internal tabs, or `is_public = false` (including 理事服). Blank/missing price or stock is treated as unavailable (`sellable = false`), never RM0 or unlimited.
   - `bundles[]`: returns only `bundle_id, name_zh, name_en, description_zh, description_en, sort, price_sen, min_retail_sen, savings_sen, sellable, available, components[]`; each component has `component_index, item_id, label_zh, label_en, options[]`; each option has `sku_id, variant_label, unit_price_sen, available`. Never exposes Sheet notes, internal tabs, or components referencing `is_public = false` items.
-- **Bundle Definitions (v4.2-W1):**
-  - **Publish validation (§5.7):** each bundle has `>= 2` components; `(bundle_id, component_index)` is unique starting at `1` with no gaps; no orphan `BundleComponents` rows; every `component_item_id` exists, is `is_public`, in an active collection, and has `>= 1` sellable variant; `price_sen` is a positive integer satisfying `price_sen <= min_retail_sen` (guaranteeing `savings_sen >= 0` for every variant combination); bilingual names present; 理事服 items are never bundleable. Invalid rows keep the previous snapshot live and appear in `Health` with tab/row.
+- **Bundle Definitions (v4.2-W1 + W1.1 Archival Rule):**
+  - **Publish validation (§5.7, T78(c)):** each bundle has `>= 2` components; `(bundle_id, component_index)` is unique starting at `1` with no gaps; no orphan `BundleComponents` rows; `price_sen` is a positive integer; bilingual names present; 理事服 items are **never** bundleable (even on inactive rows). For **active** bundles (`Bundles.active = TRUE`), every `component_item_id` must be `is_public`, in an active collection, have `>= 1` sellable variant, and satisfy `price_sen <= min_retail_sen` (guaranteeing `savings_sen >= 0`). For **inactive** bundles (`Bundles.active = FALSE`), `publishSnapshot_` skips active-sellability checks on archived/non-public (non-理事服) items so archived drops and smoke-test bundles never block future publishes (v1.2 D32). Invalid rows keep the previous snapshot live and appear in `Health` with tab/row.
   - `min_retail_sen` = sum over components of the lowest `unit_price_sen` among that component's sellable options. `savings_sen = min_retail_sen - price_sen` (a guaranteed lower bound; the exact value for a chosen combination is returned on the order).
   - `sellable` (omission rule): a bundle is sellable iff `bundle.active` AND every component has `>= 1` sellable option AND no component references a non-public item (including 理事服) or inactive collection. Inactive bundles or bundles referencing any non-public item / inactive collection are always omitted from `GET ?op=catalogue`.
   - `available` (bundle): for each distinct `item_id` appearing in `k` components, `sum(available)` over its sellable options `>= k`.
   - No low-stock tag on bundles in W1. Bundle imagery is derived by the frontend from the component SKUs' images; there is no `bundle:<id>` `Photos` target.
+- **Banner Slots, Size-Guide Photos & Manifest Embedding (v4.2-W1.1, D34/D35/D42, T78):**
+  - Valid `Photos.target` patterns: `sku:<id>`, `collection:<id>`, `announcement:<id>`, `hero:home:<slide_id>` (unbounded slides ordered deterministically by `<slide_id>`), and `sizeguide:<guide_key>`.
+  - Banner targets (`hero:home:<slide_id>`, `collection:<id>`) use `sort = 1` (desktop) and `sort = 2` (phone). Valid `focal_point`: `top-left | top | top-right | left | center | right | bottom-left | bottom | bottom-right` (default `center`). Valid `scrim_tone`: `light | dark | none` (default `dark`).
+  - **Hard rejection (`T78(a)`):** invalid `target`, `focal_point`, `scrim_tone`, banner `sort` not in `{1, 2}`, or duplicate approved `(target, sort)` keeps the previous snapshot live and lists tab/row in `Health`.
+  - **Graceful half-pair fallback (`T78(b)`):** an incomplete banner pair (only desktop or only phone published & approved) does **not** block publish; the incomplete slot/slide is omitted from `hero_slides[]` / `collection_banners{}` (frontend renders hardcoded default art) and upserts `Health` `alert_key = banner_incomplete:<target>`, clearing automatically once the second file publishes or both files are unapproved.
+  - **Additive catalogue fields:** `hero_slides[]` (`{ slide_id, target, desktop, phone }`), `collection_banners{}` (`{ "<collection_id>": { collection_id, target, desktop, phone } }`), and `size_guide_images{}` (`{ "<guide_key>": [{ file_id, url, alt_zh, alt_en, widths, formats }] }`) — keeping `data.size_guides[guide_key]` an **Array** of measurement rows. Each banner `desktop`/`phone` embeds `{ file_id, url, alt_zh, alt_en, focal_point, scrim_tone, widths, formats, edge_color }` from `/photos-manifest.json` (`Cache-Control: no-cache`, outside `/photos/*`).
 - **Policy & Malay (`ms`) Text (Sections 5.9, 6):** Includes top-level `policy_version` and `text` entries (`policy` and `privacy_notice` require `zh`, `en`, and `ms`).
 - **`low_stock` (Q2):** Computed client-side for SKUs from `available <= 5`; `sale_price`, `featured`, and club-site tabs are out of scope.
 
@@ -355,10 +361,11 @@ Per `handoff-v4.md` §5.13, `docs/TECH_STEWARD_GUIDE.md` §3B, and `CSV Store v4
   - `Config.schema_version`: `2` (was `1` in v4).
   - `SCHEMA_VERSION_` / `APP_SCHEMA_VERSION_` (`apps-script/Sheets.js`): `2`.
   - `SUPPORTED_SCHEMA_RANGE_` (`apps-script/Sheets.js`): `{ min: 2, max: 2 }`.
-- **Schema Changes Included in `schema_version = 2`:**
+- **Schema Changes Included in `schema_version = 2` (`v4.2-W1` + in-place `v4.2-W1.1` per v1.2 D33):**
   - New Staff Draft Content tab **`Bundles`**: `bundle_id, name_zh, name_en, description_zh, description_en, bundle_price_sen, sort_order, active` (entered as RM in the Sheet UI / parsed to positive integer sen).
   - New Staff Draft Content tab **`BundleComponents`**: `bundle_id, component_index, component_item_id, slot_label_zh, slot_label_en` (one row per unit slot; `(bundle_id, component_index)` unique, 1-based contiguous; serialized in API `catalogue` as `components[].label_zh` and `components[].label_en`).
   - Extended Script-Owned tab **`OrderLines`**: adds `bundle_id`, `bundle_instance_id`, `component_index` (blank/null for standalone SKU lines).
+  - Extended Staff Draft Content tab **`Photos`** (`W1.1`): adds `committed_at`, `focal_point`, `scrim_tone` (supporting two-step `committed` sweep and banner slot rendering within the same `schema_version = 2`).
 - **Compatibility & Rollback Rule:**
   - `checkSchemaCompatibility_()` verifies `SUPPORTED_SCHEMA_RANGE_.min <= Config.schema_version <= SUPPORTED_SCHEMA_RANGE_.max`. On mismatch, scheduled triggers halt and `Health` raises `schema_incompatible`.
   - Because `v4.2-W1` requires `Bundles`, `BundleComponents`, and the 3 new `OrderLines` columns, `SUPPORTED_SCHEMA_RANGE_` is strictly `{ min: 2, max: 2 }`. Once a Sheet is migrated to `schema_version = 2`, Apps Script rollback is permitted **only** to commits supporting schema `2` (rolling back to a `schema_version = 1` commit requires restoring a `schema_version = 1` Sheet backup). Rollback after this schema bump is re-verified in W3 / Phase 5 drills.

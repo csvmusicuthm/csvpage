@@ -268,6 +268,58 @@ function assignSlot_(ctx, params) {
   return { ok: true, data: { order_id: ord.order_id, slot_id: targetSlot.slot_id, email_message_key: emailMessageKey } };
 }
 
+var PHOTO_FOCAL_POINTS_ = {
+  'top-left': true, top: true, 'top-right': true,
+  left: true, center: true, right: true,
+  'bottom-left': true, bottom: true, 'bottom-right': true
+};
+
+var PHOTO_SCRIM_TONES_ = {
+  light: true, dark: true, none: true
+};
+
+function isValidPhotoTarget_(target) {
+  var t = String(target || '').trim();
+  if (!t) return false;
+  return /^(sku|collection|announcement|sizeguide):[A-Za-z0-9_-]+$/.test(t) ||
+    /^hero:home:[A-Za-z0-9_-]+$/.test(t);
+}
+
+function isBannerPhotoTarget_(target) {
+  var t = String(target || '').trim();
+  return /^hero:home:[A-Za-z0-9_-]+$/.test(t) || /^collection:[A-Za-z0-9_-]+$/.test(t);
+}
+
+function parsePhotosManifestMap_(ctx) {
+  var raw = ctx && ctx.props ? ctx.props.PHOTOS_MANIFEST_JSON : '';
+  if (!raw) return {};
+  try {
+    var parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return (parsed.photos && typeof parsed.photos === 'object') ? parsed.photos : parsed;
+    }
+  } catch (_) { /* ignore malformed cached manifest */ }
+  return {};
+}
+
+function buildEmbeddedPhotoMeta_(ph, manifestMap) {
+  var fid = String(ph.file_id || '').trim();
+  var m = (manifestMap && fid && manifestMap[fid]) ? manifestMap[fid] : null;
+  var fp = String(ph.focal_point || '').trim() || 'center';
+  var sc = String(ph.scrim_tone || '').trim() || 'dark';
+  return {
+    file_id: fid,
+    url: ph.published_url || photoPublicUrl_(fid),
+    alt_zh: ph.alt_zh || '',
+    alt_en: ph.alt_en || '',
+    focal_point: fp,
+    scrim_tone: sc,
+    widths: (m && Array.isArray(m.widths)) ? m.widths : [600, 1200],
+    formats: (m && Array.isArray(m.formats)) ? m.formats : ['webp', 'jpg'],
+    edge_color: (m && typeof m.edge_color === 'string' && m.edge_color) ? m.edge_color : null
+  };
+}
+
 /**
  * Validate draft tabs and publish a new Snapshots row (Section 5.7).
  * Leaves previous snapshot live if validation fails.
@@ -396,9 +448,43 @@ function publishSnapshot_(ctx) {
   }
 
   var publishedPhotoIds = {};
+  var seenApprovedBannerSlots = {};
   for (var phIdx = 0; phIdx < photos.length; phIdx++) {
     var phRow = photos[phIdx];
-    if (phRow.status === 'published' && isTruthyBool_(phRow.approved) && phRow.file_id) {
+    var phStatus = String(phRow.status || '').trim();
+    if (phStatus === 'removed') continue;
+
+    var phTarget = String(phRow.target || '').trim();
+    var phApproved = isTruthyBool_(phRow.approved);
+    var phFocal = String(phRow.focal_point || '').trim();
+    var phScrim = String(phRow.scrim_tone || '').trim();
+
+    if (phApproved || phTarget || phFocal || phScrim) {
+      if (!isValidPhotoTarget_(phTarget)) {
+        errors.push('Photos row ' + phRow._rowIndex + ': invalid target "' + phTarget + '"');
+      }
+      if (phFocal && !PHOTO_FOCAL_POINTS_[phFocal]) {
+        errors.push('Photos row ' + phRow._rowIndex + ': invalid focal_point "' + phFocal + '"');
+      }
+      if (phScrim && !PHOTO_SCRIM_TONES_[phScrim]) {
+        errors.push('Photos row ' + phRow._rowIndex + ': invalid scrim_tone "' + phScrim + '"');
+      }
+      if (isBannerPhotoTarget_(phTarget)) {
+        var phSortNum = Number(phRow.sort);
+        if (phSortNum !== 1 && phSortNum !== 2) {
+          errors.push('Photos row ' + phRow._rowIndex + ': banner target ' + phTarget + ' sort must be 1 (desktop) or 2 (phone)');
+        } else if (phApproved) {
+          var bannerSlotKey = phTarget + '#' + phSortNum;
+          if (seenApprovedBannerSlots[bannerSlotKey]) {
+            errors.push('Photos row ' + phRow._rowIndex + ': duplicate approved banner slot (' + phTarget + ', sort ' + phSortNum + ')');
+          } else {
+            seenApprovedBannerSlots[bannerSlotKey] = true;
+          }
+        }
+      }
+    }
+
+    if (phStatus === 'published' && phApproved && phRow.file_id) {
       publishedPhotoIds[String(phRow.file_id)] = true;
     }
   }
@@ -459,27 +545,35 @@ function publishSnapshot_(ctx) {
       continue;
     }
 
-    var hasForbidden = false;
+    var bundleIsActive = isTruthyBool_(seenBundles[compBid].active);
+    var hasLishifu = false;
+    var hasNonPublic = false;
     var minVarPrice = null;
     for (var ir = 0; ir < itemRows.length; ir++) {
-      if (isLishifuSku_(itemRows[ir]) || !isTruthyBool_(itemRows[ir].is_public)) {
-        hasForbidden = true;
+      if (isLishifuSku_(itemRows[ir])) {
+        hasLishifu = true;
         break;
+      }
+      if (!isTruthyBool_(itemRows[ir].is_public)) {
+        hasNonPublic = true;
+        continue;
       }
       if (isVariantCatalogSellable_(itemRows[ir], collectionsById)) {
         var vp = parsePriceSen_(itemRows[ir].price_rm);
         if (minVarPrice === null || vp < minVarPrice) minVarPrice = vp;
       }
     }
-    if (hasForbidden) {
+    if (hasLishifu) {
+      errors.push('BundleComponents row ' + comp._rowIndex + ': item ' + compItemId + ' is 理事服 (never bundleable)');
+    } else if (bundleIsActive && hasNonPublic) {
       errors.push('BundleComponents row ' + comp._rowIndex + ': item ' + compItemId + ' is non-public or 理事服 (never bundleable)');
-    } else if (minVarPrice === null) {
+    } else if (bundleIsActive && minVarPrice === null) {
       errors.push('BundleComponents row ' + comp._rowIndex + ': item ' + compItemId + ' has no sellable variants in an active collection');
     }
     compsByBundle[compBid].push({
       component_index: compIdx,
       minVarPrice: minVarPrice,
-      validItem: !hasForbidden && minVarPrice !== null
+      validItem: !hasLishifu && (!bundleIsActive || (!hasNonPublic && minVarPrice !== null))
     });
   }
 
@@ -487,6 +581,7 @@ function publishSnapshot_(ctx) {
     var br = bundles[b2];
     var b2Id = String(br.bundle_id || '').trim();
     if (!b2Id || !compsByBundle[b2Id]) continue;
+    var b2Active = isTruthyBool_(br.active);
     var bComps = compsByBundle[b2Id].slice().sort(function (x, y) {
       return (Number(x.component_index) || 0) - (Number(y.component_index) || 0);
     });
@@ -499,14 +594,14 @@ function publishSnapshot_(ctx) {
     var minPossibleRetailSen = 0;
     for (var ci = 0; ci < bComps.length; ci++) {
       if (bComps[ci].component_index !== ci + 1) contiguous = false;
-      if (!bComps[ci].validItem) allItemsValid = false;
+      if (!bComps[ci].validItem || bComps[ci].minVarPrice === null) allItemsValid = false;
       else minPossibleRetailSen += bComps[ci].minVarPrice;
     }
     if (!contiguous) {
       errors.push('Bundles row ' + br._rowIndex + ': bundle ' + b2Id + ' component_index must start at 1 with no gaps');
     }
     var bPrice = parseBundlePriceSen_(br.bundle_price_sen);
-    if (bPrice !== null && allItemsValid && bPrice > minPossibleRetailSen) {
+    if (b2Active && bPrice !== null && allItemsValid && bPrice > minPossibleRetailSen) {
       errors.push('Bundles row ' + br._rowIndex + ': bundle_price_sen (' + bPrice + ') exceeds min_possible_retail_sen (' + minPossibleRetailSen + ')');
     }
   }
@@ -517,12 +612,26 @@ function publishSnapshot_(ctx) {
   }
   clearHealth_(ctx, 'publish_draft_errors');
 
-  // Attach ONLY published & approved photos (T66).
+  // Attach ONLY published & approved photos (T66, W1.1 T78(b), D34).
+  var manifestMap = parsePhotosManifestMap_(ctx);
   var photosBySku = {};
+  var sizeGuideImagesOut = {};
+  var approvedBannerTargets = {};
+  var publishedBannersByTarget = {};
   for (var p = 0; p < photos.length; p++) {
     var ph = photos[p];
-    if (ph.status === 'published' && isTruthyBool_(ph.approved) && String(ph.target || '').indexOf('sku:') === 0) {
-      var targetSku = String(ph.target).slice(4);
+    var pStatus = String(ph.status || '').trim();
+    var pApproved = isTruthyBool_(ph.approved);
+    var pTarget = String(ph.target || '').trim();
+    if (pStatus === 'removed') continue;
+
+    if (pApproved && isBannerPhotoTarget_(pTarget)) {
+      approvedBannerTargets[pTarget] = true;
+    }
+    if (pStatus !== 'published' || !pApproved) continue;
+
+    if (pTarget.indexOf('sku:') === 0) {
+      var targetSku = pTarget.slice(4);
       if (!photosBySku[targetSku]) photosBySku[targetSku] = [];
       photosBySku[targetSku].push({
         url: ph.published_url || photoPublicUrl_(ph.file_id),
@@ -530,8 +639,85 @@ function publishSnapshot_(ctx) {
         alt_en: ph.alt_en || '',
         sort: Number(ph.sort) || 0
       });
+    } else if (pTarget.indexOf('sizeguide:') === 0) {
+      var guideKey = pTarget.slice(10);
+      if (!sizeGuideImagesOut[guideKey]) sizeGuideImagesOut[guideKey] = [];
+      var sgMeta = buildEmbeddedPhotoMeta_(ph, manifestMap);
+      sizeGuideImagesOut[guideKey].push({
+        file_id: sgMeta.file_id,
+        url: sgMeta.url,
+        alt_zh: sgMeta.alt_zh,
+        alt_en: sgMeta.alt_en,
+        widths: sgMeta.widths,
+        formats: sgMeta.formats,
+        sort: Number(ph.sort) || 0
+      });
+    } else if (isBannerPhotoTarget_(pTarget)) {
+      var pSort = Number(ph.sort);
+      if (!publishedBannersByTarget[pTarget]) publishedBannersByTarget[pTarget] = {};
+      if (pSort === 1) publishedBannersByTarget[pTarget].desktop = ph;
+      else if (pSort === 2) publishedBannersByTarget[pTarget].phone = ph;
     }
   }
+
+  Object.keys(sizeGuideImagesOut).forEach(function (gk) {
+    sizeGuideImagesOut[gk].sort(function (a, b) { return a.sort - b.sort; });
+    sizeGuideImagesOut[gk] = sizeGuideImagesOut[gk].map(function (im) {
+      return {
+        file_id: im.file_id,
+        url: im.url,
+        alt_zh: im.alt_zh,
+        alt_en: im.alt_en,
+        widths: im.widths,
+        formats: im.formats
+      };
+    });
+  });
+
+  // Evaluate complete vs incomplete banner pairs (T78(b), D25, D42).
+  var healthRows = readTable_(ctx, 'Health');
+  var allBannerTargetsToCheck = Object.assign({}, approvedBannerTargets);
+  for (var h = 0; h < healthRows.length; h++) {
+    var hk = String(healthRows[h].alert_key || '');
+    if (healthRows[h].status !== 'resolved' && hk.indexOf('banner_incomplete:') === 0) {
+      allBannerTargetsToCheck[hk.slice('banner_incomplete:'.length)] = true;
+    }
+  }
+
+  var heroSlidesOut = [];
+  var collectionBannersOut = {};
+  Object.keys(allBannerTargetsToCheck).sort().forEach(function (bt) {
+    var pair = publishedBannersByTarget[bt] || {};
+    var hasDesktop = Boolean(pair.desktop);
+    var hasPhone = Boolean(pair.phone);
+    var alertKey = 'banner_incomplete:' + bt;
+    if (hasDesktop && hasPhone) {
+      var entry = {
+        target: bt,
+        desktop: buildEmbeddedPhotoMeta_(pair.desktop, manifestMap),
+        phone: buildEmbeddedPhotoMeta_(pair.phone, manifestMap)
+      };
+      if (bt.indexOf('hero:home:') === 0) {
+        entry.slide_id = bt.slice('hero:home:'.length);
+        heroSlidesOut.push(entry);
+      } else if (bt.indexOf('collection:') === 0) {
+        var colId = bt.slice('collection:'.length);
+        entry.collection_id = colId;
+        collectionBannersOut[colId] = entry;
+      }
+      clearHealth_(ctx, alertKey);
+    } else if (approvedBannerTargets[bt]) {
+      var missingPart = !hasDesktop && !hasPhone
+        ? 'desktop (sort 1) and phone (sort 2) not published'
+        : (!hasDesktop ? 'missing published desktop (sort 1)' : 'missing published phone (sort 2)');
+      upsertHealth_(ctx, alertKey, 'publish', 'medium', bt, 'Incomplete banner pair for ' + bt + ': ' + missingPart + '; using default fallback');
+    } else {
+      clearHealth_(ctx, alertKey);
+    }
+  });
+  heroSlidesOut.sort(function (a, b) {
+    return String(a.slide_id).localeCompare(String(b.slide_id));
+  });
   var stripRowMeta = function (row) {
     var clean = Object.assign({}, row);
     delete clean._rowIndex;
@@ -572,6 +758,9 @@ function publishSnapshot_(ctx) {
     bundle_components: bundleComponents.map(stripRowMeta),
     text: textMap,
     size_guides: sizeGuides,
+    size_guide_images: sizeGuideImagesOut,
+    hero_slides: heroSlidesOut,
+    collection_banners: collectionBannersOut,
     announcements: annRows.map(stripRowMeta)
   };
   appendRows_(ctx, 'Snapshots', [{

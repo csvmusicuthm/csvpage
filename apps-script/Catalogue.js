@@ -443,6 +443,9 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
           parsedSnap.version = snapVersion;
           if (!Array.isArray(parsedSnap.bundles)) parsedSnap.bundles = [];
           if (!Array.isArray(parsedSnap.bundle_components)) parsedSnap.bundle_components = [];
+          if (!Array.isArray(parsedSnap.hero_slides)) parsedSnap.hero_slides = [];
+          if (!parsedSnap.collection_banners || typeof parsedSnap.collection_banners !== 'object') parsedSnap.collection_banners = {};
+          if (!parsedSnap.size_guide_images || typeof parsedSnap.size_guide_images !== 'object') parsedSnap.size_guide_images = {};
           if (!bypassCache) {
             try {
               var snapStr = JSON.stringify(parsedSnap);
@@ -469,6 +472,9 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
           parsedFallback.version = snapVersion;
           if (!Array.isArray(parsedFallback.bundles)) parsedFallback.bundles = [];
           if (!Array.isArray(parsedFallback.bundle_components)) parsedFallback.bundle_components = [];
+          if (!Array.isArray(parsedFallback.hero_slides)) parsedFallback.hero_slides = [];
+          if (!parsedFallback.collection_banners || typeof parsedFallback.collection_banners !== 'object') parsedFallback.collection_banners = {};
+          if (!parsedFallback.size_guide_images || typeof parsedFallback.size_guide_images !== 'object') parsedFallback.size_guide_images = {};
           if (!bypassCache) {
             try {
               var fbStr = JSON.stringify(parsedFallback);
@@ -525,6 +531,9 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
     bundle_components: bundleCompRows,
     text: textMap,
     size_guides: sizeGuides,
+    size_guide_images: {},
+    hero_slides: [],
+    collection_banners: {},
     announcements: annRows
   };
   if (!bypassCache) {
@@ -724,9 +733,12 @@ function getPublicCatalogue_(ctx) {
     collections: publicCollections,
     skus: publicSkus,
     bundles: publicBundles,
+    hero_slides: Array.isArray(snap.hero_slides) ? snap.hero_slides : [],
+    collection_banners: (snap.collection_banners && typeof snap.collection_banners === 'object') ? snap.collection_banners : {},
     announcements: publicAnns,
     slots: publicSlots,
     size_guides: snap.size_guides,
+    size_guide_images: (snap.size_guide_images && typeof snap.size_guide_images === 'object') ? snap.size_guide_images : {},
     text: snap.text
   };
 }

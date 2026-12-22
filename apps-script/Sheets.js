@@ -99,7 +99,8 @@ var TAB_SCHEMAS_ = {
   ],
   Photos: [
     'file_id', 'target', 'sort', 'alt_zh', 'alt_en', 'model_permission',
-    'approved', 'replaces', 'status', 'commit_sha', 'published_url', 'last_error'
+    'approved', 'replaces', 'status', 'commit_sha', 'published_url', 'last_error',
+    'committed_at', 'focal_point', 'scrim_tone'
   ],
   PaymentEntries: [
     'row_id', 'submit', 'result', 'dest_id', 'bank_reference', 'amount_rm',
