@@ -64,6 +64,21 @@ function getEffectiveAllocations_(allocs, txns, opsStatusById) {
 }
 
 /**
+ * Group pre-filtered effective allocations by `order_id` for O(1) lookup inside order loops.
+ */
+function groupAllocationsByOrder_(effectiveAllocs) {
+  var map = {};
+  for (var i = 0; i < (effectiveAllocs || []).length; i++) {
+    var a = effectiveAllocs[i];
+    var oid = a.order_id;
+    if (!oid) continue;
+    if (!map[oid]) map[oid] = [];
+    map[oid].push(a);
+  }
+  return map;
+}
+
+/**
  * Derive numeric balances and money label for an order (Section 5.4).
  * Ignores voided allocations, allocations of voided BankTransactions, and
  * uncommitted/voided Operations when `allTxns` / `allOps` are supplied (Finding #2).

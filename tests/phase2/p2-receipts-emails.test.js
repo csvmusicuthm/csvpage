@@ -217,11 +217,15 @@ test('Stage 1 Audit: Receipt magic bytes, outside-lock Drive write, failed-uploa
   const ctxEarly = rt.vm.createExecContext_({ nowMs: rt.getNowMs() + 30000 }); // 30s < 2m
   const earlyRec = rt.vm.reconcileOrphanReceipts_(ctxEarly);
   assert.equal(earlyRec.data.trashed_files, 0);
+  assert.equal(rt.stats.driveReadsInsideLock, 0);
+  assert.equal(rt.stats.driveWritesInsideLock, 0);
 
   rt.advanceMs(3 * 60000);
   const ctxLate = rt.vm.createExecContext_({ nowMs: rt.getNowMs() });
   const lateRec = rt.vm.reconcileOrphanReceipts_(ctxLate);
   assert.equal(lateRec.data.trashed_files, 1);
+  assert.equal(rt.stats.driveReadsInsideLock, 0);
+  assert.equal(rt.stats.driveWritesInsideLock, 0);
 
   // 3) Step 3 revalidation: if order becomes 'paid' during Drive write, Step 3 rejects INVALID_STATE and trashes Drive file
   const { order: ord3, token: tok3 } = createOrder(rt, 'req-audit-step3', { email: 'o3@example.com', whatsapp: '019-2223344' });

@@ -1,13 +1,6 @@
 /* CSV Music Club Store — Production Stylesheet (DESIGN_TOKENS.md + FRONTEND_ADDENDUM.md) */
 @font-face {
   font-family: Fredoka;
-  font-weight: 500;
-  src: local("Fredoka Medium"), url("/fonts/fredoka-500.woff2") format("woff2");
-  font-display: swap;
-}
-
-@font-face {
-  font-family: Fredoka;
   font-weight: 600;
   src: local("Fredoka SemiBold"), url("/fonts/fredoka-600.woff2") format("woff2");
   font-display: swap;
@@ -17,13 +10,6 @@
   font-family: "DM Sans";
   font-weight: 400;
   src: local("DM Sans"), url("/fonts/dm-sans-400.woff2") format("woff2");
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "DM Sans";
-  font-weight: 500;
-  src: local("DM Sans Medium"), url("/fonts/dm-sans-500.woff2") format("woff2");
   font-display: swap;
 }
 

@@ -60,8 +60,27 @@
     };
   }
 
+  var cachedGroupedCat = null;
+  var cachedGroupedSig = '';
+  var cachedGroupedOut = null;
+
+  function catalogueSkuSignature(catalogue) {
+    var skus = catalogue.skus;
+    var sig = String(catalogue.version || '') + '|' + skus.length;
+    for (var i = 0; i < skus.length; i++) {
+      var s = skus[i];
+      if (!s) continue;
+      sig += '|' + s.sku_id + ':' + s.available + ':' + (s.sellable ? 1 : 0) + ':' + s.price_sen;
+    }
+    return sig;
+  }
+
   function groupCatalogueItems(catalogue) {
     if (!catalogue || !Array.isArray(catalogue.skus)) return [];
+    var sig = catalogueSkuSignature(catalogue);
+    if (catalogue === cachedGroupedCat && sig === cachedGroupedSig && cachedGroupedOut) {
+      return cachedGroupedOut;
+    }
     var colOrder = {};
     var cols = Array.isArray(catalogue.collections) ? catalogue.collections : [];
     for (var c = 0; c < cols.length; c++) {
@@ -126,6 +145,9 @@
         : null;
       out.push(grp);
     }
+    cachedGroupedCat = catalogue;
+    cachedGroupedSig = sig;
+    cachedGroupedOut = out;
     return out;
   }
 
@@ -137,16 +159,22 @@
     return items.slice(0, 4);
   }
 
+  var cachedLocalHeroSrc = null;
+  var cachedLocalHeroOut = null;
+
   function buildHeroSlides(catalogue, heroSlidesOverride) {
     var localList = heroSlidesOverride !== undefined
       ? heroSlidesOverride
       : (Config && Array.isArray(Config.HERO_SLIDES) ? Config.HERO_SLIDES : []);
     if (Array.isArray(localList) && localList.length > 0) {
+      if (heroSlidesOverride === undefined && localList === cachedLocalHeroSrc && cachedLocalHeroOut) {
+        return cachedLocalHeroOut;
+      }
       var validLocal = localList.filter(function (s) {
         return Boolean(s && isSafeLocalImgPath(s.img));
       });
       if (validLocal.length > 0) {
-        return validLocal.map(function (s) {
+        var mappedLocal = validLocal.map(function (s) {
           var rawHref = typeof s.href === 'string' ? s.href.trim() : '';
           return {
             kind: 'local',
@@ -170,6 +198,11 @@
             item_id: s.item_id ? String(s.item_id).trim() : ''
           };
         });
+        if (heroSlidesOverride === undefined) {
+          cachedLocalHeroSrc = localList;
+          cachedLocalHeroOut = mappedLocal;
+        }
+        return mappedLocal;
       }
     }
     var anns = (catalogue && Array.isArray(catalogue.announcements)) ? catalogue.announcements : [];

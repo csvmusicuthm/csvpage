@@ -425,31 +425,37 @@
     return 'RM ' + (n / 100).toFixed(2);
   }
 
-  function formatKLTime(iso, lang) {
-    if (!iso) return '';
-    var ms = Date.parse(iso);
-    if (!Number.isFinite(ms)) return String(iso);
-    if (lang === 'zh') {
-      try {
-        var dStr = new Intl.DateTimeFormat('en-CA', {
-          timeZone: 'Asia/Kuala_Lumpur',
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit'
-        }).format(new Date(ms));
-        var tStr = new Intl.DateTimeFormat('en-GB', {
-          timeZone: 'Asia/Kuala_Lumpur',
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false
-        }).format(new Date(ms));
-        return dStr + ' ' + tStr + ' MYT';
-      } catch (_) {
-        return new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') + ' MYT';
-      }
+  var klDateFmt = null;
+  var klTimeFmt = null;
+  var klEnDateTimeFmt = null;
+
+  function getKlDateFmt() {
+    if (!klDateFmt) {
+      klDateFmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kuala_Lumpur',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      });
     }
-    try {
-      var fmt = new Intl.DateTimeFormat('en-GB', {
+    return klDateFmt;
+  }
+
+  function getKlTimeFmt() {
+    if (!klTimeFmt) {
+      klTimeFmt = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kuala_Lumpur',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+    }
+    return klTimeFmt;
+  }
+
+  function getKlEnDateTimeFmt() {
+    if (!klEnDateTimeFmt) {
+      klEnDateTimeFmt = new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Asia/Kuala_Lumpur',
         year: 'numeric',
         month: 'short',
@@ -458,7 +464,24 @@
         minute: '2-digit',
         hour12: false
       });
-      return fmt.format(new Date(ms)) + ' MYT';
+    }
+    return klEnDateTimeFmt;
+  }
+
+  function formatKLTime(iso, lang) {
+    if (!iso) return '';
+    var ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return String(iso);
+    var dt = new Date(ms);
+    if (lang === 'zh') {
+      try {
+        return getKlDateFmt().format(dt) + ' ' + getKlTimeFmt().format(dt) + ' MYT';
+      } catch (_) {
+        return new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') + ' MYT';
+      }
+    }
+    try {
+      return getKlEnDateTimeFmt().format(dt) + ' MYT';
     } catch (_) {
       return new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') + ' MYT';
     }
@@ -471,12 +494,7 @@
       var ms = Date.parse(s);
       if (Number.isFinite(ms)) {
         try {
-          return new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'Asia/Kuala_Lumpur',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit'
-          }).format(new Date(ms));
+          return getKlDateFmt().format(new Date(ms));
         } catch (_) {
           return new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
         }
@@ -492,12 +510,7 @@
       var ms = Date.parse(s);
       if (Number.isFinite(ms)) {
         try {
-          return new Intl.DateTimeFormat('en-GB', {
-            timeZone: 'Asia/Kuala_Lumpur',
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: false
-          }).format(new Date(ms));
+          return getKlTimeFmt().format(new Date(ms));
         } catch (_) {
           return new Date(ms + 8 * 3600000).toISOString().slice(11, 16);
         }

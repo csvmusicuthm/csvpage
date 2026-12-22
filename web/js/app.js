@@ -45,11 +45,14 @@
   var lastOverlayFocusKey = null;
   var lastOrderModalFocusKey = null;
   var uploadRedirectTimer = null;
+  var toastTimer = null;
   var carouselTimer = null;
   var carouselScrollDebounce = null;
   var carouselResizeDebounce = null;
   var galleryScrollDebounce = null;
   var carouselInteracting = false;
+  var orderActionPending = false;
+  var findPending = false;
   var isComposing = false;
   var deferredRender = false;
 
@@ -118,6 +121,10 @@
 
   function bindHeroCarousel() {
     stopCarouselAutoplay();
+    if (carouselScrollDebounce) {
+      clearTimeout(carouselScrollDebounce);
+      carouselScrollDebounce = null;
+    }
     carouselInteracting = false;
     if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
     var track = document.getElementById('hero-carousel');
@@ -211,12 +218,19 @@
   function showToast(msg) {
     var region = document.getElementById('toast-region');
     if (!region) return;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
     clearNode(region);
     var div = document.createElement('div');
     div.className = 'toast';
     div.textContent = msg;
     region.appendChild(div);
-    setTimeout(function () { clearNode(region); }, 1800);
+    toastTimer = setTimeout(function () {
+      toastTimer = null;
+      clearNode(region);
+    }, 1800);
   }
 
   function isTextEntryElement(el) {
@@ -1163,30 +1177,58 @@
     } else if (act === 'close-order-modal') {
       closeOrderModal();
     } else if (act === 'confirm-reschedule' && state.order && state.orderToken && state.rescheduleSlotId) {
+      if (orderActionPending) return;
+      orderActionPending = true;
       Api.rescheduleOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken, state.rescheduleSlotId).then(function (r) {
+        orderActionPending = false;
         state.orderModal = null;
         lastOrderModalFocusKey = null;
         if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); loadCatalogue(); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
+        render();
+      }, function () {
+        orderActionPending = false;
+        state.orderModal = null;
+        lastOrderModalFocusKey = null;
+        state.orderActionError = 'INTERNAL';
         render();
       });
     } else if (act === 'confirm-cancel' && state.order && state.orderToken) {
+      if (orderActionPending) return;
+      orderActionPending = true;
       Api.cancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
+        orderActionPending = false;
         state.orderModal = null;
         lastOrderModalFocusKey = null;
         if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); Api.clearCachedCatalogue(root); loadCatalogue(); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
+      }, function () {
+        orderActionPending = false;
+        state.orderModal = null;
+        lastOrderModalFocusKey = null;
+        state.orderActionError = 'INTERNAL';
+        render();
       });
     } else if (act === 'confirm-request-cancel' && state.order && state.orderToken) {
+      if (orderActionPending) return;
+      orderActionPending = true;
       Api.requestCancelOrder(Config.getApiUrl(document), state.order.order_id, state.orderToken).then(function (r) {
+        orderActionPending = false;
         state.orderModal = null;
         lastOrderModalFocusKey = null;
         if (r.ok) { state.order = r.data.order; persistRecentOrder(r.data.order, state.orderToken); state.orderActionError = null; }
         else state.orderActionError = (r.error && r.error.code) || 'INTERNAL';
         render();
+      }, function () {
+        orderActionPending = false;
+        state.orderModal = null;
+        lastOrderModalFocusKey = null;
+        state.orderActionError = 'INTERNAL';
+        render();
       });
     } else if (act === 'submit-find') {
+      if (findPending) return;
       var apiUrl = Config.getApiUrl(document);
       if (!String(state.findContact || '').trim()) {
         state.findError = 'INVALID_INPUT';
@@ -1195,9 +1237,15 @@
       }
       state.findError = null;
       if (apiUrl) {
+        findPending = true;
         Api.findOrder(apiUrl, state.findContact.trim()).then(function (r) {
+          findPending = false;
           if (r.ok) state.findSent = true;
           else state.findError = (r.error && r.error.code) || 'INTERNAL';
+          render();
+        }, function () {
+          findPending = false;
+          state.findError = 'INTERNAL';
           render();
         });
       } else {

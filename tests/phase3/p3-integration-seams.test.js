@@ -768,69 +768,94 @@ test('Latency & UX Opts (Frontend): preconnect, 300s css/js headers, 1200px/0.72
     assert.equal(recentAfterCreate[0].order_id, 'ORD-OPT-1');
     assert.equal(recentAfterCreate[0].status, 'awaiting_payment');
 
-    await App.handleReceiptFileChange({ name: 'receipt.jpg', type: 'image/jpeg', size: 10000 });
-    assert.equal(App.state.uploadState.status, 'done');
-    assert.ok(appContainer.textContent.includes('付款凭证已提交'));
-    assert.equal(State.loadRecentOrders(globalThis.window)[0].status, 'awaiting_verification');
-
-    // Wait 1250ms for auto-redirect to /order#o=...&t=...
-    await new Promise((r) => setTimeout(r, 1250));
-    assert.equal(App.state.route.page, 'order');
-    assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create', 'order.uploadReceipt']); // Still zero redundant order.get!
-    assert.ok(appContainer.textContent.includes('已收到付款凭证 — 等待财政核实'));
-    assert.equal(appContainer.findAll((n) => n.tagName === 'img').length, 0);
-
-    // Direct load with empty in-memory order DOES fire order.get
-    App.state.order = null;
-    App.state.orderToken = null;
-    await App.loadOrderFromFragment();
-    assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create', 'order.uploadReceipt', 'order.get']);
-
-    // When order.get returns TOKEN_INVALID, the stale csv_recent_orders entry is auto-pruned
-    State.saveRecentOrder({
-      order_id: 'ORD-OPT-1',
-      token: 'TOK-EXPIRED',
-      total_rm: '45.00',
-      status: 'awaiting_verification',
-      updated_at: new Date().toISOString()
-    }, globalThis.window);
-    globalThis.window.location.hash = '#o=ORD-OPT-1&t=TOK-EXPIRED';
-    App.state.order = null;
-    App.state.orderToken = null;
-    globalThis.fetch = async () => ({
-      text: async () => JSON.stringify({ ok: false, error: { code: 'TOKEN_INVALID', message: 'Expired', detail: {} } })
-    });
-    await App.loadOrderFromFragment();
-    assert.equal(App.state.orderError, 'TOKEN_INVALID');
-    assert.equal(State.loadRecentOrders(globalThis.window).some((x) => x.order_id === 'ORD-OPT-1'), false);
-
-    // 5) Late-receipt upload on expired order keeps display_state='expired' and does not show awaiting-verification banner
-    App.state.route = { page: 'pay', itemId: null };
-    App.state.orderToken = 'TOK-EXP';
-    App.state.order = Object.assign({}, createdOrder, {
-      order_id: 'ORD-EXP-1',
-      display_state: 'expired',
-      receipt_status: 'none',
-      can: { upload: true, cancel: false, request_cancel: false, reschedule: false }
-    });
-    const lateExpiredOrder = Object.assign({}, App.state.order, {
-      display_state: 'expired',
-      receipt_status: 'received',
-      flags: ['late_receipt']
-    });
-    globalThis.fetch = async (_url, fetchOpts) => {
-      const body = fetchOpts && fetchOpts.body ? JSON.parse(fetchOpts.body) : {};
-      if (body.op === 'order.uploadReceipt') {
-        return { text: async () => JSON.stringify({ ok: true, data: { order: lateExpiredOrder } }) };
-      }
-      return { text: async () => JSON.stringify({ ok: true, data: { order: lateExpiredOrder } }) };
+    const prevSetTimeout = globalThis.setTimeout;
+    const prevClearTimeout = globalThis.clearTimeout;
+    let pendingTimers = [];
+    let nextTimerId = 1;
+    const flushTimers = () => {
+      const batch = pendingTimers.slice();
+      pendingTimers = [];
+      for (const t of batch) t.fn();
     };
-    await App.handleReceiptFileChange({ name: 'late.jpg', type: 'image/jpeg', size: 5000 });
-    assert.equal(App.state.order.display_state, 'expired');
-    await new Promise((r) => setTimeout(r, 1250));
-    assert.equal(App.state.route.page, 'order');
-    assert.equal(App.state.order.display_state, 'expired');
-    assert.equal(appContainer.findOne((n) => n.attrs['data-banner'] === 'receipt-received'), null);
+    globalThis.setTimeout = (fn, ms) => {
+      const id = nextTimerId++;
+      pendingTimers.push({ id, fn, ms });
+      return id;
+    };
+    globalThis.clearTimeout = (id) => {
+      pendingTimers = pendingTimers.filter((t) => t.id !== id);
+    };
+
+    try {
+      await App.handleReceiptFileChange({ name: 'receipt.jpg', type: 'image/jpeg', size: 10000 });
+      assert.equal(App.state.uploadState.status, 'done');
+      assert.ok(appContainer.textContent.includes('付款凭证已提交'));
+      assert.equal(State.loadRecentOrders(globalThis.window)[0].status, 'awaiting_verification');
+
+      // Flush scheduled 1200ms auto-redirect to /order#o=...&t=...
+      assert.ok(pendingTimers.some((t) => t.ms === 1200));
+      flushTimers();
+      assert.equal(App.state.route.page, 'order');
+      assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create', 'order.uploadReceipt']); // Still zero redundant order.get!
+      assert.ok(appContainer.textContent.includes('已收到付款凭证 — 等待财政核实'));
+      assert.equal(appContainer.findAll((n) => n.tagName === 'img').length, 0);
+
+      // Direct load with empty in-memory order DOES fire order.get
+      App.state.order = null;
+      App.state.orderToken = null;
+      await App.loadOrderFromFragment();
+      assert.deepEqual(opsCalled.filter((op) => op !== 'catalogue'), ['order.create', 'order.uploadReceipt', 'order.get']);
+
+      // When order.get returns TOKEN_INVALID, the stale csv_recent_orders entry is auto-pruned
+      State.saveRecentOrder({
+        order_id: 'ORD-OPT-1',
+        token: 'TOK-EXPIRED',
+        total_rm: '45.00',
+        status: 'awaiting_verification',
+        updated_at: new Date().toISOString()
+      }, globalThis.window);
+      globalThis.window.location.hash = '#o=ORD-OPT-1&t=TOK-EXPIRED';
+      App.state.order = null;
+      App.state.orderToken = null;
+      globalThis.fetch = async () => ({
+        text: async () => JSON.stringify({ ok: false, error: { code: 'TOKEN_INVALID', message: 'Expired', detail: {} } })
+      });
+      await App.loadOrderFromFragment();
+      assert.equal(App.state.orderError, 'TOKEN_INVALID');
+      assert.equal(State.loadRecentOrders(globalThis.window).some((x) => x.order_id === 'ORD-OPT-1'), false);
+
+      // 5) Late-receipt upload on expired order keeps display_state='expired' and does not show awaiting-verification banner
+      App.state.route = { page: 'pay', itemId: null };
+      App.state.orderToken = 'TOK-EXP';
+      App.state.order = Object.assign({}, createdOrder, {
+        order_id: 'ORD-EXP-1',
+        display_state: 'expired',
+        receipt_status: 'none',
+        can: { upload: true, cancel: false, request_cancel: false, reschedule: false }
+      });
+      const lateExpiredOrder = Object.assign({}, App.state.order, {
+        display_state: 'expired',
+        receipt_status: 'received',
+        flags: ['late_receipt']
+      });
+      globalThis.fetch = async (_url, fetchOpts) => {
+        const body = fetchOpts && fetchOpts.body ? JSON.parse(fetchOpts.body) : {};
+        if (body.op === 'order.uploadReceipt') {
+          return { text: async () => JSON.stringify({ ok: true, data: { order: lateExpiredOrder } }) };
+        }
+        return { text: async () => JSON.stringify({ ok: true, data: { order: lateExpiredOrder } }) };
+      };
+      await App.handleReceiptFileChange({ name: 'late.jpg', type: 'image/jpeg', size: 5000 });
+      assert.equal(App.state.order.display_state, 'expired');
+      assert.ok(pendingTimers.some((t) => t.ms === 1200));
+      flushTimers();
+      assert.equal(App.state.route.page, 'order');
+      assert.equal(App.state.order.display_state, 'expired');
+      assert.equal(appContainer.findOne((n) => n.attrs['data-banner'] === 'receipt-received'), null);
+    } finally {
+      globalThis.setTimeout = prevSetTimeout;
+      globalThis.clearTimeout = prevClearTimeout;
+    }
 
     // 6) Stale-while-revalidate loadCatalogue: renders cached immediately, skips redundant render when unchanged, silently updates on fresh change
     App.state.route = { page: 'shop', itemId: null };

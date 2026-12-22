@@ -6,6 +6,7 @@
 
 var CATALOGUE_CACHE_KEY_ = 'p1_catalogue_static_v1';
 var CATALOGUE_FULL_CACHE_KEY_ = 'p1_catalogue_full_v1';
+var SNAPSHOT_VER_CACHE_PREFIX_ = 'p1_snap_v_';
 var CATALOGUE_FULL_CACHE_TTL_SEC_ = 60;
 var CATALOGUE_CACHE_MAX_BYTES_ = 95000;
 
@@ -430,10 +431,9 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
     }
   }
 
-  var snapshots = readTable_(ctx, 'Snapshots');
   var snapVersion = 1;
-  if (snapshots.length > 0) {
-    var latest = snapshots[snapshots.length - 1];
+  var latest = readLastRow_(ctx, 'Snapshots');
+  if (latest) {
     var parsedVer = Number(latest.version);
     if (Number.isFinite(parsedVer) && parsedVer > 0) snapVersion = parsedVer;
     if (latest.json) {
@@ -454,7 +454,33 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
           return parsedSnap;
         }
       } catch (_) {
-        // fall through to live tab assembly
+        // fall through to full table scan in case of trailing corrupt/blank row
+      }
+    }
+    var snapshots = readTable_(ctx, 'Snapshots');
+    for (var si = snapshots.length - 1; si >= 0; si--) {
+      var cand = snapshots[si];
+      var candVer = Number(cand.version);
+      if (Number.isFinite(candVer) && candVer > 0) snapVersion = candVer;
+      if (!cand.json) continue;
+      try {
+        var parsedFallback = JSON.parse(cand.json);
+        if (parsedFallback && typeof parsedFallback === 'object') {
+          parsedFallback.version = snapVersion;
+          if (!Array.isArray(parsedFallback.bundles)) parsedFallback.bundles = [];
+          if (!Array.isArray(parsedFallback.bundle_components)) parsedFallback.bundle_components = [];
+          if (!bypassCache) {
+            try {
+              var fbStr = JSON.stringify(parsedFallback);
+              if (utf8ByteLength_(fbStr) <= CATALOGUE_CACHE_MAX_BYTES_) {
+                cache.put(CATALOGUE_CACHE_KEY_, fbStr, 60);
+              }
+            } catch (_) { /* ignore >100KB */ }
+          }
+          return parsedFallback;
+        }
+      } catch (_) {
+        // continue searching backwards
       }
     }
   }
@@ -518,6 +544,16 @@ function getCurrentCatalogueSnapshot_(ctx, bypassCache) {
 function getCatalogueSnapshotByVersion_(ctx, version) {
   var targetVer = Number(version);
   if (Number.isFinite(targetVer) && targetVer > 0) {
+    var cache = CacheService.getScriptCache();
+    var verKey = SNAPSHOT_VER_CACHE_PREFIX_ + targetVer;
+    try {
+      var cached = cache.get(verKey);
+      if (cached) {
+        var parsedCached = JSON.parse(cached);
+        if (parsedCached && typeof parsedCached === 'object') return parsedCached;
+      }
+    } catch (_) { /* ignore cache errors */ }
+
     var snapshots = readTable_(ctx, 'Snapshots');
     for (var i = snapshots.length - 1; i >= 0; i--) {
       if (Number(snapshots[i].version) === targetVer && snapshots[i].json) {
@@ -527,6 +563,12 @@ function getCatalogueSnapshotByVersion_(ctx, version) {
             parsed.version = targetVer;
             if (!Array.isArray(parsed.bundles)) parsed.bundles = [];
             if (!Array.isArray(parsed.bundle_components)) parsed.bundle_components = [];
+            try {
+              var serialized = JSON.stringify(parsed);
+              if (utf8ByteLength_(serialized) <= CATALOGUE_CACHE_MAX_BYTES_) {
+                cache.put(verKey, serialized, 300);
+              }
+            } catch (_) { /* ignore >100KB */ }
             return parsed;
           }
         } catch (_) {

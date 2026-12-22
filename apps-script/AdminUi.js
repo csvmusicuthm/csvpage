@@ -353,6 +353,7 @@ function computeAdminSummary_(ctx) {
   var twoDaysMs = 2 * 86400000;
   var actionableOrders = [];
   var effAllocs = getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops));
+  var allocsByOrder = groupAllocationsByOrder_(effAllocs);
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
@@ -360,7 +361,7 @@ function computeAdminSummary_(ctx) {
     if (eff === 'collected') counts.collected++;
     if (ord.closed_at) continue;
 
-    var bal = computeOrderBalances_(ord, eff, effAllocs);
+    var bal = computeOrderBalances_(ord, eff, allocsByOrder[ord.order_id] || []);
     var slot = slotsById[ord.slot_id] || null;
     var disp = computeDisplayState_(ord, eff, bal, slot, ctx.nowMs);
     var flags = parseFlags_(ord.flags);
@@ -813,12 +814,13 @@ function buildAdminActionUpdate_(ctx, orderId) {
   var targetId = String(orderId || '').trim();
   var twoDaysMs = 2 * 86400000;
   var effAllocs = getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops));
+  var allocsByOrder = groupAllocationsByOrder_(effAllocs);
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
     if (targetId && ord.order_id === targetId) targetOrd = ord;
     var eff = effectiveStatus_(ord, ctx.nowMs);
-    var bal = computeOrderBalances_(ord, eff, effAllocs);
+    var bal = computeOrderBalances_(ord, eff, allocsByOrder[ord.order_id] || []);
     var slot = slotsById[ord.slot_id] || null;
     var disp = computeDisplayState_(ord, eff, bal, slot, ctx.nowMs);
     var flags = parseFlags_(ord.flags);
@@ -861,7 +863,7 @@ function buildAdminActionUpdate_(ctx, orderId) {
         });
       }
     }
-    updatedCard = buildAdminOrderCard_(targetOrd, ctx, allocs, txns, ops, slotsById, linesByOrder, uploadsByOrder);
+    updatedCard = buildAdminOrderCard_(targetOrd, ctx, allocsByOrder[targetOrd.order_id] || [], null, null, slotsById, linesByOrder, uploadsByOrder);
   }
 
   return {
@@ -931,10 +933,11 @@ function adminGetWorkspaceState(filter) {
   var counts = { awaiting_verification: 0, ready_for_pickup: 0, needs_attention: 0, all: 0 };
   var cards = [];
   var effAllocs = getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops));
+  var allocsByOrder = groupAllocationsByOrder_(effAllocs);
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
-    var card = buildAdminOrderCard_(ord, ctx, effAllocs, null, null, slotsById, linesByOrder, uploadsByOrder);
+    var card = buildAdminOrderCard_(ord, ctx, allocsByOrder[ord.order_id] || [], null, null, slotsById, linesByOrder, uploadsByOrder);
 
     counts.all++;
     if (card.queues.awaiting_verification) counts.awaiting_verification++;

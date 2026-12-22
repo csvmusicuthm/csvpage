@@ -494,6 +494,26 @@ function readTable_(ctx, tabName) {
 }
 
 /**
+ * Read only the last data row of a tab (e.g., latest Snapshots row) without
+ * downloading every historical row. Returns null when the tab has no data rows.
+ */
+function readLastRow_(ctx, tabName) {
+  if (ctx && ctx.rowCache && Object.prototype.hasOwnProperty.call(ctx.rowCache, tabName)) {
+    var cachedRows = ctx.rowCache[tabName];
+    return cachedRows.length > 0 ? Object.assign({}, cachedRows[cachedRows.length - 1]) : null;
+  }
+  var handle = getTabHandle_(ctx, tabName);
+  var lastRow = handle.sheet.getLastRow();
+  if (lastRow <= 1) return null;
+  var raw = handle.sheet.getRange(lastRow, 1, 1, handle.headers.length).getValues()[0];
+  var obj = { _rowIndex: lastRow };
+  for (var c = 0; c < handle.headers.length; c++) {
+    obj[handle.headers[c]] = raw[c] === undefined || raw[c] === null ? '' : raw[c];
+  }
+  return obj;
+}
+
+/**
  * Batch-append rows to a tab in a single `setValues()` call.
  * Returns the 1-based starting row index of the appended block.
  */
@@ -617,27 +637,62 @@ var CATALOGUE_CONFIG_KEYS_ = {
 };
 
 /**
+ * Persist multiple Config key/value pairs in one table pass and at most one
+ * catalogue response cache invalidation.
+ */
+function setConfigValues_(ctx, pairs) {
+  if (!pairs || typeof pairs !== 'object') return;
+  var keys = Object.keys(pairs);
+  if (keys.length === 0) return;
+  var rows = readTable_(ctx, 'Config');
+  var rowIndexByKey = {};
+  for (var i = 0; i < rows.length; i++) {
+    var rk = String(rows[i].key || '').trim();
+    if (rk && !rowIndexByKey[rk]) rowIndexByKey[rk] = rows[i]._rowIndex;
+  }
+  var toAppend = [];
+  var shouldInvalidateCatalogue = false;
+  for (var j = 0; j < keys.length; j++) {
+    var k = String(keys[j] || '').trim();
+    if (!k) continue;
+    var valStr = pairs[keys[j]] === undefined || pairs[keys[j]] === null ? '' : String(pairs[keys[j]]);
+    if (rowIndexByKey[k]) {
+      updateRowCell_(ctx, 'Config', rowIndexByKey[k], 'value', valStr);
+    } else {
+      toAppend.push({ key: k, value: valStr });
+    }
+    if (CATALOGUE_CONFIG_KEYS_[k]) shouldInvalidateCatalogue = true;
+  }
+  if (toAppend.length > 0) {
+    appendRows_(ctx, 'Config', toAppend);
+  }
+  if (shouldInvalidateCatalogue && typeof invalidateCatalogueResponseCache_ === 'function') {
+    invalidateCatalogueResponseCache_();
+  }
+}
+
+/**
  * Persist a Config key/value pair (update existing row or append new row).
  */
 function setConfigValue_(ctx, key, value) {
   var k = String(key || '').trim();
   if (!k) return;
-  var valStr = value === undefined || value === null ? '' : String(value);
-  var rows = readTable_(ctx, 'Config');
-  var updated = false;
+  var obj = {};
+  obj[k] = value;
+  setConfigValues_(ctx, obj);
+}
+
+/**
+ * Check whether an alert_key is currently open in Health (read-only).
+ */
+function hasOpenHealthAlert_(ctx, alertKey) {
+  var rows = readTable_(ctx, 'Health');
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].key || '').trim() === k) {
-      updateRowCell_(ctx, 'Config', rows[i]._rowIndex, 'value', valStr);
-      updated = true;
-      break;
+    if (rows[i].alert_key === alertKey && rows[i].status !== 'resolved') {
+      return true;
     }
   }
-  if (!updated) {
-    appendRows_(ctx, 'Config', [{ key: k, value: valStr }]);
-  }
-  if (CATALOGUE_CONFIG_KEYS_[k] && typeof invalidateCatalogueResponseCache_ === 'function') {
-    invalidateCatalogueResponseCache_();
-  }
+  return false;
 }
 
 /**
@@ -666,7 +721,7 @@ function checkSchemaCompatibility_(ctx, opts) {
       }
     };
   }
-  if (!options.readOnly) {
+  if (!options.readOnly && hasOpenHealthAlert_(ctx, 'schema_incompatible')) {
     withScriptLock_({ ctx: ctx }, function (lctx) {
       clearHealth_(lctx, 'schema_incompatible');
     });
@@ -708,14 +763,23 @@ function writeTransition_(ctx, entry) {
  * Upsert an alert row in Health by unique `alert_key`.
  */
 function upsertHealth_(ctx, alertKey, category, severity, target, detail) {
+  var targetStr = target || '';
+  var detailStr = detail || '';
   var rows = readTable_(ctx, 'Health');
   for (var i = 0; i < rows.length; i++) {
     if (rows[i].alert_key === alertKey) {
+      if (rows[i].status === 'open' &&
+          String(rows[i].category || '') === String(category || '') &&
+          String(rows[i].severity || '') === String(severity || '') &&
+          String(rows[i].target || '') === String(targetStr) &&
+          String(rows[i].detail || '') === String(detailStr)) {
+        return;
+      }
       updateRowFields_(ctx, 'Health', rows[i]._rowIndex, {
         category: category,
         severity: severity,
-        target: target || '',
-        detail: detail || '',
+        target: targetStr,
+        detail: detailStr,
         status: 'open',
         updated_at: ctx.nowIso
       });
@@ -726,8 +790,8 @@ function upsertHealth_(ctx, alertKey, category, severity, target, detail) {
     alert_key: alertKey,
     category: category,
     severity: severity,
-    target: target || '',
-    detail: detail || '',
+    target: targetStr,
+    detail: detailStr,
     status: 'open',
     created_at: ctx.nowIso,
     updated_at: ctx.nowIso

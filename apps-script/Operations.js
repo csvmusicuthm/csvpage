@@ -7,27 +7,36 @@
 /**
  * Helper: repair Orders.status cache to 'collected' if not already set.
  */
-function repairOrderCollectedCache_(ctx, orders, orderId, opId, committedAt) {
-  for (var i = 0; i < orders.length; i++) {
-    if (orders[i].order_id === orderId && orders[i].status !== 'collected') {
-      var prev = orders[i].status;
-      var colAt = orders[i].collected_at || committedAt || ctx.nowIso;
-      updateRowFields_(ctx, 'Orders', orders[i]._rowIndex, {
-        status: 'collected',
-        collected_at: colAt
-      });
-      orders[i].status = 'collected';
-      orders[i].collected_at = colAt;
-      writeTransition_(ctx, {
-        op_id: opId,
-        order_id: orderId,
-        from_status: prev,
-        to_status: 'collected',
-        actor: 'recovery',
-        reason: 'repair_collected_cache'
-      });
-      return true;
+function repairOrderCollectedCache_(ctx, ordersOrMap, orderId, opId, committedAt) {
+  var ord = null;
+  if (Array.isArray(ordersOrMap)) {
+    for (var i = 0; i < ordersOrMap.length; i++) {
+      if (ordersOrMap[i].order_id === orderId) {
+        ord = ordersOrMap[i];
+        break;
+      }
     }
+  } else if (ordersOrMap) {
+    ord = ordersOrMap[orderId] || null;
+  }
+  if (ord && ord.status !== 'collected') {
+    var prev = ord.status;
+    var colAt = ord.collected_at || committedAt || ctx.nowIso;
+    updateRowFields_(ctx, 'Orders', ord._rowIndex, {
+      status: 'collected',
+      collected_at: colAt
+    });
+    ord.status = 'collected';
+    ord.collected_at = colAt;
+    writeTransition_(ctx, {
+      op_id: opId,
+      order_id: orderId,
+      from_status: prev,
+      to_status: 'collected',
+      actor: 'recovery',
+      reason: 'repair_collected_cache'
+    });
+    return true;
   }
   return false;
 }
@@ -437,7 +446,7 @@ function runRecovery_(ctx, opts) {
   for (var j = 0; j < ops.length; j++) {
     var cop = ops[j];
     if (cop.type === 'collect' && cop.status === 'committed') {
-      if (repairOrderCollectedCache_(ctx, orders, cop.ref, cop.op_id, cop.committed_at)) {
+      if (repairOrderCollectedCache_(ctx, ordersById, cop.ref, cop.op_id, cop.committed_at)) {
         summary.order_repairs++;
       }
     } else if ((cop.type === 'record_payment' || cop.type === 'record_refund') && cop.status === 'committed') {
@@ -453,11 +462,14 @@ function runRecovery_(ctx, opts) {
     var mEffAllocs = typeof getEffectiveAllocations_ === 'function' && typeof getOpsStatusMap_ === 'function'
       ? getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops))
       : allocs;
+    var mAllocsByOrder = typeof groupAllocationsByOrder_ === 'function'
+      ? groupAllocationsByOrder_(mEffAllocs)
+      : null;
     for (var mo = 0; mo < mOrderKeys.length; mo++) {
       var mOrd = ordersById[mOrderKeys[mo]];
       if (!mOrd) continue;
       var mEff = effectiveStatus_(mOrd, ctx.nowMs);
-      var mBal = computeOrderBalances_(mOrd, mEff, mEffAllocs);
+      var mBal = computeOrderBalances_(mOrd, mEff, mAllocsByOrder ? (mAllocsByOrder[mOrd.order_id] || []) : mEffAllocs);
       var mFlags = parseFlags_(mOrd.flags);
 
       if (mEff === 'pending_payment' && mBal.gross_paid > 0) {

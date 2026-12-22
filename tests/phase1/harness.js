@@ -6,6 +6,24 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 
 const APPS_SCRIPT_DIR = path.resolve(__dirname, '../../apps-script');
+let cachedCompiledScripts = null;
+
+function getCompiledAppsScripts() {
+  if (cachedCompiledScripts) return cachedCompiledScripts;
+  const jsFiles = fs.readdirSync(APPS_SCRIPT_DIR)
+    .filter((f) => f.endsWith('.js'))
+    .sort();
+  assertFlatGlobalNamespace(jsFiles);
+  assertUniqueGlobals(jsFiles);
+  cachedCompiledScripts = jsFiles.map((file) => {
+    const code = fs.readFileSync(path.join(APPS_SCRIPT_DIR, file), 'utf8');
+    return {
+      file,
+      script: new vm.Script(code, { filename: `apps-script/${file}` })
+    };
+  });
+  return cachedCompiledScripts;
+}
 
 /**
  * Verify all apps-script/*.js files obey Apps Script V8 flat global namespace
@@ -209,12 +227,7 @@ function createMockSheet(name, initialRows = []) {
  * Create a full Apps Script V8 flat-global VM runtime with in-memory mocks.
  */
 function createPhase1Runtime(opts = {}) {
-  const jsFiles = fs.readdirSync(APPS_SCRIPT_DIR)
-    .filter((f) => f.endsWith('.js'))
-    .sort();
-
-  assertFlatGlobalNamespace(jsFiles);
-  assertUniqueGlobals(jsFiles);
+  const compiledScripts = getCompiledAppsScripts();
 
   const sheetsMap = {};
   const stats = {
@@ -665,9 +678,8 @@ function createPhase1Runtime(opts = {}) {
   };
 
   vm.createContext(sandbox);
-  for (const file of jsFiles) {
-    const code = fs.readFileSync(path.join(APPS_SCRIPT_DIR, file), 'utf8');
-    vm.runInContext(code, sandbox, { filename: `apps-script/${file}` });
+  for (const { script } of compiledScripts) {
+    script.runInContext(sandbox);
   }
 
   function checkProtection(tabName, startCol, endCol) {

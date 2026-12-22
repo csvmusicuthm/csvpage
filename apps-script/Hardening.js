@@ -94,6 +94,7 @@ function evaluateOrderClosures_(ctx) {
   var txns = readTable_(ctx, 'BankTransactions');
   var ops = readTable_(ctx, 'Operations');
   var effAllocs = getEffectiveAllocations_(allocs, txns, getOpsStatusMap_(ops));
+  var allocsByOrder = groupAllocationsByOrder_(effAllocs);
 
   var closedIds = [];
   for (var i = 0; i < orders.length; i++) {
@@ -112,7 +113,7 @@ function evaluateOrderClosures_(ctx) {
     var flags = parseFlags_(ord.flags);
     if (flags.length > 0) continue;
 
-    var balances = computeOrderBalances_(ord, eff, effAllocs);
+    var balances = computeOrderBalances_(ord, eff, allocsByOrder[ord.order_id] || []);
     if (balances.amount_due !== 0 || balances.refund_owed !== 0) continue;
 
     var patch = { closed_at: ctx.nowIso };

@@ -25,6 +25,17 @@ function setConfigValueLocked_(ctx, key, value) {
 }
 
 /**
+ * Persist multiple Config key/values under one ScriptLock acquisition.
+ */
+function setConfigValuesLocked_(ctx, pairs) {
+  if (!pairs || Object.keys(pairs).length === 0) return { ok: true };
+  return withScriptLock_({ ctx: ctx }, function (lctx) {
+    setConfigValues_(lctx, pairs);
+    return { ok: true };
+  });
+}
+
+/**
  * Execute an isolated trigger step; logs failures to Health under ScriptLock
  * so a transient Drive/GitHub/Mail failure never aborts subsequent steps.
  */
@@ -45,9 +56,11 @@ function safeTriggerStep_(ctx, stepName, fn) {
       });
       return { ok: false, result: res };
     }
-    withScriptLock_({ ctx: ctx }, function (lctx) {
-      clearHealth_(lctx, alertKey);
-    });
+    if (hasOpenHealthAlert_(ctx, alertKey)) {
+      withScriptLock_({ ctx: ctx }, function (lctx) {
+        clearHealth_(lctx, alertKey);
+      });
+    }
     return { ok: true, result: res };
   } catch (err) {
     var msg = String(err && err.message ? err.message : 'STEP_THREW');
@@ -72,17 +85,19 @@ function triggerSweepAndReconcile() {
 
   var steps = {};
 
+  var heartbeats = {};
+
   var recStep = safeTriggerStep_(ctx, 'runRecovery', function () {
     return runRecovery_(ctx);
   });
   steps.runRecovery = recStep.ok;
-  if (recStep.ok) setConfigValueLocked_(ctx, 'last_recovery_run_at', ctx.nowIso);
+  if (recStep.ok) heartbeats.last_recovery_run_at = ctx.nowIso;
 
   var sweepStep = safeTriggerStep_(ctx, 'sweepCommands', function () {
     return sweepCommands_(ctx);
   });
   steps.sweepCommands = sweepStep.ok;
-  if (sweepStep.ok) setConfigValueLocked_(ctx, 'last_sweep_run_at', ctx.nowIso);
+  if (sweepStep.ok) heartbeats.last_sweep_run_at = ctx.nowIso;
 
   var orphanStep = safeTriggerStep_(ctx, 'reconcileOrphanReceipts', function () {
     return reconcileOrphanReceipts_(ctx);
@@ -102,7 +117,7 @@ function triggerSweepAndReconcile() {
     return reconcileEmails_(ctx);
   });
   steps.reconcileEmails = emailRecStep.ok;
-  if (emailRecStep.ok) setConfigValueLocked_(ctx, 'last_email_reconciler_run_at', ctx.nowIso);
+  if (emailRecStep.ok) heartbeats.last_email_reconciler_run_at = ctx.nowIso;
 
   if (typeof canCurrentUserSendEmails_ !== 'function' || canCurrentUserSendEmails_(ctx)) {
     var emailProcStep = safeTriggerStep_(ctx, 'processEmailQueue', function () {
@@ -127,14 +142,19 @@ function triggerSweepAndReconcile() {
   });
   steps.checkSystemTabIntegrity = tabStep.ok;
 
+  if (recStep.ok && emailRecStep.ok) {
+    heartbeats.last_worker_run_at = ctx.nowIso;
+  }
+  // Persist all heartbeat timestamps in a single lock BEFORE evaluateOperationalHealth_
+  // so staleness checks observe fresh worker timestamps with at most one cache invalidation.
+  if (Object.keys(heartbeats).length > 0) {
+    setConfigValuesLocked_(ctx, heartbeats);
+  }
+
   var healthStep = safeTriggerStep_(ctx, 'evaluateOperationalHealth', function () {
     return evaluateOperationalHealth_(ctx);
   });
   steps.evaluateOperationalHealth = healthStep.ok;
-
-  if (recStep.ok && emailRecStep.ok) {
-    setConfigValueLocked_(ctx, 'last_worker_run_at', ctx.nowIso);
-  }
 
   if (typeof refreshDashboard_ === 'function') {
     var dashStep = safeTriggerStep_(ctx, 'refreshDashboard', function () {

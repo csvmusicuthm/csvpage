@@ -532,8 +532,13 @@ function publishSnapshot_(ctx) {
       });
     }
   }
+  var stripRowMeta = function (row) {
+    var clean = Object.assign({}, row);
+    delete clean._rowIndex;
+    return clean;
+  };
   var merchOut = merch.map(function (row) {
-    var copy = Object.assign({}, row);
+    var copy = stripRowMeta(row);
     var rowSkuId = String(row.sku_id || '').trim();
     var imgs = photosBySku[rowSkuId] || [];
     imgs.sort(function (a, b) { return a.sort - b.sort; });
@@ -552,17 +557,22 @@ function publishSnapshot_(ctx) {
     });
   }
 
-  var existingSnaps = readTable_(ctx, 'Snapshots');
-  var nextVer = existingSnaps.length > 0 ? (Number(existingSnaps[existingSnaps.length - 1].version) || 0) + 1 : 1;
+  var lastSnap = readLastRow_(ctx, 'Snapshots');
+  var lastVer = lastSnap ? Number(lastSnap.version) : 0;
+  if (!Number.isFinite(lastVer) || lastVer <= 0) {
+    var existingSnaps = readTable_(ctx, 'Snapshots');
+    lastVer = existingSnaps.length > 0 ? (Number(existingSnaps[existingSnaps.length - 1].version) || 0) : 0;
+  }
+  var nextVer = lastVer + 1;
   var payload = {
     version: nextVer,
     merch: merchOut,
-    collections: cols,
-    bundles: bundles,
-    bundle_components: bundleComponents,
+    collections: cols.map(stripRowMeta),
+    bundles: bundles.map(stripRowMeta),
+    bundle_components: bundleComponents.map(stripRowMeta),
     text: textMap,
     size_guides: sizeGuides,
-    announcements: annRows
+    announcements: annRows.map(stripRowMeta)
   };
   appendRows_(ctx, 'Snapshots', [{
     version: nextVer,

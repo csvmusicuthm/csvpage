@@ -131,6 +131,55 @@ function enqueueEmail_(ctx, params) {
 }
 
 /**
+ * Enqueue a batch of event-keyed emails in EmailLog with a single read + single append.
+ * Preserves message_key uniqueness (T30, T57).
+ */
+function enqueueEmailsBatch_(ctx, items) {
+  if (!items || items.length === 0) {
+    return { ok: true, enqueued: 0, queuedKeys: [] };
+  }
+  var existing = readTable_(ctx, 'EmailLog');
+  var seenKeys = {};
+  for (var i = 0; i < existing.length; i++) {
+    if (existing[i].message_key) seenKeys[existing[i].message_key] = true;
+  }
+
+  var rowsToAppend = [];
+  var queuedKeys = [];
+  for (var j = 0; j < items.length; j++) {
+    var params = items[j];
+    var orderId = String(params.order_id || '').trim();
+    var type = String(params.type || '').trim();
+    var eventRef = String(params.event_ref || 'default').trim();
+    if (!type) continue;
+    var messageKey = orderId + ':' + type + ':' + eventRef;
+    if (seenKeys[messageKey]) continue;
+    seenKeys[messageKey] = true;
+    rowsToAppend.push({
+      message_key: messageKey,
+      order_id: orderId,
+      type: type,
+      event_ref: eventRef,
+      priority: EMAIL_PRIORITIES_[type] || 6,
+      status: 'queued',
+      attempts: 0,
+      last_error: '',
+      queued_at: ctx.nowIso,
+      sent_at: '',
+      instructions_version: params.instructions_version || '',
+      token_version: params.token_version || '',
+      recipient_email: params.recipient_email || ''
+    });
+    queuedKeys.push(messageKey);
+  }
+
+  if (rowsToAppend.length > 0) {
+    appendRows_(ctx, 'EmailLog', rowsToAppend);
+  }
+  return { ok: true, enqueued: rowsToAppend.length, queuedKeys: queuedKeys };
+}
+
+/**
  * Derive required EmailLog rows from current order state (Section 5.10 / T29, T57).
  * Never alters payment or fulfilment status.
  */
@@ -144,7 +193,7 @@ function reconcileEmails_(ctx) {
   var orders = readTable_(ctx, 'Orders');
   var d3Ms = (cfg.reminder_d3_days || 3) * 86400000;
   var d5Ms = (cfg.reminder_d5_days || 5) * 86400000;
-  var enqueued = 0;
+  var candidates = [];
 
   for (var i = 0; i < orders.length; i++) {
     var ord = orders[i];
@@ -152,7 +201,7 @@ function reconcileEmails_(ctx) {
     var eff = effectiveStatus_(ord, ctx.nowMs);
 
     if (eff === 'pending_payment' || eff === 'payment_submitted' || eff === 'paid' || eff === 'collected') {
-      var rAck = enqueueEmail_(ctx, {
+      candidates.push({
         order_id: ord.order_id,
         type: 'order_ack',
         event_ref: 'initial',
@@ -160,11 +209,10 @@ function reconcileEmails_(ctx) {
         token_version: ord.token_version,
         recipient_email: ord.email_norm
       });
-      if (!rAck.duplicate) enqueued++;
     }
 
     if (eff === 'paid' || eff === 'collected') {
-      var rPaid = enqueueEmail_(ctx, {
+      candidates.push({
         order_id: ord.order_id,
         type: 'payment_confirmed',
         event_ref: 'paid',
@@ -172,14 +220,13 @@ function reconcileEmails_(ctx) {
         token_version: ord.token_version,
         recipient_email: ord.email_norm
       });
-      if (!rPaid.duplicate) enqueued++;
     }
 
     if (eff === 'payment_submitted') {
       var refMs = Date.parse(ord.first_receipt_at || ord.last_reviewed_at || ord.created_at);
       if (Number.isFinite(refMs)) {
         if (ctx.nowMs - refMs >= d3Ms) {
-          var rD3 = enqueueEmail_(ctx, {
+          candidates.push({
             order_id: ord.order_id,
             type: 'reminder',
             event_ref: 'd3',
@@ -187,10 +234,9 @@ function reconcileEmails_(ctx) {
             token_version: ord.token_version,
             recipient_email: ord.email_norm
           });
-          if (!rD3.duplicate) enqueued++;
         }
         if (ctx.nowMs - refMs >= d5Ms) {
-          var rD5 = enqueueEmail_(ctx, {
+          candidates.push({
             order_id: ord.order_id,
             type: 'reminder',
             event_ref: 'd5',
@@ -198,13 +244,13 @@ function reconcileEmails_(ctx) {
             token_version: ord.token_version,
             recipient_email: ord.email_norm
           });
-          if (!rD5.duplicate) enqueued++;
         }
       }
     }
   }
 
-  return { ok: true, data: { enqueued: enqueued } };
+  var batchRes = enqueueEmailsBatch_(ctx, candidates);
+  return { ok: true, data: { enqueued: batchRes.enqueued } };
 }
 
 /**

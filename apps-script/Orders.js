@@ -1148,28 +1148,34 @@ function handleOrderFind_(ctx, body) {
       var dayAgoMs = lctx.nowMs - 86400000;
       var orders = readTable_(lctx, 'Orders');
       var existingLogs = readTable_(lctx, 'EmailLog');
-      var queuedKeys = [];
+      var recentCountByOrder = {};
+      var cooldownOrders = {};
+      var cooldownEmails = {};
 
+      for (var e = 0; e < existingLogs.length; e++) {
+        var row = existingLogs[e];
+        if (row.type !== 'link_resend') continue;
+        var qMs = Date.parse(row.queued_at);
+        if (!Number.isFinite(qMs)) continue;
+        if (qMs >= dayAgoMs && row.order_id) {
+          recentCountByOrder[row.order_id] = (recentCountByOrder[row.order_id] || 0) + 1;
+        }
+        if ((lctx.nowMs - qMs) < cooldownMs) {
+          if (row.order_id) cooldownOrders[row.order_id] = true;
+          if (row.recipient_email) cooldownEmails[row.recipient_email] = true;
+        }
+      }
+
+      var toEnqueue = [];
       for (var i = 0; i < orders.length; i++) {
         var ord = orders[i];
         var matches = (emailNorm && ord.email_norm === emailNorm) || (phoneNorm && ord.whatsapp_norm === phoneNorm);
         if (!matches || !isLinkAccessible_(ord, lctx.nowMs, cfg)) continue;
 
-        var recentCount = 0;
-        var inCooldown = false;
-        for (var e = 0; e < existingLogs.length; e++) {
-          var row = existingLogs[e];
-          if (row.type !== 'link_resend') continue;
-          var qMs = Date.parse(row.queued_at);
-          if (!Number.isFinite(qMs)) continue;
-          if (row.order_id === ord.order_id && qMs >= dayAgoMs) recentCount++;
-          if ((row.order_id === ord.order_id || (ord.email_norm && row.recipient_email === ord.email_norm)) &&
-              (lctx.nowMs - qMs) < cooldownMs) {
-            inCooldown = true;
-          }
-        }
+        var recentCount = recentCountByOrder[ord.order_id] || 0;
+        var inCooldown = Boolean(cooldownOrders[ord.order_id] || (ord.email_norm && cooldownEmails[ord.email_norm]));
         if (!inCooldown && recentCount < cap) {
-          var enqRes = enqueueEmail_(lctx, {
+          toEnqueue.push({
             order_id: ord.order_id,
             type: 'link_resend',
             event_ref: generateId_('LR'),
@@ -1177,12 +1183,10 @@ function handleOrderFind_(ctx, body) {
             token_version: ord.token_version,
             recipient_email: ord.email_norm
           });
-          if (enqRes && enqRes.ok && !enqRes.duplicate) {
-            queuedKeys.push(enqRes.message_key);
-          }
         }
       }
-      return { ok: true, queuedKeys: queuedKeys };
+      var batchRes = enqueueEmailsBatch_(lctx, toEnqueue);
+      return { ok: true, queuedKeys: batchRes.queuedKeys };
     });
     if (lockRes && lockRes.busy) {
       return { ok: false, error: { code: 'BUSY', message: 'Server is busy; please retry shortly', detail: {} } };

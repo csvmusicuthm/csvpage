@@ -1,9 +1,10 @@
 {
-  "name": "csv-phase0-test",
-  "version": "0.0.0",
+  "name": "csv-music-club-store",
+  "version": "4.2.0",
   "private": true,
   "scripts": {
     "build": "node scripts/build-photos.cjs",
+    "check:globals": "node -e \"const fs=require('fs'),h=require('./tests/phase1/harness');const f=fs.readdirSync('./apps-script').filter(x=>x.endsWith('.js')).sort();h.assertFlatGlobalNamespace(f);console.log('globals:',h.assertUniqueGlobals(f))\"",
     "test": "node --test tests/phase1/*.test.js tests/phase2/*.test.js tests/phase3/*.test.js tests/phase4/*.test.js tests/phase5/*.test.js tests/v4.2/*.test.js"
   },
   "dependencies": { "sharp": "0.35.5" }

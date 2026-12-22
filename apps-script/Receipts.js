@@ -401,30 +401,41 @@ function handleOrderUploadReceipt_(ctx, body) {
  * stale prepared UploadLog rows failed with structured error codes.
  */
 function reconcileOrphanReceipts_(ctx) {
-  if (!ctx.lockHeld) {
-    return withScriptLock_({ ctx: ctx }, function (lockedCtx) {
-      return reconcileOrphanReceipts_(lockedCtx);
-    });
-  }
-  var cfg = readConfig_(ctx);
-  var thresholdMs = cfg.recovery_age_minutes * 60000;
-  var uploads = readTable_(ctx, 'UploadLog');
-  var completedFileIds = {};
-  var failedPrepared = 0;
+  var runLocked = function (fn) {
+    if (ctx.lockHeld) return fn(ctx);
+    return withScriptLock_({ ctx: ctx }, fn);
+  };
 
-  for (var i = 0; i < uploads.length; i++) {
-    var u = uploads[i];
-    if (u.status === 'completed' && u.file_id) {
-      completedFileIds[String(u.file_id)] = true;
-    } else if (u.status === 'prepared') {
-      var ageMs = ctx.nowMs - Date.parse(u.created_at);
-      if (!Number.isFinite(ageMs) || ageMs >= thresholdMs) {
-        logReceiptFailure_(ctx, u._rowIndex, u.upload_id, u.order_id, 'commit', 'ORPHAN_RECONCILED');
-        failedPrepared++;
+  // Step 1 (locked): snapshot completed file IDs and mark stale prepared rows failed.
+  var prepRes = runLocked(function (lctx) {
+    var cfg = readConfig_(lctx);
+    var thresholdMs = cfg.recovery_age_minutes * 60000;
+    var uploads = readTable_(lctx, 'UploadLog');
+    var completedFileIds = {};
+    var failedPrepared = 0;
+
+    for (var i = 0; i < uploads.length; i++) {
+      var u = uploads[i];
+      if (u.status === 'completed' && u.file_id) {
+        completedFileIds[String(u.file_id)] = true;
+      } else if (u.status === 'prepared') {
+        var ageMs = lctx.nowMs - Date.parse(u.created_at);
+        if (!Number.isFinite(ageMs) || ageMs >= thresholdMs) {
+          logReceiptFailure_(lctx, u._rowIndex, u.upload_id, u.order_id, 'commit', 'ORPHAN_RECONCILED');
+          failedPrepared++;
+        }
       }
     }
-  }
+    return {
+      ok: true,
+      thresholdMs: thresholdMs,
+      completedFileIds: completedFileIds,
+      failedPrepared: failedPrepared
+    };
+  });
+  if (prepRes && prepRes.busy) return prepRes;
 
+  // Step 2 (OUTSIDE ScriptLock per Section 5.11): scan and trash stale orphan Drive files.
   var trashedCount = 0;
   var folderId = ctx.props.RECEIPT_FOLDER_ID || ctx.props.TEST_RECEIPT_FOLDER_ID || '';
   if (folderId) {
@@ -435,21 +446,26 @@ function reconcileOrphanReceipts_(ctx) {
       var fileAgeMs = (typeof f.getDateCreated === 'function' && f.getDateCreated())
         ? (ctx.nowMs - f.getDateCreated().getTime())
         : Number.POSITIVE_INFINITY;
-      if (!f.isTrashed() && !completedFileIds[f.getId()] && fileAgeMs >= thresholdMs) {
+      if (!f.isTrashed() && !prepRes.completedFileIds[f.getId()] && fileAgeMs >= prepRes.thresholdMs) {
         f.setTrashed(true);
         trashedCount++;
       }
     }
   }
 
-  if (trashedCount > 0 || failedPrepared > 0) {
-    writeTransition_(ctx, {
-      order_id: '',
-      from_status: 'orphan_receipts',
-      to_status: 'cleaned',
-      actor: 'recovery',
-      reason: 'trashed=' + trashedCount + ',failed_prepared=' + failedPrepared
+  // Step 3 (short lock): log transition audit entry if anything was reconciled.
+  if (trashedCount > 0 || prepRes.failedPrepared > 0) {
+    var logRes = runLocked(function (lctx) {
+      writeTransition_(lctx, {
+        order_id: '',
+        from_status: 'orphan_receipts',
+        to_status: 'cleaned',
+        actor: 'recovery',
+        reason: 'trashed=' + trashedCount + ',failed_prepared=' + prepRes.failedPrepared
+      });
+      return { ok: true };
     });
+    if (logRes && logRes.busy) return logRes;
   }
-  return { ok: true, data: { trashed_files: trashedCount, failed_prepared: failedPrepared } };
+  return { ok: true, data: { trashed_files: trashedCount, failed_prepared: prepRes.failedPrepared } };
 }

@@ -7,12 +7,13 @@ const sharp = require('sharp');
 const ROOT = path.resolve(__dirname, '..');
 const SOURCE_PHOTOS_DIR_NAME = 'photos';
 const MAX_INPUT_BYTES = 5000000;
+const BUILD_CONCURRENCY = 4;
 const PHOTO_NAME_RE = /^([A-Za-z0-9_-]{3,200}?)(?:-1200)?\.(jpg|jpeg|png|webp)$/i;
 const EXEC_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
 
 /**
- * Emit 600w WebP, 1200w WebP, and 1200w JPEG in parallel from a single source buffer
- * without modifying or double-encoding the source original.
+ * Emit 600w WebP, 1200w WebP, and 1200w JPEG from a single decoded/rotated Sharp
+ * pipeline without modifying or double-encoding the source original.
  */
 async function processPhoto(inputBuffer, id, destPhotosDir) {
   if (!Buffer.isBuffer(inputBuffer) || inputBuffer.length === 0) {
@@ -22,24 +23,23 @@ async function processPhoto(inputBuffer, id, destPhotosDir) {
     throw new Error(`Photo ${id} exceeds ${MAX_INPUT_BYTES} bytes`);
   }
 
-  const meta = await sharp(inputBuffer, { limitInputPixels: 60000000 }).metadata();
+  const base = sharp(inputBuffer, { limitInputPixels: 60000000 });
+  const meta = await base.metadata();
   if (!meta || !meta.width || meta.width < 100) {
     throw new Error(`Invalid image dimensions for ${id}`);
   }
 
+  const rotated = base.rotate();
   const [webp600, webp1200, jpg1200] = await Promise.all([
-    sharp(inputBuffer, { limitInputPixels: 60000000 })
-      .rotate()
+    rotated.clone()
       .resize({ width: 600, withoutEnlargement: true })
       .webp({ quality: 82 })
       .toBuffer({ resolveWithObject: true }),
-    sharp(inputBuffer, { limitInputPixels: 60000000 })
-      .rotate()
+    rotated.clone()
       .resize({ width: 1200, withoutEnlargement: true })
       .webp({ quality: 84 })
       .toBuffer({ resolveWithObject: true }),
-    sharp(inputBuffer, { limitInputPixels: 60000000 })
-      .rotate()
+    rotated.clone()
       .resize({ width: 1200, withoutEnlargement: true })
       .jpeg({ quality: 85 })
       .toBuffer({ resolveWithObject: true })
@@ -107,24 +107,37 @@ async function build(opts = {}) {
     throw err;
   }
 
-  const jobs = [];
+  const items = [];
+  const seenIds = new Map();
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const match = entry.name.match(PHOTO_NAME_RE);
     if (!match) continue;
     const id = match[1];
-    const srcPath = path.join(photosDir, entry.name);
-    jobs.push(
-      fs.readFile(srcPath).then((buf) => processPhoto(buf, id, destPhotosDir))
-    );
+    if (seenIds.has(id)) {
+      throw new Error(`Duplicate normalized photo ID "${id}" from "${seenIds.get(id)}" and "${entry.name}"`);
+    }
+    seenIds.set(id, entry.name);
+    items.push({ id, srcPath: path.join(photosDir, entry.name) });
   }
 
-  if (jobs.length === 0) {
+  if (items.length === 0) {
     return { copiedWeb: true, processedPhotos: [] };
   }
 
   await fs.mkdir(destPhotosDir, { recursive: true });
-  const processedPhotos = await Promise.all(jobs);
+  const concurrency = Math.max(1, Number(opts.concurrency) || BUILD_CONCURRENCY);
+  const processedPhotos = new Array(items.length);
+  let nextIdx = 0;
+  async function worker() {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      const item = items[idx];
+      const buf = await fs.readFile(item.srcPath);
+      processedPhotos[idx] = await processPhoto(buf, item.id, destPhotosDir);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()));
   return { copiedWeb: true, processedPhotos };
 }
 
