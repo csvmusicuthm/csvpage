@@ -1,6 +1,6 @@
 # CSV Music Club Store — Term Handover Checklist
 
-Complete this checklist at every committee term transition before opening the store for a new term (`handoff-v4.md` §§11, 12).
+Complete this checklist at every committee term transition before opening the store for a new term (`docs/specs/handoff-v4.md` §§11, 12).
 
 ---
 
@@ -18,7 +18,7 @@ Complete this checklist at every committee term transition before opening the st
 
 ## 2. Secrets, Tokens & Triggers
 - [ ] Verify `server_secret` is stored in Apps Script **Script Properties** (never in the Sheet or `web/`).
-- [ ] If any outgoing member had access to Script Properties, rotate `server_secret` via `rotateServerSecret_` (`TECH_STEWARD_GUIDE.md` §5).
+- [ ] If any outgoing member had access to Script Properties, rotate `server_secret` via `rotateServerSecret_` (`docs/TECH_STEWARD_GUIDE.md` §5).
 - [ ] Check `GITHUB_TOKEN` (repo-scoped fine-grained PAT, `Contents: Read and write` only) and `Config.github_token_expires_at`. Renew if expiring within the term.
 - [ ] Under the **club account**, run `installTriggers_()` in Apps Script and verify all 6 triggers (`triggerSweepAndReconcile`, `triggerPersistExpired`, `triggerDailyBackup`, `triggerRetentionCleanup`, `triggerDailyDigest`, `triggerOnEdit`) are active and owned by the club account.
 

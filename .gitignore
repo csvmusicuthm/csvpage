@@ -30,5 +30,11 @@ docs/evidence/2.12.2026 recorded evidence/
 # Local agent tooling
 .agent/
 
+# Local scratch & tooling caches
+.wrangler/
+overnight-out/
+notepad/
+*.jsonl
+
 # Release / archive bundles
 *.zip

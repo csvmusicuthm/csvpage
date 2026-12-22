@@ -1,6 +1,6 @@
 # CSV Music Club Store — Tech Steward Guide
 
-This guide is for the club's **Tech Steward** (and successor maintainers). It covers deployment, rollback, triggers, secret rotation, GitHub token renewal, and disaster recovery per `handoff-v4.md` §§5.6, 5.9, 5.13, 12.
+This guide is for the club's **Tech Steward** (and successor maintainers). It covers deployment, rollback, triggers, secret rotation, GitHub token renewal, and disaster recovery per `docs/specs/handoff-v4.md` §§5.6, 5.9, 5.13, 12.
 
 ---
 

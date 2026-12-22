@@ -270,6 +270,83 @@ function handleW0AdminCommand_(ctx, body) {
   });
 }
 
+function handleW0UploadBench_(ctx, body) {
+  var tStart = Date.now();
+  var auth = w0VerifyProxySecret_(body);
+  if (!auth.ok) return auth;
+
+  var adminId = body && typeof body.admin_id === 'string' ? body.admin_id.trim() : '';
+  var payload = (body && body.payload && typeof body.payload === 'object') ? body.payload : {};
+  var cmdId = String(payload.command_id || '').trim();
+  var mimeType = String(payload.mime_type || '').trim().toLowerCase();
+  var expectedSha = String(payload.sha256 || '').trim().toLowerCase();
+  var b64 = typeof payload.file_base64 === 'string' ? payload.file_base64 : '';
+  var writeDrive = payload.write_drive !== false;
+
+  if (!adminId || !cmdId || !mimeType || !expectedSha || !b64) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_INPUT',
+        message: 'admin_id, command_id, mime_type, sha256, and file_base64 required',
+        detail: {}
+      }
+    };
+  }
+
+  var tDecode0 = Date.now();
+  var bytes = Utilities.base64Decode(b64);
+  var actualSha = bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes));
+  var decodeMs = Date.now() - tDecode0;
+  var shaMatch = actualSha === expectedSha;
+
+  var driveWriteMs = 0;
+  var driveTrashMs = 0;
+  var fileId = '';
+  if (writeDrive) {
+    var folderId = w0GetScriptProp_('W0_TEST_STAGING_FOLDER_ID') || w0GetScriptProp_('W0_TEST_RECEIPT_FOLDER_ID');
+    if (!folderId) {
+      return {
+        ok: false,
+        error: {
+          code: 'CONFIG_ERROR',
+          message: 'W0_TEST_STAGING_FOLDER_ID or W0_TEST_RECEIPT_FOLDER_ID not set',
+          detail: {}
+        }
+      };
+    }
+    var ext = mimeType === 'image/webp' ? 'webp' : (mimeType === 'image/png' ? 'png' : 'jpg');
+    var blob = Utilities.newBlob(bytes, mimeType, 'w0bench-' + cmdId + '.' + ext);
+    var folder = DriveApp.getFolderById(folderId);
+    var tWrite0 = Date.now();
+    var created = folder.createFile(blob);
+    fileId = created.getId();
+    driveWriteMs = Date.now() - tWrite0;
+
+    var tTrash0 = Date.now();
+    created.setTrashed(true);
+    driveTrashMs = Date.now() - tTrash0;
+  }
+
+  return {
+    ok: true,
+    data: {
+      command_id: cmdId,
+      admin_id: adminId,
+      mime_type: mimeType,
+      raw_bytes: bytes.length,
+      base64_chars: b64.length,
+      sha256_match: shaMatch,
+      write_drive: writeDrive,
+      file_id: fileId,
+      decode_ms: decodeMs,
+      drive_write_ms: driveWriteMs,
+      drive_trash_ms: driveTrashMs,
+      total_gas_ms: Date.now() - tStart
+    }
+  };
+}
+
 function w0PadBytes_(prefixBytes, targetLen) {
   var out = [];
   for (var i = 0; i < prefixBytes.length && out.length < targetLen; i++) {

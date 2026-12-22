@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>W0.12 Native HEIC Decode Test — CSV Store</title>
+  <link rel="stylesheet" href="./heic-test.css">
+</head>
+<body>
+  <main class="container">
+    <header class="card">
+      <h1>W0.12 Native HEIC Browser-Decoding Test</h1>
+      <p class="muted">Zero WASM decoder. Strict CSP (no inline script/style). Test on iOS Safari and Android Chrome.</p>
+      <div class="meta-row">
+        <span>Browser:</span>
+        <code id="env-info">Detecting...</code>
+      </div>
+      <div class="meta-row">
+        <span>CSP violations:</span>
+        <strong id="csp-count">0</strong>
+      </div>
+    </header>
+
+    <section class="card" aria-labelledby="pickers-heading">
+      <h2 id="pickers-heading">1. Select or Drop a Photo (HEIC / JPEG / PNG / WebP)</h2>
+
+      <div class="picker-block">
+        <label for="input-accept">
+          <strong>A. Restricted Picker (tests OS auto-transcoding)</strong>
+          <span class="muted"><code>&lt;input type="file" accept="image/jpeg,image/png,image/webp"&gt;</code></span>
+        </label>
+        <input id="input-accept" type="file" accept="image/jpeg,image/png,image/webp">
+      </div>
+
+      <div class="picker-block">
+        <label for="input-raw">
+          <strong>B. Unfiltered Picker (raw HEIC / Files app)</strong>
+          <span class="muted"><code>&lt;input type="file"&gt;</code> (no <code>accept</code> attribute)</span>
+        </label>
+        <input id="input-raw" type="file">
+      </div>
+
+      <div class="picker-block">
+        <label for="input-heic">
+          <strong>C. Explicit HEIC/HEIF Picker</strong>
+          <span class="muted"><code>accept=".heic,.heif,image/heic,image/heif"</code></span>
+        </label>
+        <input id="input-heic" type="file" accept=".heic,.heif,image/heic,image/heif">
+      </div>
+
+      <div id="drop-zone" class="drop-zone" tabindex="0" role="region" aria-label="Drag and drop image file here">
+        <strong>D. Drag and Drop File Here</strong>
+        <p class="muted">Tests raw <code>DataTransfer.files</code> without OS picker transcoding.</p>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="results-heading">
+      <div class="results-header">
+        <h2 id="results-heading">2. Decode &amp; Canvas JPEG Re-encode Results</h2>
+        <button id="btn-copy-json" type="button">Copy JSON Results</button>
+      </div>
+      <pre id="results-log" class="log-box">Waiting for a file selection...</pre>
+      <div class="preview-wrap">
+        <h3>Re-encoded JPEG Preview (EXIF stripped via &lt;canvas&gt;)</h3>
+        <img id="preview-img" class="preview-img hidden" alt="Re-encoded JPEG preview">
+        <p id="preview-placeholder" class="muted">No re-encoded JPEG yet.</p>
+      </div>
+    </section>
+  </main>
+  <script defer src="./heic-test.js"></script>
+</body>
+</html>

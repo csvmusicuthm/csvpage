@@ -1,6 +1,6 @@
 # CSV Music Club Store — Phase 5 Live Launch & Drills Checklist
 
-Complete every item below in order. **The shop stays closed (`Config.shop_open = FALSE`) until every checkbox is signed off** (`handoff-v4.md` §§9, 11).
+Complete every item below in order. **The shop stays closed (`Config.shop_open = FALSE`) until every checkbox is signed off** (`docs/specs/handoff-v4.md` §§9, 11).
 
 ---
 
@@ -26,7 +26,7 @@ Complete every item below in order. **The shop stays closed (`Config.shop_open =
 ## 2. Pre-Launch Approvals & Store Data
 - [ ] **Advisor Written OK:** Written approval obtained for receiving payments into the Treasurer's DuitNow account.
 - [ ] **Trilingual Notices Loaded (`ms` / `en` / `zh`):**
-  - [ ] Paste `policy` and `privacy_notice` from [NOTICE_TEMPLATES.md](file:///d:/Projects/CSV%20Page/docs/NOTICE_TEMPLATES.md) into the `Text` tab (including `~120-day` backup retention and accounting-ledger identification note).
+  - [ ] Paste `policy` and `privacy_notice` from [NOTICE_TEMPLATES.md](./NOTICE_TEMPLATES.md) into the `Text` tab (including `~120-day` backup retention and accounting-ledger identification note).
   - [ ] Confirm `Config.policy_version` matches and committee/advisor approved the wording.
 - [ ] **DuitNow QR Verified:** Real QR uploaded to private Drive, added as `status = current` in `PaymentDestinations` (`content_hash` populated), and **tested in at least 2 Malaysian banking apps** (confirming exact amount + `order_id` reference entry).
 - [ ] **Physical Stock-Take Committed:** Real physical counts counted at the custodian and committed as an `opening` `Operations` + `StockLedger` entry (`Merch` prices numeric and positive; 理事服 `is_public = FALSE`).
@@ -37,7 +37,7 @@ Complete every item below in order. **The shop stays closed (`Config.shop_open =
 
 ## 3. Human Operational Drills (`T44`, `T45`)
 - [ ] **`T44` — Successor Drill (README Only, Non-Builder Teammate):**
-  - [ ] Hand [STAFF_README.md](file:///d:/Projects/CSV%20Page/docs/STAFF_README.md) to a committee member who did **not** build the system (signed in as an Editor).
+  - [ ] Hand [STAFF_README.md](./STAFF_README.md) to a committee member who did **not** build the system (signed in as an Editor).
   - [ ] **Normal order:** Place a test order → record payment in sidebar (`Queued` → `APPLIED`) → confirm payment → collect using 6-digit pickup code (`APPLIED`).
   - [ ] **Operational exception:** Simulate 1 exception (e.g., reject an unreadable receipt, record an overpayment + partial refund, or cancel a paid order + record refund) using only the handbook.
   - [ ] Record any confusing wording in `STAFF_README.md` and clarify before launch.

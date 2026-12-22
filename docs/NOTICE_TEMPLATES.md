@@ -1,6 +1,6 @@
 # CSV Music Club Store — Trilingual Notice Templates (`ms` / `en` / `zh`)
 
-Paste these templates into the **`Text`** tab of the Google Sheet (`key`, `zh`, `en`, `ms`). Whenever you update `policy` or `privacy_notice`, bump `policy_version` in the **`Config`** tab and click **Publish Shop Changes** so new orders record the updated consent version (`handoff-v4.md` §§5.5, 5.9, Q10).
+Paste these templates into the **`Text`** tab of the Google Sheet (`key`, `zh`, `en`, `ms`). Whenever you update `policy` or `privacy_notice`, bump `policy_version` in the **`Config`** tab and click **Publish Shop Changes** so new orders record the updated consent version (`docs/specs/handoff-v4.md` §§5.5, 5.9, Q10).
 
 > **Important Compliance Note (§5.9):**
 > - You **MUST** state the **`~120-day` true maximum retention** of personal data in backups (90 days after order closure + up to 28 daily backup copies).

@@ -1,0 +1,91 @@
+{
+  "executed_at": "2026-12-10T15:13:20.490Z",
+  "node_version": "v24.20.0",
+  "platform": "win32",
+  "arch": "x64",
+  "photo_count": 40,
+  "counts_by_kind": {
+    "hero-desktop": 4,
+    "collection-desktop": 4,
+    "banner-phone": 8,
+    "product-square": 8,
+    "product-landscape": 8,
+    "product-portrait": 8
+  },
+  "total_source_bytes": 39442625,
+  "generation_ms": 9384,
+  "local_cold_build": {
+    "elapsed_ms": 4001,
+    "ms_per_photo": 100,
+    "processed_count": 40,
+    "output_file_count": 120,
+    "total_output_bytes": 34258602,
+    "peak_rss_mb": 183.5,
+    "sample_first_output": {
+      "id": "w0synth_01_hero_desktop",
+      "outputs": [
+        {
+          "file": "w0synth_01_hero_desktop-600.webp",
+          "width": 600,
+          "height": 238,
+          "bytes": 28636
+        },
+        {
+          "file": "w0synth_01_hero_desktop-1200.webp",
+          "width": 1200,
+          "height": 475,
+          "bytes": 169040
+        },
+        {
+          "file": "w0synth_01_hero_desktop-1200.jpg",
+          "width": 1200,
+          "height": 475,
+          "bytes": 167338
+        }
+      ]
+    }
+  },
+  "local_repeat_build": {
+    "elapsed_ms": 3402,
+    "ms_per_photo": 85,
+    "processed_count": 40,
+    "output_file_count": 120,
+    "total_output_bytes": 34258602,
+    "peak_rss_mb": 195.9,
+    "sample_first_output": {
+      "id": "w0synth_01_hero_desktop",
+      "outputs": [
+        {
+          "file": "w0synth_01_hero_desktop-600.webp",
+          "width": 600,
+          "height": 238,
+          "bytes": 28636
+        },
+        {
+          "file": "w0synth_01_hero_desktop-1200.webp",
+          "width": 1200,
+          "height": 475,
+          "bytes": 169040
+        },
+        {
+          "file": "w0synth_01_hero_desktop-1200.jpg",
+          "width": 1200,
+          "height": 475,
+          "bytes": 167338
+        }
+      ]
+    }
+  },
+  "exif_stripped_sample": {
+    "file": "w0synth_01_hero_desktop-600.webp",
+    "has_exif": false
+  },
+  "pages_build_timeout_sec": 1200,
+  "cloudflare_pages_instructions": [
+    "1. Create a disposable branch from main (e.g. w0-bench-build-40photos), NEVER main.",
+    "2. Copy w0-harness/tmp/w0-10-photos/* into photos/ on that disposable branch and push ONLY that disposable branch.",
+    "3. Trigger a Cloudflare Pages Preview build on the test project for branch w0-bench-build-40photos (npm run build -> scripts/build-photos.cjs).",
+    "4. Record the actual Pages cold build duration from the Cloudflare build log against the 20-minute (1200s) Pages build timeout.",
+    "5. Trigger a second preview build if a cache directory is configured to record warm timing, then delete the disposable branch."
+  ]
+}
